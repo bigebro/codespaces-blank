@@ -1,8 +1,9 @@
 // src/features/inventory/InventoryTab.tsx
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Database, Save, AlertTriangle, Edit2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { clearCountDraft, countDraftKey, countSummary, loadCountDraft, saveCountDraft } from "@/lib/countDraft";
 
 interface InventoryTabProps {
   activeClient: string;
@@ -41,6 +42,34 @@ export default function InventoryTab({
   const [bulkStock, setBulkStock] = useState<Record<string, string>>({});
   const [isSavingBulk, setIsSavingBulk] = useState(false);
   const [hasSavedCount, setHasSavedCount] = useState(false);
+  const [draftNote, setDraftNote] = useState(false);
+  const [showFinish, setShowFinish] = useState(false);
+  const draftReadyRef = useRef("");
+  const draftKey = activeClient ? countDraftKey(activeClient, "manager_grid") : "";
+
+  // Тооллогын ноорог сэргээх (дуудлага, дахин ачаалалтын дараа)
+  useEffect(() => {
+    if (!draftKey || draftReadyRef.current === draftKey) return;
+    draftReadyRef.current = draftKey;
+    const draft = loadCountDraft(draftKey);
+    setBulkStock(draft || {});
+    setDraftNote(Boolean(draft));
+    setShowFinish(false);
+  }, [draftKey]);
+
+  // Бараа бүрийн тоог оруулах бүрд ноорогт хадгална
+  useEffect(() => {
+    if (!draftKey || draftReadyRef.current !== draftKey) return;
+    saveCountDraft(draftKey, bulkStock);
+  }, [draftKey, bulkStock]);
+
+  const discardDraft = () => {
+    if (!window.confirm("Оруулсан бүх тоог устгаж, тооллогыг шинээр эхлэх үү?")) return;
+    if (draftKey) clearCountDraft(draftKey);
+    setBulkStock({});
+    setDraftNote(false);
+    setShowFinish(false);
+  };
 
   useEffect(() => {
     if (!activeClient) return;
@@ -155,6 +184,9 @@ export default function InventoryTab({
 
       alert(`Амжилттай! Нийт ${insertedRows?.length || logsToInsert.length} барааны тооллого бааз руу хадгалагдлаа.`);
       
+      if (draftKey) clearCountDraft(draftKey);
+      setDraftNote(false);
+      setShowFinish(false);
       setBulkStock({});
       await fetchDatabaseData(activeClient);
     } catch (e: any) {
@@ -179,19 +211,56 @@ export default function InventoryTab({
               Агуулахын Тооллого
             </h3>
             <p className="text-sm text-zinc-400 mt-0.5">
-              Бодит үлдэгдлийг шивээд "Хадгалах" дарна уу
+              Тоо бүр автоматаар хадгалагдана. Дуусмагц «Тооллого дуусгах» дарна уу
             </p>
           </div>
 
           <button
-            onClick={handleBulkSave}
-            disabled={isSavingBulk}
-            className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-5 py-2.5 rounded-xl transition text-sm flex items-center gap-2 shadow-lg shrink-0 cursor-pointer active:scale-95"
+            onClick={() => setShowFinish(true)}
+            disabled={isSavingBulk || countSummary(ingredients, bulkStock).counted === 0}
+            className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-5 py-2.5 rounded-xl transition text-sm flex items-center gap-2 shadow-lg shrink-0 cursor-pointer active:scale-95 disabled:opacity-40"
           >
             <Save className="h-4 w-4" />
-            <span>{isSavingBulk ? "Хадгалж байна..." : "Хадгалах"}</span>
+            <span>Тооллого дуусгах</span>
           </button>
         </div>
+        {draftNote && (
+          <div className="mt-3 flex items-center justify-between gap-3 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2">
+            <span className="text-sm text-zinc-200">Өмнөх тооллогыг сэргээлээ.</span>
+            <div className="flex gap-3 shrink-0">
+              <button type="button" onClick={() => setDraftNote(false)} className="text-sm font-bold text-zinc-300">Ойлголоо</button>
+              <button type="button" onClick={discardDraft} className="text-sm font-bold text-rose-300">Ноорог устгах</button>
+            </div>
+          </div>
+        )}
+        {showFinish && (() => {
+          const summary = countSummary(ingredients, bulkStock);
+          return (
+            <div className="mt-3 bg-zinc-950 border border-zinc-700 rounded-xl p-4 space-y-2">
+              <p className="text-sm font-black text-white">Тооллого дуусгах</p>
+              <p className="text-sm text-zinc-200">{summary.counted} / {summary.total} бараа тоологдсон.</p>
+              {summary.uncounted.length > 0 && (
+                <div className="text-sm text-zinc-400 max-h-32 overflow-y-auto">
+                  <p className="font-bold text-zinc-300 mb-1">Тоолоогүй ({summary.uncounted.length}):</p>
+                  <p>{summary.uncounted.map((ing: any) => ing.name).join(", ")}</p>
+                </div>
+              )}
+              <div className="flex gap-2 justify-end">
+                <button type="button" onClick={() => setShowFinish(false)} className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-bold">
+                  Тооллого руу буцах
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkSave}
+                  disabled={isSavingBulk || summary.counted === 0}
+                  className="px-4 py-2 rounded-xl bg-white text-zinc-950 text-sm font-black disabled:opacity-40"
+                >
+                  {isSavingBulk ? "Хадгалж байна..." : "Эцэслэн хадгалах"}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
         {/* ЦИКЛИЙН ТОЛЛОГЫН ЯВЦ (ЭНД БАЙХ НЬ 100% ЗӨВ) */}
         {liveAnalytics && (
           <div className="flex items-center gap-1.5 bg-zinc-950 px-3 py-1.5 rounded-xl border border-zinc-800 text-sm font-mono">
@@ -221,7 +290,7 @@ export default function InventoryTab({
             type="text"
             value={invSearch}
             onChange={(e) => setInvSearch(e.target.value)}
-            placeholder="Бараа хайх..."
+            placeholder="Бараа хайх"
             className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-sm text-white placeholder:text-zinc-500 outline-none focus:border-zinc-700 w-full sm:w-56"
           />
           {hasSavedCount && lowStockItems.length > 0 && (
@@ -288,9 +357,9 @@ export default function InventoryTab({
               <tbody className="divide-y divide-slate-800/50 text-sm">
                 {ingredients
                   .filter((ing) => {
-                    const matchSearch = ing.name
-                      .toLowerCase()
-                      .includes(invSearch.toLowerCase());
+                    const q = invSearch.toLowerCase().trim();
+                    const matchSearch =
+                      !q || String(ing.name || "").toLowerCase().includes(q);
                     const analItem = liveAnalytics?.all_inventory_data?.find(
                       (i: any) =>
                         i.id === ing.id ||
