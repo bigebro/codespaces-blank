@@ -475,6 +475,9 @@ export type CycleItem = {
   recipeUsageSince: number;
   closeQty?: number | null;
   closeStaff?: string | null;
+  bottleCountEnabled?: boolean;
+  densityGPerMl?: number | null;
+  bottleSizes?: { id: string; label: string; fullMl: number; emptyWeightG: number }[];
 };
 
 export function reviewEnteredCount(item: CycleItem, qty: number, alreadyRecounted: boolean) {
@@ -561,8 +564,10 @@ export function buildCountLog(input: {
   shiftId: string;
   incidentType: string;
   notes: string;
+  countMethod?: string;
+  countDetail?: Record<string, unknown>;
 }) {
-  return {
+  const row: Record<string, unknown> = {
     client_id: input.clientId,
     ingredient_id: input.ingredientId,
     quantity: input.quantity,
@@ -575,6 +580,9 @@ export function buildCountLog(input: {
     shift_id: input.shiftId,
     date: input.now,
   };
+  if (input.countMethod) row.count_method = input.countMethod;
+  if (input.countDetail) row.count_detail = input.countDetail;
+  return row;
 }
 
 /** Хаалтын/нээлтийн тооллого: орлогогүйгээр өмнөх үлдэгдлээс хэт өндөр үсрэлт. */

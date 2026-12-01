@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useIngredients } from "./useIngredients";
 import { Edit2, Trash2 } from "lucide-react";
+import BottleSetupForm from "./BottleSetupForm";
 
 function unitPriceLabel(unit: string) {
   return `1 ${unit || "гр"}-ийн үнэ`;
@@ -493,6 +494,13 @@ export default function IngredientsPanel({
                         </button>
                         <button
                           type="button"
+                          onClick={() => setEditingIngredient(ing)}
+                          className="h-7 px-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs font-bold text-zinc-300"
+                        >
+                          Лааз
+                        </button>
+                        <button
+                          type="button"
                           onClick={async () => {
                             if (
                               !confirm(`"${ing.name}" түүхий эдийг устгах уу?`)
@@ -526,7 +534,7 @@ export default function IngredientsPanel({
       {/* ========================================================================= */}
       {showAddIngModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-950 border border-zinc-700 p-5 rounded-3xl max-w-sm w-full space-y-3">
+          <div className="bg-zinc-950 border border-zinc-700 p-5 rounded-3xl max-w-md w-full space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-zinc-800 pb-2">
               <h3 className="text-sm font-black text-white">
                 + Шинэ Түүхий эд нэмэх
@@ -606,7 +614,7 @@ export default function IngredientsPanel({
       {/* ТҮҮХИЙ ЭД БҮРЭН ЗАСАХ МОДАЛ */}
       {editingIngredient && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-950 border border-zinc-700 p-5 rounded-3xl max-w-sm w-full space-y-3">
+          <div className="bg-zinc-950 border border-zinc-700 p-5 rounded-3xl max-w-md w-full space-y-3 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center border-b border-zinc-800 pb-2">
               <h3 className="text-sm font-black text-white">
                   <Edit2 className="h-4 w-4" />
@@ -669,6 +677,11 @@ export default function IngredientsPanel({
                 />
               </div>
             </div>
+            <BottleSetupForm
+              clientId={activeClient}
+              ingredient={editingIngredient}
+              onIngredientPatch={(patch) => setEditingIngredient({ ...editingIngredient, ...patch })}
+            />
             <div>
               <label className="block text-xs font-bold text-zinc-400 mb-1">
                 Хэвийн нөөц:
@@ -688,15 +701,24 @@ export default function IngredientsPanel({
             <button
               type="button"
               onClick={async () => {
-                const { error } = await supabase
-                  .from("ingredients")
-                  .update({
+                const base = {
                     name: editingIngredient.name,
                     unit: editingIngredient.unit,
                     unit_price: parseFloat(editingIngredient.unit_price) || 0,
                     par_level: parseFloat(editingIngredient.par_level) || 0,
-                  })
-                  .eq("id", editingIngredient.id);
+                };
+                const withBottle = {
+                  ...base,
+                  bottle_count_enabled: Boolean(editingIngredient.bottle_count_enabled),
+                  density_g_per_ml:
+                    editingIngredient.density_g_per_ml == null || editingIngredient.density_g_per_ml === ""
+                      ? null
+                      : Number(editingIngredient.density_g_per_ml),
+                };
+                let { error } = await supabase.from("ingredients").update(withBottle).eq("id", editingIngredient.id);
+                if (error && /does not exist|schema cache|could not find the/i.test(error.message || "")) {
+                  ({ error } = await supabase.from("ingredients").update(base).eq("id", editingIngredient.id));
+                }
 
                 if (error) alert(error.message);
                 else {
