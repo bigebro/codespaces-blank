@@ -2998,9 +2998,16 @@ const handleCloseShift = async () => {
       );
     })()}
 
+    <input
+      type="text"
+      value={kioskSearch}
+      onChange={(e) => setKioskSearch(e.target.value)}
+      placeholder="Бараа хайх"
+      className="mt-2 w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-zinc-700"
+    />
     <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60 pr-1">
       {ingredients
-        .filter((ing) => !kioskSearch || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()))
+        .filter((ing) => !kioskSearch.trim() || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()))
         .map((ing) => (
           <div key={ing.id} className="py-2 flex items-center justify-between gap-2">
             <div>

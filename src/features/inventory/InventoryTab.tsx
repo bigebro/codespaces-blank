@@ -290,7 +290,7 @@ export default function InventoryTab({
             type="text"
             value={invSearch}
             onChange={(e) => setInvSearch(e.target.value)}
-            placeholder="Бараа хайх..."
+            placeholder="Бараа хайх"
             className="bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-1.5 text-sm text-white placeholder:text-zinc-500 outline-none focus:border-zinc-700 w-full sm:w-56"
           />
           {hasSavedCount && lowStockItems.length > 0 && (
@@ -357,9 +357,9 @@ export default function InventoryTab({
               <tbody className="divide-y divide-slate-800/50 text-sm">
                 {ingredients
                   .filter((ing) => {
-                    const matchSearch = ing.name
-                      .toLowerCase()
-                      .includes(invSearch.toLowerCase());
+                    const q = invSearch.toLowerCase().trim();
+                    const matchSearch =
+                      !q || String(ing.name || "").toLowerCase().includes(q);
                     const analItem = liveAnalytics?.all_inventory_data?.find(
                       (i: any) =>
                         i.id === ing.id ||
