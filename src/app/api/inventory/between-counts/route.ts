@@ -23,7 +23,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    return NextResponse.json(await loadBetweenCounts(profile.client_id));
+    const params = new URL(request.url).searchParams;
+    return NextResponse.json(
+      await loadBetweenCounts(profile.client_id, new Date(), { from: params.get("from"), to: params.get("to") }),
+    );
   } catch (error: any) {
     return NextResponse.json({ error: error?.message || "Алдаа гарлаа" }, { status: 500 });
   }

@@ -1,5 +1,7 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import { computeBetweenCounts, lastTwoCounts, recipeUsageEvents, type BetweenCount } from "./betweenCounts";
+import { BASELINE_COUNT, baselineWindow, insideBaseline } from "./countBaseline";
+import { ubDay, ubDayEndIso, ubDayStartIso } from "./ubDate";
 
 const LOOKBACK_DAYS = 180;
 const MAX_PAGES = 50;
@@ -19,10 +21,30 @@ async function fetchAll(
   throw new Error("Тооллого хоорондын тооцоонд өгөгдөл хэт их байна.");
 }
 
-/** Зөвхөн уншина. Бараа бүрийн сүүлийн хоёр тооллогын эхлэлээс хойшхи мөрийг нэг удаа татна. */
-export async function loadBetweenCounts(clientId: string, now = new Date()) {
-  const nowIso = now.toISOString();
-  const since = new Date(now.getTime() - LOOKBACK_DAYS * 86400000).toISOString();
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Зөвхөн уншина. Бараа бүрийн сүүлийн хоёр тооллогын эхлэлээс хойшхи мөрийг нэг удаа татна.
+ * range өгвөл хоёр тооллого хоёул сонгосон хугацаанд байх ёстой. Эхлэлийн тооллогоос өмнөх тооллогыг хэзээ ч хосолохгүй.
+ */
+export async function loadBetweenCounts(clientId: string, now = new Date(), range?: { from?: string | null; to?: string | null }) {
+  const todayDay = ubDay(now);
+  const toDay = range?.to && DAY_RE.test(range.to) && range.to < todayDay ? range.to : todayDay;
+  const fromDay = range?.from && DAY_RE.test(range.from) && range.from <= toDay ? range.from : null;
+  const nowIso = toDay === todayDay ? now.toISOString() : ubDayEndIso(toDay);
+  const since = fromDay ? ubDayStartIso(fromDay) : new Date(now.getTime() - LOOKBACK_DAYS * 86400000).toISOString();
+
+  const { data: baselineRows, error: baselineError } = await supabaseAdmin
+    .from("inventory_logs")
+    .select("date")
+    .eq("client_id", clientId)
+    .eq("type", "count")
+    .eq("incident_type", BASELINE_COUNT)
+    .lte("date", nowIso)
+    .order("date", { ascending: false })
+    .limit(1);
+  if (baselineError) throw new Error(baselineError.message);
+  const baseWin = baselineWindow((baselineRows || []).map((row: any) => row.date).filter(Boolean), toDay);
 
   const [ingredients, countRows] = await Promise.all([
     fetchAll((from, to) =>
@@ -46,9 +68,12 @@ export async function loadBetweenCounts(clientId: string, now = new Date()) {
     ),
   ]);
 
-  const counts: BetweenCount[] = countRows
-    .filter((row) => row.ingredient_id && row.date)
-    .map((row) => ({ ingredient_id: row.ingredient_id, qty: Number(row.quantity) || 0, date: row.date, created_at: row.created_at }));
+  const counts: BetweenCount[] = insideBaseline(
+    countRows
+      .filter((row) => row.ingredient_id && row.date)
+      .map((row) => ({ ingredient_id: row.ingredient_id, qty: Number(row.quantity) || 0, date: row.date, created_at: row.created_at })),
+    baseWin,
+  );
 
   const byIngredient = new Map<string, BetweenCount[]>();
   for (const row of counts) {
@@ -110,5 +135,5 @@ export async function loadBetweenCounts(clientId: string, now = new Date()) {
     usage: recipeUsageEvents(sales, recipes),
     wasteLogs: logs.filter((row) => row.type !== "purchase" && row.date),
   });
-  return { ...result, generatedAt: nowIso };
+  return { ...result, generatedAt: nowIso, range: { from: fromDay, to: toDay }, baselineAt: baseWin.cut };
 }

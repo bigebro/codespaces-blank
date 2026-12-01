@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './supabaseAdmin';
+import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
 import { calculateMatchScore, transliterate } from './autoReconcile';
 import { analyticsPeriod, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
@@ -316,7 +317,7 @@ export async function getAnalyticsData(
     fetchPaged((from, to) =>
       supabaseAdmin
         .from("inventory_logs")
-        .select("date, type, quantity, ingredient_id")
+        .select("date, type, quantity, ingredient_id, incident_type")
         .eq("client_id", clientId.trim())
         .gt("date", finalEndDate)
         .lte("date", afterLimit)
@@ -532,8 +533,16 @@ export async function getAnalyticsData(
     afterCounts[key].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }
 
+  // «Эхлэлийн тооллого»: тооллогын хос түүнийг давж хуучин тооллоготой харьцуулагдахгүй.
+  const countBaseline = baselineWindow(
+    [...(rawInventoryLogs || []), ...(rawAfterLogs || [])]
+      .filter((log: any) => isBaselineCount(log) && log.date)
+      .map((log: any) => log.date),
+    countEndDay,
+  );
+
 for (const key in master) {
-  const history = (itemCountsHistory[key] || []).concat(afterCounts[key] || []).sort(
+  const history = insideBaseline((itemCountsHistory[key] || []).concat(afterCounts[key] || []), countBaseline).sort(
     (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
   );
   master[key].purchases_after = afterPurchases[key] || [];
