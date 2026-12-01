@@ -3,7 +3,9 @@
 import { useRef, useState } from "react";
 import CountPad from "@/features/kiosk/CountPad";
 import BottleCountFields from "@/features/kiosk/BottleCountFields";
-import { BOTTLE_SETUP_FALLBACK, computeBottleTotal, mergeBottleDraft, showBottleCount } from "@/lib/bottleCount";
+import RoughCountTaps from "@/features/kiosk/RoughCountTaps";
+import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount } from "@/lib/bottleCount";
+import { showRoughCount } from "@/lib/roughCount";
 import {
   displayUnit,
   nightDifference,
@@ -129,25 +131,25 @@ export default function CycleCount({
   }
 
   function submitCount() {
-    const useBottle = showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []);
-    let qty = 0;
-    let method: { countMethod: string; countDetail?: Record<string, unknown> } = { countMethod: "exact" };
-    if (useBottle) {
-      const computed = computeBottleTotal(mergeBottleDraft(value, item.bottleSizes || []), item.bottleSizes || [], item.densityGPerMl);
-      if (!computed.ok) {
-        setError(computed.error);
-        return;
-      }
-      qty = computed.ml;
-      method = { countMethod: "bottle", countDetail: computed.detail };
-    } else {
-      if (value.trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0) {
-        setError("Тоо оруулна уу.");
-        return;
-      }
-      qty = Number(value);
+    const resolved = resolveCountValue(value, {
+      bottleCountEnabled: item.bottleCountEnabled,
+      bottleSizes: item.bottleSizes,
+      densityGPerMl: item.densityGPerMl,
+    });
+    if (!resolved.ok) {
+      setError(resolved.error);
+      return;
     }
+    const qty = resolved.quantity;
+    const method: { countMethod: string; countDetail?: Record<string, unknown> } = {
+      countMethod: resolved.method,
+      countDetail: resolved.detail,
+    };
     setMethods((prev) => ({ ...prev, [item.id]: method }));
+    if (resolved.method === "rough") {
+      remember(qty, undefined, undefined, method);
+      return;
+    }
     const review = reviewEnteredCount(item, qty, recounting);
     if (review.needsRecount) {
       setRecounting(true);
@@ -225,6 +227,22 @@ export default function CycleCount({
               <BottleCountFields
                 sizes={item.bottleSizes || []}
                 density={item.densityGPerMl}
+                value={value}
+                onChange={setValue}
+              />
+            </div>
+          ) : showRoughCount({
+              allowRoughCount: item.allowRoughCount,
+              parLevel: item.parLevel,
+              lastPurchaseQty: item.lastPurchaseQty,
+            }, false) ? (
+            <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+              <p className="text-lg font-black text-white">{item.name}</p>
+              <p className="text-xs text-zinc-400">{item.unit}</p>
+              <RoughCountTaps
+                key={item.id}
+                item={item}
+                unit={item.unit}
                 value={value}
                 onChange={setValue}
               />

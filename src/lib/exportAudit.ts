@@ -1,3 +1,4 @@
+import { countMethodLabel } from "@/lib/roughCount";
 import * as XLSX from "xlsx";
 
 export function exportAuditExcel(
@@ -457,6 +458,7 @@ export function exportAuditExcel(
   // =========================================================================
   // 6. АГУУЛАХЫН_ТЭНЦЭЛ (БҮХ БАРААНЫ ТООЛЛОГО & ТАТАН АВАЛТЫН АНГИЛАЛ)
   // =========================================================================
+  const invItems = analyticsData.all_inventory_data || [];
   const invHeader = [
     [
       "№",
@@ -464,24 +466,33 @@ export function exportAuditExcel(
       "НЭГЖ",
       "НЭГЖИЙН ҮНЭ",
       "БОДИТ ҮЛДЭГДЭЛ",
+      "ТООЛОХ АРГА",
       "ХЭВИЙН НӨӨЦ (PAR)",
       "ЗӨВЛӨХ ЗАХИАЛГА",
       "АЛДАГДАЛ (₮)",
     ],
   ];
 
-  const invRows = (analyticsData.all_inventory_data || []).map(
+  const invRows = invItems.map(
     (i: any, idx: number) => [
       idx + 1,
       i.name,
       i.unit,
       `${parseFloat(i.price).toLocaleString()} ₮`,
       `${i.live_stock} ${i.unit}`,
+      i.last_count_method === "rough" ? "Ойролцоогоор" : countMethodLabel(i.last_count_method),
       `${i.par_level} ${i.unit}`,
       `${i.suggested_order} ${i.unit}`,
       i.impact ? `${Math.round(i.impact).toLocaleString()} ₮` : "-",
     ],
   );
+  const stockValue = invItems.reduce((sum: number, i: any) => sum + (Number(i.live_stock) || 0) * (Number(i.price) || 0), 0);
+  const roughValue = invItems
+    .filter((i: any) => i.last_count_method === "rough")
+    .reduce((sum: number, i: any) => sum + (Number(i.live_stock) || 0) * (Number(i.price) || 0), 0);
+  invRows.push([]);
+  invRows.push(["", "Нийт нөөцийн үнэ", "", "", "", "", "", "", `${Math.round(stockValue).toLocaleString()} ₮`]);
+  invRows.push(["", "Үүнээс ойролцоогоор", "", "", "", "", "", "", `${Math.round(roughValue).toLocaleString()} ₮`]);
 
   const wsInv = XLSX.utils.aoa_to_sheet([...invHeader, ...invRows]);
   wsInv["!cols"] = [
@@ -490,6 +501,7 @@ export function exportAuditExcel(
     { wch: 8 },
     { wch: 16 },
     { wch: 18 },
+    { wch: 16 },
     { wch: 18 },
     { wch: 18 },
     { wch: 18 },

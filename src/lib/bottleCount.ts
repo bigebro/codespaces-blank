@@ -1,3 +1,4 @@
+import { parseRoughDraft } from "@/lib/roughCount";
 export const DEFAULT_SYRUP_DENSITY = 1.3;
 export const WEIGHT_TOLERANCE_G = 5;
 export const FULL_WEIGHT_TOLERANCE = 0.05;
@@ -211,13 +212,23 @@ export function resolveCountValue(
     bottle_sizes?: any[] | null;
     density_g_per_ml?: number | null;
     densityGPerMl?: number | null;
+    allow_rough_count?: boolean | null;
+    allowRoughCount?: boolean | null;
+    par_level?: number | null;
+    parLevel?: number | null;
+    last_purchase_qty?: number | null;
+    lastPurchaseQty?: number | null;
   },
-): { ok: true; quantity: number; method: "bottle" | "exact"; detail?: Record<string, unknown> } | { ok: false; error: string } {
+): { ok: true; quantity: number; method: "bottle" | "exact" | "rough"; detail?: Record<string, unknown> } | { ok: false; error: string } {
   const sizes = sizesFromIngredient(item);
   if (showBottleCount(item, sizes)) {
     const computed = computeBottleTotal(mergeBottleDraft(raw, sizes), sizes, item.densityGPerMl ?? item.density_g_per_ml);
     if (!computed.ok) return { ok: false, error: computed.error };
     return { ok: true, quantity: computed.ml, method: "bottle", detail: computed.detail };
+  }
+  const rough = parseRoughDraft(raw);
+  if (rough) {
+    return { ok: true, quantity: rough.qty, method: "rough", detail: { kind: "rough", tap: rough.tap } };
   }
   const qty = parseLocaleNumber(raw);
   if (qty == null || qty < 0) return { ok: false, error: "Тоо оруулна уу." };

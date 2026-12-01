@@ -6,8 +6,9 @@ import { supabase } from "@/lib/supabase";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "@/lib/countDraft";
 import { BASELINE_COUNT, BASELINE_LABEL } from "@/lib/countBaseline";
 import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchema";
-import { resolveCountValue, showBottleCount, sizesFromIngredient } from "@/lib/bottleCount";
-import BottleCountFields from "@/features/kiosk/BottleCountFields";
+import { resolveCountValue, sizesFromIngredient } from "@/lib/bottleCount";
+import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
+import CountEntryFields from "@/features/kiosk/CountEntryFields";
 
 interface InventoryTabProps {
   activeClient: string;
@@ -50,6 +51,7 @@ export default function InventoryTab({
   const [showFinish, setShowFinish] = useState(false);
   const [markBaseline, setMarkBaseline] = useState(false);
   const [bottleSizes, setBottleSizes] = useState<Record<string, any[]>>({});
+  const [lastPurchaseQty, setLastPurchaseQty] = useState<Record<string, number>>({});
   const draftReadyRef = useRef("");
   const draftKey = activeClient ? countDraftKey(activeClient, "manager_grid") : "";
 
@@ -97,21 +99,38 @@ export default function InventoryTab({
     if (!activeClient) return;
     let cancelled = false;
     (async () => {
-      const { data, error } = await supabase
-        .from("ingredient_bottle_sizes")
-        .select("id, ingredient_id, label, full_ml, empty_weight_g")
-        .eq("client_id", activeClient);
+      const [{ data, error }, purchases] = await Promise.all([
+        supabase
+          .from("ingredient_bottle_sizes")
+          .select("id, ingredient_id, label, full_ml, empty_weight_g")
+          .eq("client_id", activeClient),
+        supabase
+          .from("inventory_logs")
+          .select("ingredient_id, quantity, date")
+          .eq("client_id", activeClient)
+          .eq("type", "purchase")
+          .gte("date", new Date(Date.now() - 180 * 86400000).toISOString())
+          .order("date", { ascending: false })
+          .limit(3000),
+      ]);
       if (cancelled) return;
       if (error) {
         if (!isMissingSchemaError(error)) console.error(error.message);
         setBottleSizes({});
-        return;
+      } else {
+        const map: Record<string, any[]> = {};
+        for (const row of data || []) {
+          (map[row.ingredient_id] ||= []).push(row);
+        }
+        setBottleSizes(map);
       }
-      const map: Record<string, any[]> = {};
-      for (const row of data || []) {
-        (map[row.ingredient_id] ||= []).push(row);
+      if (!purchases.error) {
+        const map: Record<string, number> = {};
+        lastPurchaseQtyByIngredient(purchases.data || []).forEach((qty, id) => {
+          map[id] = qty;
+        });
+        setLastPurchaseQty(map);
       }
-      setBottleSizes(map);
     })();
     return () => {
       cancelled = true;
@@ -139,7 +158,7 @@ export default function InventoryTab({
 // GRID ТООЛЛОГО БӨӨНӨӨР ХАДГАЛАХ
   const handleBulkSave = async () => {
     // 1. ХАДГАЛАХААС ӨМНӨХ УХААЛАГ ШАЛГАЛТУУД (SMART GUARDRAILS)
-    const resolvedCounts: Record<string, { quantity: number; method: "bottle" | "exact"; detail?: Record<string, unknown> }> = {};
+    const resolvedCounts: Record<string, { quantity: number; method: "bottle" | "exact" | "rough"; detail?: Record<string, unknown> }> = {};
     for (const id of Object.keys(bulkStock)) {
       let val = bulkStock[id];
       if (val === undefined || !isDraftFilled(val)) continue;
@@ -147,7 +166,7 @@ export default function InventoryTab({
       const ing = ingredients.find((i) => i.id === id);
       if (!ing) continue;
       const item = { ...ing, bottle_sizes: bottleSizes[id] || ing.bottle_sizes || [] };
-      const resolved = resolveCountValue(val, item);
+      const resolved = resolveCountValue(val, { ...item, bottle_sizes: bottleSizes[id] || item.bottle_sizes, last_purchase_qty: lastPurchaseQty[id] ?? item.last_purchase_qty });
       if (!resolved.ok) {
         alert(`Алдаа: [${ing.name}] ${resolved.error}`);
         return;
@@ -669,33 +688,19 @@ export default function InventoryTab({
 
                         {/* 7. БОДИТ ТООЛЛОГО ЗАСАХ */}
                         <td className="py-2.5 px-3 text-right">
-                          {showBottleCount(ing, sizesFromIngredient({ ...ing, bottle_sizes: bottleSizes[ing.id] || [] })) ? (
-                            <BottleCountFields
-                              compact
-                              sizes={sizesFromIngredient({ ...ing, bottle_sizes: bottleSizes[ing.id] || [] })}
-                              density={ing.density_g_per_ml}
-                              value={bulkStock[ing.id] ?? ""}
-                              onChange={(next) => setBulkStock({ ...bulkStock, [ing.id]: next })}
-                            />
-                          ) : (
-                          <input
-                            type="number"
-                            step="any"
-                            value={
-                              bulkStock[ing.id] !== undefined
-                                ? bulkStock[ing.id]
-                                : ing.current_stock || ""
-                            }
-                            onChange={(e) =>
-                              setBulkStock({
-                                ...bulkStock,
-                                [ing.id]: e.target.value,
-                              })
-                            }
-                            placeholder={ing.bottle_count_enabled ? "мл" : "Тоо..."}
-                            className="bg-zinc-950 border border-zinc-700 focus:border-zinc-700 rounded-lg px-2.5 py-1 text-right text-white font-black text-sm w-20 sm:w-24 outline-none font-mono"
+                          <CountEntryFields
+                            compact
+                            item={{
+                              ...ing,
+                              bottle_sizes: bottleSizes[ing.id] || [],
+                              last_purchase_qty: lastPurchaseQty[ing.id] ?? ing.last_purchase_qty,
+                            }}
+                            sizes={sizesFromIngredient({ ...ing, bottle_sizes: bottleSizes[ing.id] || [] })}
+                            value={bulkStock[ing.id]}
+                            fallbackValue={ing.current_stock || ""}
+                            onChange={(next) => setBulkStock({ ...bulkStock, [ing.id]: next })}
+                            inputClassName="bg-zinc-950 border border-zinc-700 focus:border-zinc-700 rounded-lg px-2.5 py-1 text-right text-white font-black text-sm w-20 sm:w-24 outline-none font-mono"
                           />
-                          )}
                         </td>
                       </tr>
                     );

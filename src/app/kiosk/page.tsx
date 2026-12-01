@@ -8,7 +8,7 @@ import OwnScore from "../../features/kiosk/OwnScore";
 import CupCheck from "../../features/finance/CupCheck";
 import TeamGoalBar from "../../features/finance/TeamGoalBar";
 import CycleCount, { type CycleResult } from "../../features/kiosk/CycleCount";
-import BottleCountFields from "../../features/kiosk/BottleCountFields";
+import CountEntryFields from "../../features/kiosk/CountEntryFields";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
@@ -1319,7 +1319,7 @@ const handleKioskBulkSave = async () => {
 
     try {
       // 1. ХАДГАЛАХААС ӨМНӨХ УХААЛАГ ШАЛГАЛТУУД (Грамм/Кг андуурах, илүү 0 дарахыг барих)
-      const resolvedCounts: Record<string, { quantity: number; method: "bottle" | "exact"; detail?: Record<string, unknown> }> = {};
+      const resolvedCounts: Record<string, { quantity: number; method: "bottle" | "exact" | "rough"; detail?: Record<string, unknown> }> = {};
       for (const id of Object.keys(kioskBulkStock)) {
         let val = kioskBulkStock[id];
         if (val === undefined || !isDraftFilled(val)) continue;
@@ -3035,26 +3035,15 @@ const handleCloseShift = async () => {
               <span className="font-bold text-sm text-white block">{tName(ing.name)}</span>
               <span className="text-xs text-zinc-500 font-mono">Нэгж: {tUnit(showBottleCount(ing, sizesFromIngredient(ing)) ? "мл" : ing.unit)}</span>
             </div>
-            {showBottleCount(ing, sizesFromIngredient(ing)) ? (
-              <div className="w-full max-w-xs">
-                <BottleCountFields
-                  compact
-                  sizes={sizesFromIngredient(ing)}
-                  density={ing.density_g_per_ml}
-                  value={kioskBulkStock[ing.id] ?? ""}
-                  onChange={(next) => setKioskBulkStock({ ...kioskBulkStock, [ing.id]: next })}
-                />
-              </div>
-            ) : (
-            <input
-              type="number"
-              step="any"
-              placeholder={ing.bottle_count_enabled ? "мл" : "Тоо..."}
-              value={kioskBulkStock[ing.id] ?? ""}
-              onChange={(e) => setKioskBulkStock({ ...kioskBulkStock, [ing.id]: e.target.value })}
-              className="w-24 bg-zinc-900 border border-zinc-700 focus:border-white rounded-xl py-1.5 px-2 text-right text-white font-mono font-black text-sm outline-none"
-            />
-            )}
+            <div className="w-full max-w-xs">
+              <CountEntryFields
+                compact
+                item={ing}
+                sizes={sizesFromIngredient(ing)}
+                value={kioskBulkStock[ing.id] ?? ""}
+                onChange={(next) => setKioskBulkStock({ ...kioskBulkStock, [ing.id]: next })}
+              />
+            </div>
           </div>
         ))}
     </div>
@@ -4725,13 +4714,15 @@ const handleCloseShift = async () => {
                           return (
                             <label key={id} className="flex flex-col gap-2 text-sm">
                               <span className="text-zinc-300">{ing?.name || "Бараа"}</span>
-                              {ing && showBottleCount(ing, sizesFromIngredient(ing)) ? (
-                                <BottleCountFields
+                              {ing ? (
+                                <CountEntryFields
                                   compact
+                                  item={ing}
                                   sizes={sizesFromIngredient(ing)}
-                                  density={ing.density_g_per_ml}
                                   value={countDraft[`${t.id}:${id}`] || ""}
                                   onChange={(next) => setCountDraft((prev) => ({ ...prev, [`${t.id}:${id}`]: next }))}
+                                  disabled={t.done}
+                                  inputClassName="w-28 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-right text-white"
                                 />
                               ) : (
                               <input

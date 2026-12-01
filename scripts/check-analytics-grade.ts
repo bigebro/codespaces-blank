@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { applyCountPick, gradeIngredient } from "../src/lib/analytics";
+import { ROUGH_REASON } from "../src/lib/roughCount";
 
 const START = "2026-11-01";
 const END = "2026-11-30";
@@ -27,7 +28,7 @@ function blank(extra: Record<string, unknown> = {}) {
   };
 }
 
-function grade(history: Array<{ date: string; qty: number; id: string }>, extra: Record<string, unknown> = {}) {
+function grade(history: Array<{ date: string; qty: number; id: string; method?: string }>, extra: Record<string, unknown> = {}) {
   const item = blank(extra);
   applyCountPick(item, history, START, END, LIMIT);
   return gradeIngredient(item, START, END, 1000);
@@ -92,5 +93,28 @@ assert.notEqual(today?.status, "Verified");
 assert.equal(today?.status, "Missing");
 assert.equal(todayItem.has_start, true);
 assert.equal(todayItem.has_end, false);
+
+const roughFar = grade(
+  [
+    { id: "a", date: "2026-10-31T21:00:00+08:00", qty: 10, method: "rough" },
+    { id: "b", date: "2026-12-01T10:00:00+08:00", qty: 1, method: "exact" },
+  ],
+  { purchased: 0, theoretical: 2, purchase_value: 2000 },
+);
+assert.equal(roughFar?.status, "Verified", `rough endpoints stay Verified, got ${roughFar?.status} ${roughFar?.reasons}`);
+assert.equal(roughFar?.far, false);
+assert.ok(roughFar?.reasons.includes(ROUGH_REASON));
+assert.equal(roughFar?.reasons.some((reason) => reason.includes("30%")), false);
+
+const exactFar = grade(
+  [
+    { id: "a", date: "2026-10-31T21:00:00+08:00", qty: 10 },
+    { id: "b", date: "2026-12-01T10:00:00+08:00", qty: 1 },
+  ],
+  { purchased: 0, theoretical: 2, purchase_value: 2000 },
+);
+assert.equal(exactFar?.status, "Check");
+assert.equal(exactFar?.far, true);
+assert.ok(exactFar?.reasons.some((reason) => reason.includes("30%")));
 
 console.log("analytics grade checks passed");

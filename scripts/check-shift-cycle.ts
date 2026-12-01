@@ -312,4 +312,21 @@ assert.equal(gapRecountRemaining(
   },
 ), 0, "boost ends after two follow-up counts even if the gap remains");
 
+const roughPool: CycleCandidate[] = [
+  { id: "cheap", purchaseValue30d: 100, shiftsSinceCount: 5 },
+  { id: "costly-rough", purchaseValue30d: 100000, shiftsSinceCount: 5, allowRoughCount: true },
+  { id: "costly-exact", purchaseValue30d: 100000, shiftsSinceCount: 5 },
+  ...Array.from({ length: 17 }, (_, index) => ({
+    id: `x${index}`,
+    purchaseValue30d: 100,
+    shiftsSinceCount: 0,
+  })),
+];
+const roughPicked = pickCloseItems(roughPool, []);
+assert.equal(roughPicked[0], "costly-exact", "exact high-value item still gets the purchase-value boost");
+assert.ok(
+  !roughPicked.includes("costly-rough") || roughPicked.indexOf("costly-exact") < roughPicked.indexOf("costly-rough"),
+  "rough items should not outrank on purchase value alone",
+);
+
 console.log("shift cycle checks passed");

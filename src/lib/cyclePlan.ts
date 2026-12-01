@@ -3,6 +3,7 @@ import { calculateMatchScore } from "@/lib/autoReconcile";
 import { countStreak, gapRecountRemaining, newestCount, pickCloseItems, sumBetween, type CycleCandidate, type CycleItem } from "@/lib/shiftCycle";
 import { movedSinceLastCount, recipeUsageEvents } from "@/lib/betweenCounts";
 import { isMissingSchemaError } from "@/lib/countSchema";
+import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 
 type CountRow = {
   id: string;
@@ -229,6 +230,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         // Өмнөх хаалтад дөнгөж тоологдсон бараа: борлуулалтаар «хөдөлсөн» ч дараагийн хаалтад дахин түрүүлэхгүй.
         movedSinceCount: moved.has(row.id) && index !== 0,
         neverCounted: !lastCountAt.has(row.id),
+        allowRoughCount: Boolean(row.allow_rough_count),
         gapRecountRemaining: gapRecountRemaining(
           (closeRowsByIngredient.get(row.id) || []).map((item) => ({
             qty: Number(item.quantity) || 0,
@@ -346,6 +348,14 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     bottleSizesByIngredient.set(row.ingredient_id, list);
   }
 
+  const lastPurchaseQty = lastPurchaseQtyByIngredient(
+    [...purchaseRows, ...gapPurchases].map((row) => ({
+      ingredient_id: row.ingredient_id,
+      quantity: row.quantity,
+      date: row.date,
+    })),
+  );
+
   const ingredientById = new Map(ingredients.map((row) => [row.id, row]));
 
   function usageSince(ingredientId: string, from: string | null) {
@@ -400,6 +410,9 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       bottleCountEnabled: Boolean(ing.bottle_count_enabled),
       densityGPerMl: ing.density_g_per_ml == null || ing.density_g_per_ml === "" ? null : Number(ing.density_g_per_ml),
       bottleSizes: bottleSizesByIngredient.get(id) || [],
+      allowRoughCount: Boolean(ing.allow_rough_count),
+      parLevel: Number(ing.par_level) || 0,
+      lastPurchaseQty: lastPurchaseQty.get(id) ?? null,
     };
   }
 

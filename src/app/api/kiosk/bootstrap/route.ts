@@ -4,6 +4,7 @@ import { requireKioskDevice, requireKioskWorker } from "@/lib/kioskAuth";
 import { ubDayStartIso, ubDay } from "@/lib/ubDate";
 import { sortLogsNewestFirst } from "@/lib/logSort";
 import { isMissingSchemaError } from "@/lib/countSchema";
+import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 
 export const dynamic = "force-dynamic";
 
@@ -46,8 +47,22 @@ async function loadKioskIngredients(clientId: string) {
   } else if (!isMissingSchemaError(sizes.error)) {
     return { data: null, error: sizes.error };
   }
+  const since = new Date(Date.now() - 180 * 86400000).toISOString();
+  const purchases = await supabaseAdmin
+    .from("inventory_logs")
+    .select("ingredient_id, quantity, date")
+    .eq("client_id", clientId)
+    .eq("type", "purchase")
+    .gte("date", since)
+    .order("date", { ascending: false })
+    .limit(3000);
+  const lastPurchase = lastPurchaseQtyByIngredient(purchases.error ? [] : (purchases.data || []));
   return {
-    data: (result.data || []).map((row) => ({ ...row, bottle_sizes: byIngredient.get(row.id) || [] })),
+    data: (result.data || []).map((row) => ({
+      ...row,
+      bottle_sizes: byIngredient.get(row.id) || [],
+      last_purchase_qty: lastPurchase.get(row.id) ?? null,
+    })),
     error: result.error,
   };
 }

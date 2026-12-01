@@ -251,6 +251,8 @@ export type CycleCandidate = {
   neverCounted?: boolean;
   /** Сүүлийн том зөрүүний дараа дахин тоолох ёстой үлдсэн ээлж (0–2). */
   gapRecountRemaining?: number;
+  /** Ойролцоогоор тоолдог бараа 30 хоногийн худалдан авалтын үнийн нэмэгдэл авахгүй. */
+  allowRoughCount?: boolean;
 };
 
 /**
@@ -278,7 +280,7 @@ function sameSet(a: string[], b: string[]) {
 }
 
 function cycleScore(item: CycleCandidate, maxValue: number) {
-  const value = Number(item.purchaseValue30d) || 0;
+  const value = item.allowRoughCount ? 0 : Number(item.purchaseValue30d) || 0;
   const boost = maxValue > 0 ? (value / maxValue) * 0.75 : 0;
   const moved = item.movedSinceCount === true || item.neverCounted === true ? MOVED_PRIORITY_SHIFTS : 0;
   return (Number(item.shiftsSinceCount) || 0) + boost + moved;
@@ -478,6 +480,9 @@ export type CycleItem = {
   bottleCountEnabled?: boolean;
   densityGPerMl?: number | null;
   bottleSizes?: { id: string; label: string; fullMl: number; emptyWeightG: number }[];
+  allowRoughCount?: boolean;
+  parLevel?: number | null;
+  lastPurchaseQty?: number | null;
 };
 
 export function reviewEnteredCount(item: CycleItem, qty: number, alreadyRecounted: boolean) {

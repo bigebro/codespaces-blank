@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useIngredients } from "./useIngredients";
 import { Edit2, Trash2 } from "lucide-react";
 import BottleSetupForm from "./BottleSetupForm";
+import { isMissingSchemaError } from "@/lib/countSchema";
 
 function unitPriceLabel(unit: string) {
   return `1 ${unit || "гр"}-ийн үнэ`;
@@ -29,13 +30,16 @@ export default function IngredientsPanel({
     unit: "гр",
     price: "",
     par: "0",
+    allowRough: false,
   });
+  const [roughUnsupported, setRoughUnsupported] = useState(false);
   const [editingIngId, setEditingIngId] = useState<string | null>(null);
   const [editingIngDraft, setEditingIngDraft] = useState({
     name: "",
     unit: "гр",
     price: "",
     par: "0",
+    allowRough: false,
   });
   const [ingSearch, setIngSearch] = useState("");
   const [showAddIngModal, setShowAddIngModal] = useState(false);
@@ -44,9 +48,31 @@ export default function IngredientsPanel({
     unit: "гр",
     price: "",
     par: "0",
+    allowRough: false,
   });
   // 1. Hook-оор датагаа татна
   const { fetchIngredients } = useIngredients(activeClient);
+
+  async function saveIngredientRow(payload: Record<string, unknown>, id?: string): Promise<{ data: any | null; error: any | null }> {
+    if (id) {
+      const first = await supabase.from("ingredients").update(payload).eq("id", id);
+      if (first.error && isMissingSchemaError(first.error)) {
+        const { allow_rough_count: _ignored, ...basic } = payload as any;
+        setRoughUnsupported(true);
+        const retry = await supabase.from("ingredients").update(basic).eq("id", id);
+        return { data: null, error: retry.error };
+      }
+      return { data: null, error: first.error };
+    }
+    const inserted = await supabase.from("ingredients").insert([payload]).select().single();
+    if (inserted.error && isMissingSchemaError(inserted.error)) {
+      const { allow_rough_count: _ignored, ...basic } = payload as any;
+      setRoughUnsupported(true);
+      const retry = await supabase.from("ingredients").insert([basic]).select().single();
+      return { data: retry.data, error: retry.error };
+    }
+    return { data: inserted.data, error: inserted.error };
+  }
   const [editingIngredient, setEditingIngredient] = useState<any | null>(null);
 
   // Түүхий эд: Хүснэгт дотор шинэ мөр нэмэх & мөр засах
@@ -58,24 +84,19 @@ export default function IngredientsPanel({
 
   const handleSaveNewIng = async () => {
     if (!newIngDraft.name.trim()) return;
-    const { data } = await supabase
-      .from("ingredients")
-      .insert([
-        {
-          client_id: activeClient,
-          name: newIngDraft.name.trim(),
-          unit: newIngDraft.unit || "гр",
-          unit_price: parseFloat(newIngDraft.price) || 0,
-          par_level: parseFloat(newIngDraft.par) || 0,
-          current_stock: 0,
-        },
-      ])
-      .select()
-      .single();
+    const { data } = await saveIngredientRow({
+      client_id: activeClient,
+      name: newIngDraft.name.trim(),
+      unit: newIngDraft.unit || "гр",
+      unit_price: parseFloat(newIngDraft.price) || 0,
+      par_level: parseFloat(newIngDraft.par) || 0,
+      current_stock: 0,
+      allow_rough_count: Boolean(newIngDraft.allowRough),
+    });
 
     if (data) setIngredients((prev: any[]) => [data, ...prev]);
     setIsAddingIngRow(false);
-    setNewIngDraft({ name: "", unit: "гр", price: "", par: "0" });
+    setNewIngDraft({ name: "", unit: "гр", price: "", par: "0", allowRough: false });
   };
 
   const handleSaveEditedIng = async (ing: any) => {
@@ -85,20 +106,19 @@ export default function IngredientsPanel({
       unit: editingIngDraft.unit,
       unit_price: parseFloat(editingIngDraft.price) || 0,
       par_level: parseFloat(editingIngDraft.par) || 0,
+      allow_rough_count: Boolean(editingIngDraft.allowRough),
     };
     setIngredients((prev: any[]) =>
       prev.map((i) => (i.id === ing.id ? updatedObj : i)),
     );
     setEditingIngId(null);
-    await supabase
-      .from("ingredients")
-      .update({
-        name: updatedObj.name,
-        unit: updatedObj.unit,
-        unit_price: updatedObj.unit_price,
-        par_level: updatedObj.par_level,
-      })
-      .eq("id", ing.id);
+    await saveIngredientRow({
+      name: updatedObj.name,
+      unit: updatedObj.unit,
+      unit_price: updatedObj.unit_price,
+      par_level: updatedObj.par_level,
+      allow_rough_count: updatedObj.allow_rough_count,
+    }, ing.id);
     fetchIngredients();
   };
 
@@ -148,6 +168,7 @@ export default function IngredientsPanel({
                 unit: "гр",
                 price: "",
                 par: "0",
+                allowRough: false,
               });
             }}
             className={`${
@@ -162,6 +183,9 @@ export default function IngredientsPanel({
       </div>
 
       <p className="text-xs text-zinc-400">{UNIT_PRICE_EXAMPLE}</p>
+      {!roughUnsupported && (
+        <p className="text-xs text-zinc-400">«Ойролцоогоор тоолох»-г тэмдэглэсэн барааг Хоосон, Бага, Хагас, Дүүрэн гэж тоолно. Бусад нь яг тоогоор.</p>
+      )}
       <div className="overflow-x-auto max-h-[420px] border border-zinc-800 rounded-2xl">
         <table className="w-full text-left text-sm">
           <thead className="bg-zinc-950 text-zinc-400 uppercase font-bold sticky top-0 border-b border-zinc-800 z-10">
@@ -185,6 +209,9 @@ export default function IngredientsPanel({
               <th className="py-3 px-3">Хэмжих нэгж</th>
               <th className="py-3 px-3 text-right">1 нэгжийн үнэ (₮)</th>
               <th className="py-3 px-3 text-right">Хэвийн нөөц</th>
+              {!roughUnsupported && (
+                <th className="py-3 px-3 text-center whitespace-normal leading-tight">Ойролцоогоор тоолох</th>
+              )}
               <th className="py-3 px-3 text-right">Үйлдэл</th>
             </tr>
           </thead>
@@ -262,35 +289,23 @@ export default function IngredientsPanel({
                     className="w-20 bg-zinc-950 border border-zinc-700/60 rounded-lg px-2.5 py-1 text-right text-sm text-white font-mono outline-none"
                   />
                 </td>
+                {!roughUnsupported && (
+                  <td className="py-2 px-3 text-center">
+                    <input
+                      type="checkbox"
+                      checked={newIngDraft.allowRough}
+                      onChange={(e) => setNewIngDraft({ ...newIngDraft, allowRough: e.target.checked })}
+                      className="w-4 h-4 accent-emerald-500 cursor-pointer rounded"
+                      title="Ойролцоогоор тоолох"
+                    />
+                  </td>
+                )}
                 <td className="py-2 px-3 text-right">
                   <div className="flex items-center justify-end gap-1">
                     <button
                       type="button"
                       disabled={!newIngDraft.name.trim()}
-                      onClick={async () => {
-                        const { data } = await supabase
-                          .from("ingredients")
-                          .insert([
-                            {
-                              client_id: activeClient,
-                              name: newIngDraft.name.trim(),
-                              unit: newIngDraft.unit || "гр",
-                              unit_price: parseFloat(newIngDraft.price) || 0,
-                              par_level: parseFloat(newIngDraft.par) || 0,
-                              current_stock: 0,
-                            },
-                          ])
-                          .select()
-                          .single();
-                        if (data) setIngredients((prev) => [data, ...prev]);
-                        setIsAddingIngRow(false);
-                        setNewIngDraft({
-                          name: "",
-                          unit: "гр",
-                          price: "",
-                          par: "0",
-                        });
-                      }}
+                      onClick={handleSaveNewIng}
                       className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-2.5 py-1 rounded-lg text-sm transition"
                       title="Хадгалах"
                     >
@@ -396,37 +411,27 @@ export default function IngredientsPanel({
                           className="w-20 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-right text-sm text-white font-mono outline-none"
                         />
                       </td>
+                      {!roughUnsupported && (
+                        <td className="py-2 px-3 text-center">
+                          <input
+                            type="checkbox"
+                            checked={editingIngDraft.allowRough}
+                            onChange={(e) =>
+                              setEditingIngDraft({
+                                ...editingIngDraft,
+                                allowRough: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 accent-emerald-500 cursor-pointer rounded"
+                            title="Ойролцоогоор тоолох"
+                          />
+                        </td>
+                      )}
                       <td className="py-2 px-3 text-right">
                         <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
-                            onClick={async () => {
-                              const updatedObj = {
-                                ...ing,
-                                name: editingIngDraft.name.trim() || ing.name,
-                                unit: editingIngDraft.unit,
-                                unit_price:
-                                  parseFloat(editingIngDraft.price) || 0,
-                                par_level: parseFloat(editingIngDraft.par) || 0,
-                              };
-                              // 0ms Optimistic UI
-                              setIngredients((prev) =>
-                                prev.map((i) =>
-                                  i.id === ing.id ? updatedObj : i,
-                                ),
-                              );
-                              setEditingIngId(null);
-                              await supabase
-                                .from("ingredients")
-                                .update({
-                                  name: updatedObj.name,
-                                  unit: updatedObj.unit,
-                                  unit_price: updatedObj.unit_price,
-                                  par_level: updatedObj.par_level,
-                                })
-                                .eq("id", ing.id);
-                              fetchIngredients();
-                            }}
+                            onClick={() => handleSaveEditedIng(ing)}
                             className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-2.5 py-1 rounded-lg text-sm transition"
                             title="Батлах"
                           >
@@ -474,6 +479,32 @@ export default function IngredientsPanel({
                     <td className="py-2.5 px-3 text-right text-zinc-300 font-mono">
                       {ing.par_level || 0} {ing.unit}
                     </td>
+                    {!roughUnsupported && (
+                      <td className="py-2.5 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(ing.allow_rough_count)}
+                          onChange={async (e) => {
+                            const next = e.target.checked;
+                            setIngredients((prev) =>
+                              prev.map((i) =>
+                                i.id === ing.id ? { ...i, allow_rough_count: next } : i,
+                              ),
+                            );
+                            const result = await saveIngredientRow({ allow_rough_count: next }, ing.id);
+                            if (result?.error && !isMissingSchemaError(result.error)) {
+                              setIngredients((prev) =>
+                                prev.map((i) =>
+                                  i.id === ing.id ? { ...i, allow_rough_count: ing.allow_rough_count } : i,
+                                ),
+                              );
+                            }
+                          }}
+                          className="w-4 h-4 accent-emerald-500 cursor-pointer rounded"
+                          title="Ойролцоогоор тоолох"
+                        />
+                      </td>
+                    )}
                     <td className="py-2.5 px-3 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         <button
@@ -485,6 +516,7 @@ export default function IngredientsPanel({
                               unit: ing.unit || "гр",
                               price: (ing.unit_price || 0).toString(),
                               par: (ing.par_level || 0).toString(),
+                              allowRough: Boolean(ing.allow_rough_count),
                             });
                           }}
                           className="h-7 w-7 rounded-xl bg-zinc-950 border border-zinc-800 hover:border-zinc-700 hover:text-zinc-300 text-zinc-400 flex items-center justify-center transition active:scale-95 shrink-0"
@@ -576,24 +608,30 @@ export default function IngredientsPanel({
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-sm text-white outline-none"
               />
             </div>
+            {!roughUnsupported && (
+              <label className="flex items-center gap-2 text-sm text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newIngForm.allowRough}
+                  onChange={(e) => setNewIngForm({ ...newIngForm, allowRough: e.target.checked })}
+                  className="w-4 h-4 accent-emerald-500 rounded"
+                />
+                Ойролцоогоор тоолох
+              </label>
+            )}
             <button
               type="button"
               onClick={async () => {
                 if (!newIngForm.name.trim()) return;
-                const { data } = await supabase
-                  .from("ingredients")
-                  .insert([
-                    {
-                      client_id: activeClient,
-                      name: newIngForm.name.trim(),
-                      unit: newIngForm.unit || "гр",
-                      unit_price: parseFloat(newIngForm.price) || 0,
-                      par_level: parseFloat(newIngForm.par) || 0,
-                      current_stock: 0,
-                    },
-                  ])
-                  .select()
-                  .single();
+                const { data } = await saveIngredientRow({
+                  client_id: activeClient,
+                  name: newIngForm.name.trim(),
+                  unit: newIngForm.unit || "гр",
+                  unit_price: parseFloat(newIngForm.price) || 0,
+                  par_level: parseFloat(newIngForm.par) || 0,
+                  current_stock: 0,
+                  allow_rough_count: Boolean(newIngForm.allowRough),
+                });
                 if (data) setIngredients((prev) => [...prev, data]);
                 setShowAddIngModal(false);
                 setNewIngForm({
@@ -601,6 +639,7 @@ export default function IngredientsPanel({
                   unit: "гр",
                   price: "",
                   par: "0",
+                  allowRough: false,
                 });
               }}
               className="w-full bg-white hover:bg-zinc-200 text-zinc-950 font-black py-2.5 rounded-xl text-sm transition"

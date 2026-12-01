@@ -3,6 +3,7 @@
 // эсвэл хэрэглэгч ноорог устгах үед л цэвэрлэнэ.
 
 import { bottleDraftHasEntry, parseBottleDraft } from "@/lib/bottleCount";
+import { isRoughDraftFilled, parseRoughDraft } from "@/lib/roughCount";
 
 export type CountDraftValues = Record<string, string>;
 
@@ -11,6 +12,7 @@ export function isDraftFilled(value: string | undefined | null) {
   if (!text) return false;
   const bottle = parseBottleDraft(text);
   if (bottle) return bottleDraftHasEntry(bottle);
+  if (parseRoughDraft(text) || isRoughDraftFilled(text)) return true;
   return true;
 }
 
