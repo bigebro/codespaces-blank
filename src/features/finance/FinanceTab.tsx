@@ -710,7 +710,7 @@ export default function FinanceTab({
           </div>
         )}
            {dataState !== "loading" && (
-          <BetweenCounts refreshKey={liveAnalytics} />
+          <BetweenCounts refreshKey={liveAnalytics} startDate={startDate} endDate={endDate} />
         )}
         {dataState === "ready" && (
         <>
