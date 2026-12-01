@@ -8,6 +8,7 @@ import OwnScore from "../../features/kiosk/OwnScore";
 import CupCheck from "../../features/finance/CupCheck";
 import TeamGoalBar from "../../features/finance/TeamGoalBar";
 import CycleCount, { type CycleResult } from "../../features/kiosk/CycleCount";
+import { clearCountDraft, countDraftKey, countSummary, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
 import { roleLabel } from "../../lib/roleLabel";
 import { formatUbTime } from "../../lib/formatUbTime";
@@ -1179,10 +1180,7 @@ function KioskPage() {
       .then((plan) => {
         if (cancelled) return;
         setCountStreak(Number(plan.streak) || 0);
-        if (plan.opening?.items?.length) {
-          setOpeningItems(plan.opening.items);
-          setStep("opening_recount");
-        }
+        // Ээлж эхлэх тооллогын асуулт хасагдсан. Ээлж хаах тооллого хэвээр.
       })
       .catch(() => {});
     kioskOps("phase4.home")
@@ -1272,6 +1270,35 @@ function KioskPage() {
   const [quickItemModal, setQuickItemModal] = useState<any | null>(null);
   const [numpadTarget, setNumpadTarget] = useState<"qty" | "cost">("qty");
   const [kioskBulkStock, setKioskBulkStock] = useState<Record<string, string>>({});
+  const [bulkDraftNote, setBulkDraftNote] = useState(false);
+  const [showBulkFinish, setShowBulkFinish] = useState(false);
+  const bulkDraftReadyRef = useRef("");
+  const bulkDraftKey = tenantClientId ? countDraftKey(tenantClientId, "kiosk_count") : "";
+
+  // Тооллогын ноорог сэргээх (дуудлага, дахин ачаалалтын дараа)
+  useEffect(() => {
+    if (!bulkDraftKey || bulkDraftReadyRef.current === bulkDraftKey) return;
+    bulkDraftReadyRef.current = bulkDraftKey;
+    const draft = loadCountDraft(bulkDraftKey);
+    if (draft) {
+      setKioskBulkStock((prev) => ({ ...draft, ...prev }));
+      setKioskMode("count");
+      setBulkDraftNote(true);
+    }
+  }, [bulkDraftKey]);
+
+  // Бараа бүрийн тоог оруулах бүрд ноорогт хадгална
+  useEffect(() => {
+    if (!bulkDraftKey || bulkDraftReadyRef.current !== bulkDraftKey) return;
+    saveCountDraft(bulkDraftKey, kioskBulkStock);
+  }, [bulkDraftKey, kioskBulkStock]);
+
+  const discardBulkDraft = () => {
+    if (bulkDraftKey) clearCountDraft(bulkDraftKey);
+    setKioskBulkStock({});
+    setBulkDraftNote(false);
+    setShowBulkFinish(false);
+  };
    // 1. Заагч (Cursor)-ийг удирдах рефүүд:
   const qtyInputRef = useRef<HTMLInputElement>(null);
   const costInputRef = useRef<HTMLInputElement>(null);
@@ -1375,6 +1402,9 @@ const handleKioskBulkSave = async () => {
         notify(`Алдаа: ${errorMessage}`);
       } else {
         notify(`Амжилттай! ${insertedData?.length || logsToInsert.length} барааны тооллого хадгалагдлаа.`);
+        if (bulkDraftKey) clearCountDraft(bulkDraftKey);
+        setBulkDraftNote(false);
+        setShowBulkFinish(false);
         setKioskBulkStock({});
         await fetchKioskData(tenantClientId);
       }
@@ -1925,12 +1955,8 @@ const initKioskContext = async () => {
       try {
         const plan = await kioskOps("cycle.plan", { activeShiftId: saved.shift?.id });
         setCountStreak(Number(plan.streak) || 0);
-        if (plan.opening?.items?.length) {
-          setOpeningItems(plan.opening.items);
-          setStep("opening_recount");
-        } else {
-          setStep("menu");
-        }
+        // Ээлж эхлэх тооллогын асуулт хасагдсан: шууд цэс рүү.
+        setStep("menu");
       } catch {
         setStep("menu");
       }
@@ -2916,16 +2942,61 @@ const handleCloseShift = async () => {
   /* ХУРДАН ТООЛЛОГЫН ХҮСНЭГТ (DASHBOARD ШИГ ШУУД ШИВЭХ) */
   <div className="flex-1 min-h-0 flex flex-col bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden p-2">
     <div className="flex justify-between items-center pb-2 border-b border-zinc-800">
-      <span className="text-xs font-bold text-zinc-400">Бодит тоогоо бичээд "Хадгалах" дарна уу:</span>
+      <span className="text-xs font-bold text-zinc-400">Тоо бүр автоматаар хадгалагдана. Дуусмагц «Тооллого дуусгах» дарна уу.</span>
       <button
         type="button"
-        onClick={handleKioskBulkSave}
-        disabled={isAiLoading || Object.keys(kioskBulkStock).length === 0}
-        className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-4 py-1.5 rounded-xl text-xs transition shadow cursor-pointer disabled:opacity-40"
+        onClick={() => setShowBulkFinish(true)}
+        disabled={isAiLoading || countSummary(ingredients, kioskBulkStock).counted === 0}
+        className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-4 py-1.5 rounded-xl text-xs transition shadow cursor-pointer disabled:opacity-40 shrink-0"
       >
-        {isAiLoading ? "Хадгалж байна..." : "✓ Хадгалах"}
+        Тооллого дуусгах
       </button>
     </div>
+    {bulkDraftNote && (
+      <div className="mt-2 flex items-center justify-between gap-2 bg-zinc-900 border border-zinc-700 rounded-xl px-3 py-2">
+        <span className="text-xs text-zinc-200">Өмнөх тооллогыг сэргээлээ.</span>
+        <div className="flex gap-2 shrink-0">
+          <button type="button" onClick={() => setBulkDraftNote(false)} className="text-xs font-bold text-zinc-300">Ойлголоо</button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (await confirmUi("Оруулсан бүх тоог устгаж, тооллогыг шинээр эхлэх үү?")) discardBulkDraft();
+            }}
+            className="text-xs font-bold text-rose-300"
+          >
+            Ноорог устгах
+          </button>
+        </div>
+      </div>
+    )}
+    {showBulkFinish && (() => {
+      const summary = countSummary(ingredients, kioskBulkStock);
+      return (
+        <div className="mt-2 bg-zinc-900 border border-zinc-700 rounded-xl p-3 space-y-2">
+          <p className="text-sm font-black text-white">Тооллого дуусгах</p>
+          <p className="text-xs text-zinc-200">{summary.counted} / {summary.total} бараа тоологдсон.</p>
+          {summary.uncounted.length > 0 && (
+            <div className="text-xs text-zinc-400 max-h-28 overflow-y-auto">
+              <p className="font-bold text-zinc-300 mb-1">Тоолоогүй ({summary.uncounted.length}):</p>
+              <p>{summary.uncounted.map((ing: any) => tName(ing.name)).join(", ")}</p>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setShowBulkFinish(false)} className="h-10 rounded-xl border border-zinc-700 text-zinc-200 text-xs font-bold">
+              Тооллого руу буцах
+            </button>
+            <button
+              type="button"
+              onClick={handleKioskBulkSave}
+              disabled={isAiLoading || summary.counted === 0}
+              className="h-10 rounded-xl bg-white text-zinc-950 text-xs font-black disabled:opacity-40"
+            >
+              {isAiLoading ? "Хадгалж байна..." : "Эцэслэн хадгалах"}
+            </button>
+          </div>
+        </div>
+      );
+    })()}
 
     <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60 pr-1">
       {ingredients
