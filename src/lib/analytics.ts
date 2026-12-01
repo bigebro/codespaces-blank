@@ -3,7 +3,7 @@ import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline
 import { calculateMatchScore, transliterate } from './autoReconcile';
 import { analyticsPeriod, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
-import { addWasteLog, cleanLogNotes, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
+import { addWasteLog, cleanLogNotes, cycleCountQuota, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
 import { sortLogsNewestFirst } from './logSort';
 import { formatUbTime } from './formatUbTime';
 import { assemblePhase4 } from './phase4';
@@ -924,7 +924,7 @@ for (const key in master) {
   const thirtyDaysAgo = new Date(Date.now() - (30 * 24 * 60 * 60 * 1000)).toISOString();
   const countedInCycleCount = fullInventory.filter((i: any) => i.last_counted_at && i.last_counted_at >= thirtyDaysAgo).length;
   const uncountedInCycleCount = N - countedInCycleCount;
-  const dailyCycleQuota = Math.max(1, Math.ceil(N / 30));
+  const dailyCycleQuota = N === 0 ? 0 : Math.min(N, cycleCountQuota(N));
 
   const GLOBAL_CATEGORY_MARGINS: Record<string, number> = {
     'HOT_BEVERAGE': 82,

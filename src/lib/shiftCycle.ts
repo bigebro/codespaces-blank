@@ -249,6 +249,8 @@ export type CycleCandidate = {
   movedSinceCount?: boolean;
   /** Огт тоолоогүй бараа: эхний тоо хэрэгтэй тул хөдөлсөнтэй адил түрүүлнэ. */
   neverCounted?: boolean;
+  /** Сүүлийн том зөрүүний дараа дахин тоолох ёстой үлдсэн ээлж (0–2). */
+  gapRecountRemaining?: number;
 };
 
 /**
@@ -256,6 +258,18 @@ export type CycleCandidate = {
  * ойролцоогоор ийм олон ээлжийн дараа ээлж ирж тоологдоно, тиймээс бүртгэгдээгүй алдагдал далд үлдэхгүй.
  */
 export const MOVED_PRIORITY_SHIFTS = 10;
+export const CYCLE_COUNT_FRACTION = 0.1;
+export const CYCLE_COUNT_MIN = 5;
+export const GAP_RECOUNT_SHIFTS = 2;
+/** Сарын харагдацын «30%-иас их зөрсөн»-тэй ижил. */
+export const GAP_BOOST_FRACTION = 0.3;
+
+/** Ээлжийн тооллогын барааны тоо: дор хаяж 5, эсвэл идэвхтэй барааны 10%. */
+export function cycleCountQuota(itemCount: number) {
+  const n = Math.max(0, Math.floor(Number(itemCount) || 0));
+  if (n === 0) return 0;
+  return Math.max(CYCLE_COUNT_MIN, Math.ceil(n * CYCLE_COUNT_FRACTION));
+}
 
 function sameSet(a: string[], b: string[]) {
   if (a.length !== b.length) return false;
@@ -263,30 +277,128 @@ function sameSet(a: string[], b: string[]) {
   return a.every((id) => other.has(id));
 }
 
+function cycleScore(item: CycleCandidate, maxValue: number) {
+  const value = Number(item.purchaseValue30d) || 0;
+  const boost = maxValue > 0 ? (value / maxValue) * 0.75 : 0;
+  const moved = item.movedSinceCount === true || item.neverCounted === true ? MOVED_PRIORITY_SHIFTS : 0;
+  return (Number(item.shiftsSinceCount) || 0) + boost + moved;
+}
+
+function compareCycle(a: CycleCandidate, b: CycleCandidate, maxValue: number) {
+  const diff = cycleScore(b, maxValue) - cycleScore(a, maxValue);
+  if (Math.abs(diff) > 1e-9) return diff;
+  const valueDiff = (Number(b.purchaseValue30d) || 0) - (Number(a.purchaseValue30d) || 0);
+  if (valueDiff !== 0) return valueDiff;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function stampTime(row: { date: string; created_at?: string | null }) {
+  return { day: new Date(row.date).getTime(), created: new Date(row.created_at || row.date).getTime() };
+}
+
+function stampBefore(a: { date: string; created_at?: string | null }, b: { date: string; created_at?: string | null }) {
+  const left = stampTime(a);
+  const right = stampTime(b);
+  return left.day < right.day || (left.day === right.day && left.created < right.created);
+}
+
+/** Хаалтын тооллого хүлээгдэж байснаас 30%-иас их бөгөөд дор хаяж 5,000 ₮ зөрсөн эсэх. */
+export function isLargeCloseGap(input: {
+  previousQty: number;
+  purchasesBetween: number;
+  thisQty: number;
+  recipeUsage: number;
+  unitPrice: number | null;
+}) {
+  const actual = Number(input.previousQty) + Number(input.purchasesBetween) - Number(input.thisQty);
+  const expected = Number(input.recipeUsage) || 0;
+  const gapQty = actual - expected;
+  const scale = Math.max(Math.abs(expected), Math.abs(actual));
+  if (!(scale > 0.5 && Math.abs(gapQty) / scale > GAP_BOOST_FRACTION)) return false;
+  const price = input.unitPrice;
+  if (price == null || !Number.isFinite(price) || price <= 0) return false;
+  return Math.abs(gapQty) * price >= RECOUNT_MIN_MONEY;
+}
+
+/**
+ * Том зөрүү илэрвэл дараагийн 2 хаалтын тооллогод оруулна.
+ * Зөрүү гарсан ээлж өөрөө тооцогдохгүй. 2 удаа дахин тоолсны дараа, зөрүү үлдсэн ч нэмэгдэл зогсоно.
+ */
+export function gapRecountRemaining(
+  closeCounts: { qty: number; date: string; created_at?: string | null; shift_id?: string | null }[],
+  context: {
+    allCounts: { qty: number; date: string; created_at?: string | null }[];
+    purchases: { qty: number; date: string }[];
+    usage: { qty: number; date: string }[];
+    unitPrice: number | null;
+    unexplained?: { date: string; shift_id?: string | null }[];
+  },
+) {
+  const closes = [...(closeCounts || [])].filter((row) => row?.date).sort((a, b) => (stampBefore(a, b) ? -1 : 1));
+  const history = [...(context.allCounts || [])].filter((row) => row?.date);
+  let followUpsLeft = 0;
+  for (const close of closes) {
+    if (followUpsLeft > 0) {
+      followUpsLeft -= 1;
+      continue;
+    }
+    const previous = history
+      .filter((row) => stampBefore(row, close))
+      .sort((a, b) => (stampBefore(a, b) ? 1 : -1))[0];
+    const unexplained = (context.unexplained || []).some((row) => {
+      if (row.shift_id && close.shift_id && row.shift_id === close.shift_id) return true;
+      if (!row.date) return false;
+      if (previous && !stampBefore(previous, { date: row.date })) return false;
+      const closeEnd = new Date(close.date).getTime() + 12 * 3600000;
+      const at = new Date(row.date).getTime();
+      return at <= closeEnd && (!previous || new Date(previous.date).getTime() < at);
+    });
+    if (!previous) {
+      if (unexplained) followUpsLeft = GAP_RECOUNT_SHIFTS;
+      continue;
+    }
+    const large = isLargeCloseGap({
+      previousQty: Number(previous.qty) || 0,
+      purchasesBetween: sumBetween(context.purchases, previous.date, close.date),
+      thisQty: Number(close.qty) || 0,
+      recipeUsage: sumBetween(context.usage, previous.date, close.date),
+      unitPrice: context.unitPrice,
+    });
+    if (large || unexplained) followUpsLeft = GAP_RECOUNT_SHIFTS;
+  }
+  return followUpsLeft;
+}
+
 export function pickCloseItems(items: CycleCandidate[], previousIds: string[]) {
   const active = items.filter((item) => item.active !== false && item.id);
   if (active.length === 0) return [];
-  if (active.length < 5) return active.map((item) => item.id).sort();
+  const quota = cycleCountQuota(active.length);
+  if (active.length <= quota) return active.map((item) => item.id).sort();
 
   const maxValue = Math.max(...active.map((item) => Number(item.purchaseValue30d) || 0), 0);
-  const score = (item: CycleCandidate) => {
-    const value = Number(item.purchaseValue30d) || 0;
-    const boost = maxValue > 0 ? (value / maxValue) * 0.75 : 0;
-    const moved = item.movedSinceCount === true || item.neverCounted === true ? MOVED_PRIORITY_SHIFTS : 0;
-    return (Number(item.shiftsSinceCount) || 0) + boost + moved;
-  };
-  const ranked = [...active].sort((a, b) => {
-    const diff = score(b) - score(a);
-    if (Math.abs(diff) > 1e-9) return diff;
-    const valueDiff = (Number(b.purchaseValue30d) || 0) - (Number(a.purchaseValue30d) || 0);
-    if (valueDiff !== 0) return valueDiff;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
-
-  let chosen = ranked.slice(0, 5);
+  const byScore = (a: CycleCandidate, b: CycleCandidate) => compareCycle(a, b, maxValue);
+  const forceCap = Math.floor(quota / 2);
+  const forced = [...active]
+    .filter((item) => (Number(item.gapRecountRemaining) || 0) > 0)
+    .sort((a, b) => {
+      const left = Number(b.gapRecountRemaining) || 0;
+      const right = Number(a.gapRecountRemaining) || 0;
+      if (left !== right) return left - right;
+      return byScore(a, b);
+    })
+    .slice(0, forceCap);
+  const forcedIds = new Set(forced.map((item) => item.id));
+  const ranked = [...active].filter((item) => !forcedIds.has(item.id)).sort(byScore);
+  let chosen = [...forced, ...ranked.slice(0, Math.max(0, quota - forced.length))];
   if (sameSet(chosen.map((item) => item.id), previousIds)) {
-    if (ranked[5]) chosen = [...chosen.slice(0, 4), ranked[5]];
-    else chosen = ranked.slice(0, 4);
+    const replacement = ranked.find((item) => !chosen.some((row) => row.id === item.id));
+    const swapAt = [...chosen].map((_, index) => index).reverse().find((index) => !forcedIds.has(chosen[index].id));
+    if (replacement && swapAt != null) {
+      chosen = chosen.slice();
+      chosen[swapAt] = replacement;
+    } else if (!replacement && swapAt != null) {
+      chosen = chosen.filter((_, index) => index !== swapAt);
+    }
   }
   return chosen.map((item) => item.id);
 }
@@ -296,6 +408,9 @@ export function advanceDue(items: CycleCandidate[], picked: string[]) {
   return items.map((item) => ({
     ...item,
     shiftsSinceCount: chosen.has(item.id) ? 0 : (Number(item.shiftsSinceCount) || 0) + 1,
+    gapRecountRemaining: chosen.has(item.id)
+      ? Math.max(0, (Number(item.gapRecountRemaining) || 0) - 1)
+      : Number(item.gapRecountRemaining) || 0,
   }));
 }
 
