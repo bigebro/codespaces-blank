@@ -167,7 +167,8 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         id: row.id,
         purchaseValue30d: purchaseValue.get(row.id) || 0,
         shiftsSinceCount: index === -1 ? closeShifts.length + 1 : index,
-        movedSinceCount: moved.has(row.id),
+        // Өмнөх хаалтад дөнгөж тоологдсон бараа: борлуулалтаар «хөдөлсөн» ч дараагийн хаалтад дахин түрүүлэхгүй.
+        movedSinceCount: moved.has(row.id) && index !== 0,
         neverCounted: !lastCountAt.has(row.id),
       };
     });
