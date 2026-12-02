@@ -8,7 +8,9 @@ import OwnScore from "../../features/kiosk/OwnScore";
 import CupCheck from "../../features/finance/CupCheck";
 import TeamGoalBar from "../../features/finance/TeamGoalBar";
 import CycleCount, { type CycleResult } from "../../features/kiosk/CycleCount";
-import { clearCountDraft, countDraftKey, countSummary, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
+import CountEntryFields from "../../features/kiosk/CountEntryFields";
+import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
+import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
 import { roleLabel } from "../../lib/roleLabel";
 import { formatUbTime } from "../../lib/formatUbTime";
@@ -1317,13 +1319,24 @@ const handleKioskBulkSave = async () => {
 
     try {
       // 1. ХАДГАЛАХААС ӨМНӨХ УХААЛАГ ШАЛГАЛТУУД (Грамм/Кг андуурах, илүү 0 дарахыг барих)
+      const resolvedCounts: Record<string, { quantity: number; method: "bottle" | "exact" | "rough"; detail?: Record<string, unknown> }> = {};
       for (const id of Object.keys(kioskBulkStock)) {
         let val = kioskBulkStock[id];
-        if (val === undefined || val.trim() === "") continue;
+        if (val === undefined || !isDraftFilled(val)) continue;
 
-        let qty = parseFloat(val);
         const ing = ingredients.find((i) => i.id === id);
         if (!ing) continue;
+        const resolved = resolveCountValue(val, ing);
+        if (!resolved.ok) {
+          notify(`Алдаа: [${tName(ing.name)}] ${resolved.error}`);
+          setIsAiLoading(false);
+          return;
+        }
+        let qty = resolved.quantity;
+        resolvedCounts[id] = resolved;
+        if (resolved.method === "bottle") {
+          // Лаазны нийлбэр мл дээр грамм/кг сануулга хэрэггүй.
+        } else {
 
         // Хамгаалалт 1: Хасах тоог шууд хориглох
         if (qty < 0) {
@@ -1354,6 +1367,8 @@ const handleKioskBulkSave = async () => {
             return;
           }
         }
+        resolvedCounts[id] = { ...resolved, quantity: qty };
+        }
       }
 
       // 2. БААЗ РУУ ХАДГАЛАХ (Таны баталсан ЦЭВЭРХЭН логик: Зөвхөн "kiosk_count")
@@ -1361,20 +1376,20 @@ const handleKioskBulkSave = async () => {
       const currentDate = new Date().toISOString();
       const currentWorkerName = activeShift?.character_role || selectedWorker?.full_name || "Ажилтан";
 
-      Object.keys(kioskBulkStock).forEach((id) => {
-        const val = kioskBulkStock[id];
-        if (val !== undefined && val.trim() !== "") {
-          logsToInsert.push({
+      Object.keys(resolvedCounts).forEach((id) => {
+        const resolved = resolvedCounts[id];
+        logsToInsert.push({
             client_id: tenantClientId,
             ingredient_id: id,
-            quantity: parseFloat(val) || 0,
+            quantity: resolved.quantity,
             type: "count",
-            incident_type: "kiosk_count", // ЗӨВХӨН ЭНЭ Л БАЙНА, ӨӨР ИЛҮҮ ДУТУУ ТААМАГЛАЛ БАЙХГҮЙ
-            notes: `Таблет Тооллого: ${val}`,
+            incident_type: "kiosk_count",
+            count_method: resolved.method,
+            count_detail: resolved.detail,
+            notes: resolved.method === "bottle" ? `Таблет Тооллого: ${resolved.quantity} мл` : `Таблет Тооллого: ${resolved.quantity}`,
             date: currentDate,
             worker_name: currentWorkerName,
           });
-        }
       });
 
       if (logsToInsert.length === 0) {
@@ -1391,6 +1406,8 @@ const handleKioskBulkSave = async () => {
             type: row.type,
             incident_type: row.incident_type,
             notes: row.notes,
+            count_method: row.count_method,
+            count_detail: row.count_detail,
           })) });
           return { data: (saved.ids || []).map((id: string) => ({ id })), errorMessage: "" };
         } catch (err: any) {
@@ -2018,14 +2035,16 @@ const initKioskContext = async () => {
     const ids: string[] = task.ingredient_ids || [];
     if (ids.length === 0) return;
     const logs = ids.map((id) => {
-    const raw = String(countDraft[`${task.id}:${id}`] ?? "").trim();
-    const qty = raw === "" ? NaN : Number(raw);
-      if (!Number.isFinite(qty) || qty < 0) throw new Error("Тоо дутуу эсвэл буруу байна.");
+      const raw = String(countDraft[`${task.id}:${id}`] ?? "");
       const ing = ingredients.find((row) => row.id === id);
+      const resolved = resolveCountValue(raw, ing || {});
+      if (!resolved.ok) throw new Error(resolved.error);
       return {
         ingredient_id: id,
-        quantity: qty,
+        quantity: resolved.quantity,
         type: "count",
+        count_method: resolved.method,
+        count_detail: resolved.detail,
         notes: `Тоолох даалгавар: ${ing?.name || ""}`.slice(0, 180),
       };
     });
@@ -2174,6 +2193,8 @@ const handleCloseShift = async () => {
           ingredient_id: item.ingredientId,
           name: item.name,
           quantity: item.quantity,
+          count_method: item.countMethod,
+          count_detail: item.countDetail,
         })),
         waste: counted.waste,
         unexplained: counted.unexplained,
@@ -3009,19 +3030,20 @@ const handleCloseShift = async () => {
       {ingredients
         .filter((ing) => !kioskSearch.trim() || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()))
         .map((ing) => (
-          <div key={ing.id} className="py-2 flex items-center justify-between gap-2">
+          <div key={ing.id} className="py-2 flex flex-wrap items-start justify-between gap-2">
             <div>
               <span className="font-bold text-sm text-white block">{tName(ing.name)}</span>
-              <span className="text-xs text-zinc-500 font-mono">Нэгж: {tUnit(ing.unit)}</span>
+              <span className="text-xs text-zinc-500 font-mono">Нэгж: {tUnit(showBottleCount(ing, sizesFromIngredient(ing)) ? "мл" : ing.unit)}</span>
             </div>
-            <input
-              type="number"
-              step="any"
-              placeholder="Тоо..."
-              value={kioskBulkStock[ing.id] ?? ""}
-              onChange={(e) => setKioskBulkStock({ ...kioskBulkStock, [ing.id]: e.target.value })}
-              className="w-24 bg-zinc-900 border border-zinc-700 focus:border-white rounded-xl py-1.5 px-2 text-right text-white font-mono font-black text-sm outline-none"
-            />
+            <div className="w-full max-w-xs">
+              <CountEntryFields
+                compact
+                item={ing}
+                sizes={sizesFromIngredient(ing)}
+                value={kioskBulkStock[ing.id] ?? ""}
+                onChange={(next) => setKioskBulkStock({ ...kioskBulkStock, [ing.id]: next })}
+              />
+            </div>
           </div>
         ))}
     </div>
@@ -4690,8 +4712,19 @@ const handleCloseShift = async () => {
                         {(t.ingredient_ids || []).map((id: string) => {
                           const ing = ingredients.find((row) => row.id === id);
                           return (
-                            <label key={id} className="flex items-center justify-between gap-2 text-sm">
+                            <label key={id} className="flex flex-col gap-2 text-sm">
                               <span className="text-zinc-300">{ing?.name || "Бараа"}</span>
+                              {ing ? (
+                                <CountEntryFields
+                                  compact
+                                  item={ing}
+                                  sizes={sizesFromIngredient(ing)}
+                                  value={countDraft[`${t.id}:${id}`] || ""}
+                                  onChange={(next) => setCountDraft((prev) => ({ ...prev, [`${t.id}:${id}`]: next }))}
+                                  disabled={t.done}
+                                  inputClassName="w-28 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-right text-white"
+                                />
+                              ) : (
                               <input
                                 type="number"
                                 min="0"
@@ -4700,6 +4733,7 @@ const handleCloseShift = async () => {
                                 onChange={(e) => setCountDraft((prev) => ({ ...prev, [`${t.id}:${id}`]: e.target.value }))}
                                 className="w-28 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-right text-white"
                               />
+                              )}
                             </label>
                           );
                         })}

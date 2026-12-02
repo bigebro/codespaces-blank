@@ -7,6 +7,7 @@ import { loadKioskPhase4 } from "@/lib/phase4Load";
 import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/shiftCycle";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
+import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchema";
 
 export const dynamic = "force-dynamic";
 
@@ -166,8 +167,19 @@ export async function POST(request: Request) {
           shift_id: shiftId,
           date: when.toISOString(),
         });
+        const method = String(row.count_method || "");
+        if (method === "exact" || method === "rough" || method === "bottle") {
+          prepared[prepared.length - 1].count_method = method;
+          if (row.count_detail && typeof row.count_detail === "object") {
+            prepared[prepared.length - 1].count_detail = row.count_detail;
+          }
+        }
       }
-      const { data, error } = await supabaseAdmin.from("inventory_logs").insert(prepared).select("id");
+      let inserted = await supabaseAdmin.from("inventory_logs").insert(prepared).select("id");
+      if (inserted.error && isMissingSchemaError(inserted.error)) {
+        inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(prepared)).select("id");
+      }
+      const { data, error } = inserted;
       if (error) return fail(error.message, 500);
       const aliases = Array.isArray(body.aliases) ? body.aliases : [];
       clearAnalyticsCache(worker.clientId);
@@ -270,6 +282,7 @@ export async function POST(request: Request) {
       for (const item of counts) {
         const qty = Number(item.quantity);
         if (!Number.isFinite(qty) || qty < 0) return fail("Хаалтын тоо буруу байна.");
+        const method = String(item.count_method || "");
         logs.push(buildCountLog({
           clientId: worker.clientId,
           ingredientId: item.ingredient_id,
@@ -280,6 +293,8 @@ export async function POST(request: Request) {
           shiftId: id,
           incidentType: "daily_cycle_count",
           notes: `Ээлж хаалтын тооллого: ${item.name || ""}`,
+          countMethod: method === "exact" || method === "rough" || method === "bottle" ? method : undefined,
+          countDetail: item.count_detail && typeof item.count_detail === "object" ? item.count_detail : undefined,
         }));
       }
       for (const item of Array.isArray(body.waste) ? body.waste : []) {
@@ -340,8 +355,11 @@ export async function POST(request: Request) {
         });
       }
       if (logs.length) {
-        const { error: logError } = await supabaseAdmin.from("inventory_logs").insert(logs);
-        if (logError) return fail(logError.message, 500);
+        let inserted = await supabaseAdmin.from("inventory_logs").insert(logs);
+        if (inserted.error && isMissingSchemaError(inserted.error)) {
+          inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(logs));
+        }
+        if (inserted.error) return fail(inserted.error.message, 500);
       }
       const { error: shiftError } = await supabaseAdmin
         .from("shifts")

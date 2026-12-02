@@ -3,6 +3,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskDevice, requireKioskWorker } from "@/lib/kioskAuth";
 import { ubDayStartIso, ubDay } from "@/lib/ubDate";
 import { sortLogsNewestFirst } from "@/lib/logSort";
+import { isMissingSchemaError } from "@/lib/countSchema";
+import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,50 @@ async function loadTodayLogs(worker: { clientId: string; workerId: string; worke
     .order("created_at", { ascending: false })
     .order("date", { ascending: false })
     .limit(200);
+}
+
+async function loadKioskIngredients(clientId: string) {
+  const full =
+    "id, name, unit, current_stock, is_critical, last_counted_at, client_id, is_suspicious_promoted, promoted_until, unit_price, par_level, bottle_count_enabled, density_g_per_ml, allow_rough_count";
+  const basic =
+    "id, name, unit, current_stock, is_critical, last_counted_at, client_id, is_suspicious_promoted, promoted_until, unit_price";
+  let result: { data: any[] | null; error: any } = await supabaseAdmin.from("ingredients").select(full).eq("client_id", clientId).order("name", { ascending: true });
+  if (result.error && isMissingSchemaError(result.error)) {
+    result = await supabaseAdmin.from("ingredients").select(basic).eq("client_id", clientId).order("name", { ascending: true });
+  }
+  const sizes = await supabaseAdmin
+    .from("ingredient_bottle_sizes")
+    .select("id, ingredient_id, label, full_ml, empty_weight_g")
+    .eq("client_id", clientId)
+    .order("label", { ascending: true });
+  const byIngredient = new Map<string, any[]>();
+  if (!sizes.error) {
+    for (const row of sizes.data || []) {
+      const list = byIngredient.get(row.ingredient_id) || [];
+      list.push(row);
+      byIngredient.set(row.ingredient_id, list);
+    }
+  } else if (!isMissingSchemaError(sizes.error)) {
+    return { data: null, error: sizes.error };
+  }
+  const since = new Date(Date.now() - 180 * 86400000).toISOString();
+  const purchases = await supabaseAdmin
+    .from("inventory_logs")
+    .select("ingredient_id, quantity, date")
+    .eq("client_id", clientId)
+    .eq("type", "purchase")
+    .gte("date", since)
+    .order("date", { ascending: false })
+    .limit(3000);
+  const lastPurchase = lastPurchaseQtyByIngredient(purchases.error ? [] : (purchases.data || []));
+  return {
+    data: (result.data || []).map((row) => ({
+      ...row,
+      bottle_sizes: byIngredient.get(row.id) || [],
+      last_purchase_qty: lastPurchase.get(row.id) ?? null,
+    })),
+    error: result.error,
+  };
 }
 
 export async function POST(request: Request) {
@@ -55,11 +101,7 @@ export async function POST(request: Request) {
     const today = ubDayStartIso(ubDay(new Date()));
     const todayUtc = new Date(today).toISOString();
     const [ingredients, aliases, recipes, tasks, shift, todayLogs] = await Promise.all([
-      supabaseAdmin
-        .from("ingredients")
-        .select("id, name, unit, current_stock, is_critical, last_counted_at, client_id, is_suspicious_promoted, promoted_until, unit_price")
-        .eq("client_id", worker.clientId)
-        .order("name", { ascending: true }),
+      loadKioskIngredients(worker.clientId),
       supabaseAdmin.from("learned_aliases").select("id, phrase, ingredient_id").eq("client_id", worker.clientId),
       supabaseAdmin
         .from("recipes")

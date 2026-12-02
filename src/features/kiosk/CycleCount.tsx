@@ -2,6 +2,10 @@
 
 import { useRef, useState } from "react";
 import CountPad from "@/features/kiosk/CountPad";
+import BottleCountFields from "@/features/kiosk/BottleCountFields";
+import RoughCountTaps from "@/features/kiosk/RoughCountTaps";
+import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount } from "@/lib/bottleCount";
+import { showRoughCount } from "@/lib/roughCount";
 import {
   displayUnit,
   nightDifference,
@@ -19,7 +23,14 @@ import {
 export type CycleWaste = { ingredientId: string; name: string; qty: number; type: string; reason: string };
 export type CycleUnexplained = { ingredientId: string; name: string; unit: string; qty: number; money: number | null };
 export type CycleResult = {
-  counts: { ingredientId: string; name: string; unit: string; quantity: number }[];
+  counts: {
+    ingredientId: string;
+    name: string;
+    unit: string;
+    quantity: number;
+    countMethod?: string;
+    countDetail?: Record<string, unknown>;
+  }[];
   waste: CycleWaste[];
   unexplained: CycleUnexplained[];
 };
@@ -47,6 +58,7 @@ export default function CycleCount({
   const [phase, setPhase] = useState<"count" | "waste" | "wasteQty" | "confirm" | "night">("count");
   const [reason, setReason] = useState<{ label: string; type: string } | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [methods, setMethods] = useState<Record<string, { countMethod: string; countDetail?: Record<string, unknown> }>>({});
   const [waste, setWaste] = useState<CycleWaste[]>([]);
   const [unexplained, setUnexplained] = useState<CycleUnexplained[]>([]);
   const [error, setError] = useState("");
@@ -63,11 +75,18 @@ export default function CycleCount({
     );
   }
 
-  function remember(qty: number, extraWaste?: CycleWaste, extraGap?: CycleUnexplained) {
+  function remember(
+    qty: number,
+    extraWaste?: CycleWaste,
+    extraGap?: CycleUnexplained,
+    method?: { countMethod: string; countDetail?: Record<string, unknown> },
+  ) {
     const nextCounts = { ...counts, [item.id]: qty };
     const nextWaste = extraWaste ? [...waste, extraWaste] : waste;
     const nextGaps = extraGap ? [...unexplained, extraGap] : unexplained;
+    const nextMethods = method ? { ...methods, [item.id]: method } : methods;
     setCounts(nextCounts);
+    setMethods(nextMethods);
     setWaste(nextWaste);
     setUnexplained(nextGaps);
     setValue("");
@@ -83,10 +102,15 @@ export default function CycleCount({
       setPhase("night");
       return;
     }
-    finish(nextCounts, nextWaste, nextGaps);
+    finish(nextCounts, nextWaste, nextGaps, nextMethods);
   }
 
-  function finish(nextCounts: Record<string, number>, nextWaste: CycleWaste[], nextGaps: CycleUnexplained[]) {
+  function finish(
+    nextCounts: Record<string, number>,
+    nextWaste: CycleWaste[],
+    nextGaps: CycleUnexplained[],
+    nextMethods = methods,
+  ) {
     if (!takeSaveLock(savingRef)) return;
     setSaving(true);
     Promise.resolve(onDone({
@@ -95,6 +119,8 @@ export default function CycleCount({
         name: row.name,
         unit: row.unit,
         quantity: nextCounts[row.id],
+        countMethod: nextMethods[row.id]?.countMethod,
+        countDetail: nextMethods[row.id]?.countDetail,
       })),
       waste: nextWaste,
       unexplained: nextGaps,
@@ -105,11 +131,25 @@ export default function CycleCount({
   }
 
   function submitCount() {
-    if (value.trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0) {
-      setError("Тоо оруулна уу.");
+    const resolved = resolveCountValue(value, {
+      bottleCountEnabled: item.bottleCountEnabled,
+      bottleSizes: item.bottleSizes,
+      densityGPerMl: item.densityGPerMl,
+    });
+    if (!resolved.ok) {
+      setError(resolved.error);
       return;
     }
-    const qty = Number(value);
+    const qty = resolved.quantity;
+    const method: { countMethod: string; countDetail?: Record<string, unknown> } = {
+      countMethod: resolved.method,
+      countDetail: resolved.detail,
+    };
+    setMethods((prev) => ({ ...prev, [item.id]: method }));
+    if (resolved.method === "rough") {
+      remember(qty, undefined, undefined, method);
+      return;
+    }
     const review = reviewEnteredCount(item, qty, recounting);
     if (review.needsRecount) {
       setRecounting(true);
@@ -136,10 +176,10 @@ export default function CycleCount({
         unit: item.unit,
         qty: review.unexplainedQty,
         money: review.money,
-      });
+      }, method);
       return;
     }
-    remember(qty);
+    remember(qty, undefined, undefined, method);
   }
 
   function acceptWaste(wasteQty: number) {
@@ -181,13 +221,41 @@ export default function CycleCount({
 
       {phase === "count" && (
         <>
+          {showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
+            <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+              <p className="text-lg font-black text-white">{item.name}</p>
+              <BottleCountFields
+                sizes={item.bottleSizes || []}
+                density={item.densityGPerMl}
+                value={value}
+                onChange={setValue}
+              />
+            </div>
+          ) : showRoughCount({
+              allowRoughCount: item.allowRoughCount,
+              parLevel: item.parLevel,
+              lastPurchaseQty: item.lastPurchaseQty,
+            }, false) ? (
+            <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+              <p className="text-lg font-black text-white">{item.name}</p>
+              <p className="text-xs text-zinc-400">{item.unit}</p>
+              <RoughCountTaps
+                key={item.id}
+                item={item}
+                unit={item.unit}
+                value={value}
+                onChange={setValue}
+              />
+            </div>
+          ) : (
           <CountPad
             name={item.name}
-            unit={item.unit}
+            unit={item.bottleCountEnabled ? "мл" : item.unit}
             value={value}
             onChange={setValue}
-            hint={recounting ? "Дахин тоолно уу" : "Ойролцоогоор 2 минут"}
+            hint={item.bottleCountEnabled ? BOTTLE_SETUP_FALLBACK : recounting ? "Дахин тоолно уу" : "Ойролцоогоор 2 минут"}
           />
+          )}
           {item.unitPrice == null ? <p className="text-sm text-zinc-400">Үнэ алга</p> : null}
           {error ? <p className="text-sm text-rose-300">{error}</p> : null}
           <button type="button" onClick={submitCount} className="h-14 rounded-2xl bg-white text-zinc-950 font-black">

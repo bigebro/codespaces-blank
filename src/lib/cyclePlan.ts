@@ -1,7 +1,9 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateMatchScore } from "@/lib/autoReconcile";
-import { countStreak, newestCount, pickCloseItems, sumBetween, type CycleCandidate, type CycleItem } from "@/lib/shiftCycle";
+import { countStreak, gapRecountRemaining, newestCount, pickCloseItems, sumBetween, type CycleCandidate, type CycleItem } from "@/lib/shiftCycle";
 import { movedSinceLastCount, recipeUsageEvents } from "@/lib/betweenCounts";
+import { isMissingSchemaError } from "@/lib/countSchema";
+import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 
 type CountRow = {
   id: string;
@@ -43,14 +45,28 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   const nowIso = now.toISOString();
 
   const [ingredients, purchases, counts, shifts] = await Promise.all([
-    fetchRows((from, to) =>
-      supabaseAdmin
-        .from("ingredients")
-        .select("id, name, unit, unit_price")
-        .eq("client_id", clientId)
-        .order("name", { ascending: true })
-        .range(from, to),
-    ),
+    (async () => {
+      try {
+        return await fetchRows((from, to) =>
+          supabaseAdmin
+            .from("ingredients")
+            .select("id, name, unit, unit_price, bottle_count_enabled, density_g_per_ml, par_level, allow_rough_count")
+            .eq("client_id", clientId)
+            .order("name", { ascending: true })
+            .range(from, to),
+        );
+      } catch (err: any) {
+        if (!isMissingSchemaError({ message: err?.message, code: err?.code })) throw err;
+        return await fetchRows((from, to) =>
+          supabaseAdmin
+            .from("ingredients")
+            .select("id, name, unit, unit_price")
+            .eq("client_id", clientId)
+            .order("name", { ascending: true })
+            .range(from, to),
+        );
+      }
+    })(),
     fetchRows((from, to) =>
       supabaseAdmin
         .from("inventory_logs")
@@ -116,7 +132,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   const moveFromMs = lastDates.length ? Math.max(Math.min(...lastDates), new Date(since30).getTime()) : null;
   const moveFrom = moveFromMs == null ? null : new Date(moveFromMs).toISOString();
 
-  const [moveLogs, moveSales, allRecipes] = await Promise.all([
+  const [moveLogs, moveSales, allRecipes, gapPurchases, gapSales, gapLogs] = await Promise.all([
     moveFrom
       ? fetchRows((from, to) =>
           supabaseAdmin
@@ -148,6 +164,35 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         .eq("client_id", clientId)
         .range(from, to),
     ),
+    fetchRows((from, to) =>
+      supabaseAdmin
+        .from("inventory_logs")
+        .select("ingredient_id, quantity, date")
+        .eq("client_id", clientId)
+        .eq("type", "purchase")
+        .gte("date", since180)
+        .lte("date", nowIso)
+        .range(from, to),
+    ),
+    fetchRows((from, to) =>
+      supabaseAdmin
+        .from("sales_logs")
+        .select("product_name, quantity_sold, date")
+        .eq("client_id", clientId)
+        .gte("date", since180)
+        .lte("date", nowIso)
+        .range(from, to),
+    ),
+    fetchRows((from, to) =>
+      supabaseAdmin
+        .from("inventory_logs")
+        .select("ingredient_id, date, shift_id")
+        .eq("client_id", clientId)
+        .eq("incident_type", "unexplained_gap")
+        .gte("date", since180)
+        .lte("date", nowIso)
+        .range(from, to),
+    ),
   ]);
   const moved = movedSinceLastCount({
     lastCountAt,
@@ -159,10 +204,25 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     now: nowIso,
   });
 
+  const gapUsage = recipeUsageEvents(gapSales, allRecipes);
+  const closeRowsByIngredient = new Map<string, CountRow[]>();
+  const allRowsByIngredient = new Map<string, CountRow[]>();
+  for (const row of counts) {
+    if (!row.ingredient_id) continue;
+    const all = allRowsByIngredient.get(row.ingredient_id) || [];
+    all.push(row);
+    allRowsByIngredient.set(row.ingredient_id, all);
+    if (!isCloseCount(row)) continue;
+    const list = closeRowsByIngredient.get(row.ingredient_id) || [];
+    list.push(row);
+    closeRowsByIngredient.set(row.ingredient_id, list);
+  }
+
   const candidates: CycleCandidate[] = ingredients
     .filter((row) => row.id && row.name)
     .map((row) => {
       const index = closeShifts.findIndex((group) => group[1].ids.includes(row.id));
+      const price = Number(row.unit_price);
       return {
         id: row.id,
         purchaseValue30d: purchaseValue.get(row.id) || 0,
@@ -170,6 +230,32 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         // Өмнөх хаалтад дөнгөж тоологдсон бараа: борлуулалтаар «хөдөлсөн» ч дараагийн хаалтад дахин түрүүлэхгүй.
         movedSinceCount: moved.has(row.id) && index !== 0,
         neverCounted: !lastCountAt.has(row.id),
+        allowRoughCount: Boolean(row.allow_rough_count),
+        gapRecountRemaining: gapRecountRemaining(
+          (closeRowsByIngredient.get(row.id) || []).map((item) => ({
+            qty: Number(item.quantity) || 0,
+            date: item.date,
+            created_at: item.created_at,
+            shift_id: item.shift_id,
+          })),
+          {
+            allCounts: (allRowsByIngredient.get(row.id) || []).map((item) => ({
+              qty: Number(item.quantity) || 0,
+              date: item.date,
+              created_at: item.created_at,
+            })),
+            purchases: gapPurchases
+              .filter((item) => item.ingredient_id === row.id)
+              .map((item) => ({ qty: Number(item.quantity) || 0, date: item.date })),
+            usage: gapUsage
+              .filter((item) => item.ingredient_id === row.id)
+              .map((item) => ({ qty: Number(item.qty) || 0, date: item.date })),
+            unitPrice: Number.isFinite(price) && price > 0 ? price : null,
+            unexplained: gapLogs
+              .filter((item) => item.ingredient_id === row.id)
+              .map((item) => ({ date: item.date, shift_id: item.shift_id || null })),
+          },
+        ),
       };
     });
   const pickedIds = pickCloseItems(candidates, previousIds);
@@ -236,6 +322,40 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       ])
     : [[], [], []];
 
+  let bottleSizeRows: any[] = [];
+  try {
+    bottleSizeRows = await fetchRows((from, to) =>
+      supabaseAdmin
+        .from("ingredient_bottle_sizes")
+        .select("id, ingredient_id, label, full_ml, empty_weight_g")
+        .eq("client_id", clientId)
+        .order("label", { ascending: true })
+        .range(from, to),
+    );
+  } catch (err: any) {
+    if (!isMissingSchemaError({ message: err?.message, code: err?.code })) throw err;
+  }
+  const bottleSizesByIngredient = new Map<string, { id: string; label: string; fullMl: number; emptyWeightG: number }[]>();
+  for (const row of bottleSizeRows) {
+    if (!row.ingredient_id) continue;
+    const list = bottleSizesByIngredient.get(row.ingredient_id) || [];
+    list.push({
+      id: row.id,
+      label: row.label || `${row.full_ml} мл`,
+      fullMl: Number(row.full_ml) || 0,
+      emptyWeightG: Number(row.empty_weight_g) || 0,
+    });
+    bottleSizesByIngredient.set(row.ingredient_id, list);
+  }
+
+  const lastPurchaseQty = lastPurchaseQtyByIngredient(
+    [...purchaseRows, ...gapPurchases].map((row) => ({
+      ingredient_id: row.ingredient_id,
+      quantity: row.quantity,
+      date: row.date,
+    })),
+  );
+
   const ingredientById = new Map(ingredients.map((row) => [row.id, row]));
 
   function usageSince(ingredientId: string, from: string | null) {
@@ -287,6 +407,12 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       recipeUsageSince: usageSince(id, previous?.date || null),
       closeQty: closeMatch ? Number(closeMatch.quantity) || 0 : null,
       closeStaff: closeMatch?.worker_name || null,
+      bottleCountEnabled: Boolean(ing.bottle_count_enabled),
+      densityGPerMl: ing.density_g_per_ml == null || ing.density_g_per_ml === "" ? null : Number(ing.density_g_per_ml),
+      bottleSizes: bottleSizesByIngredient.get(id) || [],
+      allowRoughCount: Boolean(ing.allow_rough_count),
+      parLevel: Number(ing.par_level) || 0,
+      lastPurchaseQty: lastPurchaseQty.get(id) ?? null,
     };
   }
 

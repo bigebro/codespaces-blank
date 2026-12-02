@@ -3,10 +3,12 @@ import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline
 import { calculateMatchScore, transliterate } from './autoReconcile';
 import { analyticsPeriod, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
-import { addWasteLog, cleanLogNotes, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
+import { addWasteLog, cleanLogNotes, cycleCountQuota, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
 import { sortLogsNewestFirst } from './logSort';
 import { formatUbTime } from './formatUbTime';
 import { assemblePhase4 } from './phase4';
+import { isMissingSchemaError } from './countSchema';
+import { ROUGH_REASON, isRoughCountMethod } from './roughCount';
 
 function addCalendarDays(day: string, days: number) {
   const [year, month, date] = day.split("-").map(Number);
@@ -26,6 +28,24 @@ async function fetchPaged(
   }
   return { data: rows };
 }
+
+async function fetchPagedWithSchemaFallback(
+  build: (select: string, from: number, to: number) => PromiseLike<{ data: any[] | null; error: { message: string } | null }>,
+  full: string,
+  basic: string,
+) {
+  try {
+    return await fetchPaged((from, to) => build(full, from, to));
+  } catch (error) {
+    if (!isMissingSchemaError(error as { message?: string; code?: string })) throw error;
+    return await fetchPaged((from, to) => build(basic, from, to));
+  }
+}
+
+const INVENTORY_LOG_SELECT = "id, date, created_at, type, quantity, total_cost, notes, non_food_item, ingredient_id, worker_name, staff_id, shift_id, payment_method, is_ebarimt, image_url, incident_type, reported_against_worker, count_method";
+const INVENTORY_LOG_SELECT_BASIC = "id, date, created_at, type, quantity, total_cost, notes, non_food_item, ingredient_id, worker_name, staff_id, shift_id, payment_method, is_ebarimt, image_url, incident_type, reported_against_worker";
+const AFTER_LOG_SELECT = "date, type, quantity, ingredient_id, incident_type, count_method";
+const AFTER_LOG_SELECT_BASIC = "date, type, quantity, ingredient_id, incident_type";
 
 function duplicatePurchase(rows: Array<{ id: string; qty: number; cost: number; date: string; notes: string }>) {
   for (let i = 0; i < rows.length; i++) {
@@ -56,7 +76,7 @@ function qtyBetween(rows: Array<{ qty: number; date: string }> | undefined, from
   }, 0);
 }
 
-type CountSnap = { date: string; qty: number; id?: string };
+type CountSnap = { date: string; qty: number; id?: string; method?: string | null };
 
 export function selectCountBounds(history: CountSnap[], startDay: string, endDay: string, afterLimit: string) {
   const limit = new Date(afterLimit).getTime();
@@ -98,16 +118,20 @@ export function applyCountPick(item: any, history: CountSnap[], startDay: string
   item.measured_from = null;
   item.measured_until = null;
   item.start_count_date = null;
+  item.start_count_method = null;
   item.end_count_qty = null;
+  item.end_count_method = null;
   item.next_count = null;
 
   if (picked.mode === "full" && picked.start && picked.end) {
     item.start = picked.start.qty;
     item.has_start = true;
     item.start_count_date = picked.start.date;
+    item.start_count_method = picked.start.method || null;
     item.end = picked.end.qty;
     item.has_end = true;
     item.end_count_date = picked.end.date;
+    item.end_count_method = picked.end.method || null;
     if (day(picked.end.date) > endDay) item.next_count = picked.end;
   } else if (picked.mode === "partial" && picked.start && picked.end) {
     item.start = picked.start.qty;
@@ -116,14 +140,17 @@ export function applyCountPick(item: any, history: CountSnap[], startDay: string
     item.measured_from = day(picked.start.date);
     item.measured_until = day(picked.end.date);
     item.start_count_date = picked.start.date;
+    item.start_count_method = picked.start.method || null;
     item.end = picked.end.qty;
     item.end_count_qty = picked.end.qty;
     item.has_end = true;
     item.end_count_date = picked.end.date;
+    item.end_count_method = picked.end.method || null;
   } else if (picked.start) {
     item.start = picked.start.qty;
     item.has_start = true;
     item.start_count_date = picked.start.date;
+    item.start_count_method = picked.start.method || null;
     item.end = null;
     item.has_end = false;
   } else if (picked.end) {
@@ -132,7 +159,7 @@ export function applyCountPick(item: any, history: CountSnap[], startDay: string
     item.end = picked.end.qty;
     item.has_end = true;
     item.end_count_date = picked.end.date;
-    if (day(picked.end.date) > endDay) item.next_count = picked.end;
+    item.end_count_method = picked.end.method || null;
   } else {
     item.start = null;
     item.has_start = false;
@@ -172,15 +199,24 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
     gapQty = actualQty - Number(item.theoretical);
     const scale = Math.max(Math.abs(Number(item.theoretical)), Math.abs(actualQty));
     if (scale > 0.5 && Math.abs(gapQty) / scale > 0.3) {
-      far = true;
-      reasons.push("Тооллого хүлээгдэж байснаас 30%-иас их зөрсөн");
+      if (isRoughCountMethod(item.start_count_method) || isRoughCountMethod(item.end_count_method)) {
+        if (!reasons.includes(ROUGH_REASON)) reasons.push(ROUGH_REASON);
+      } else {
+        far = true;
+        reasons.push("Тооллого хүлээгдэж байснаас 30%-иас их зөрсөн");
+      }
     }
   }
 
+  if ((isRoughCountMethod(item.start_count_method) || isRoughCountMethod(item.end_count_method)) && !reasons.includes(ROUGH_REASON)) {
+    reasons.push(ROUGH_REASON);
+  }
+
+  const failingReasons = reasons.filter((reason) => reason !== ROUGH_REASON);
   let status: "Verified" | "Check" | "Missing" = "Verified";
   if (partial) status = "Check";
   else if (!item.has_start || !item.has_end) status = "Missing";
-  else if (reasons.length > 0) status = "Check";
+  else if (failingReasons.length > 0) status = "Check";
 
   let action: "count" | "price" | "duplicate" | "date" | null = null;
   if (status === "Missing") action = "count";
@@ -279,15 +315,17 @@ export async function getAnalyticsData(
     // OPTIMIZATION: Select only needed columns to prevent Vercel Out-Of-Memory (OOM) errors
     supabaseAdmin.from("ingredients").select("id, name, unit, unit_price, current_stock, is_critical, is_suspicious_promoted, promoted_until, last_counted_at, par_level, lead_time_days, days_of_supply").eq("client_id", clientId.trim()),
     supabaseAdmin.from("recipes").select("product_name, ingredient_id, amount").eq("client_id", clientId.trim()),
-    fetchPaged((from, to) =>
+    fetchPagedWithSchemaFallback((select, from, to) =>
       supabaseAdmin
         .from("inventory_logs")
-        .select("id, date, created_at, type, quantity, total_cost, notes, non_food_item, ingredient_id, worker_name, staff_id, shift_id, payment_method, is_ebarimt, image_url, incident_type, reported_against_worker")
+        .select(select)
         .eq("client_id", clientId.trim())
         .gte("date", new Date(new Date(finalStartDate).getTime() - 180 * 86400000).toISOString())
         .lte("date", new Date(new Date(finalEndDate).getTime() + 14 * 3600 * 1000).toISOString())
         .order("date", { ascending: true })
         .range(from, to),
+    INVENTORY_LOG_SELECT,
+    INVENTORY_LOG_SELECT_BASIC,
     ),
     fetchPaged((from, to) =>
       supabaseAdmin
@@ -314,16 +352,18 @@ export async function getAnalyticsData(
     supabaseAdmin.from("fixed_assets").select("name, code, purchase_date, initial_cost, useful_months").eq("client_id", clientId.trim()),
     supabaseAdmin.from("fixed_opex").select("name, category, monthly_cost").eq("client_id", clientId.trim()).eq("is_active", true),
     supabaseAdmin.from("client_settings").select("initial_cash, initial_bank, tax_mode, category_margins, cup_check_enabled, cup_ingredient_ids, team_goal").eq("client_id", clientId.trim()).maybeSingle(),
-    fetchPaged((from, to) =>
+    fetchPagedWithSchemaFallback((select, from, to) =>
       supabaseAdmin
         .from("inventory_logs")
-        .select("date, type, quantity, ingredient_id, incident_type")
+        .select(select)
         .eq("client_id", clientId.trim())
         .gt("date", finalEndDate)
         .lte("date", afterLimit)
         .in("type", ["count", "purchase"])
         .order("date", { ascending: true })
         .range(from, to),
+    AFTER_LOG_SELECT,
+    AFTER_LOG_SELECT_BASIC,
     ),
     fetchPaged((from, to) =>
       supabaseAdmin
@@ -406,7 +446,9 @@ export async function getAnalyticsData(
       is_critical: ing.is_critical || false, 
       is_suspicious_promoted: ing.is_suspicious_promoted || false,
       promoted_until: ing.promoted_until || null,
-      last_counted_at: ing.last_counted_at || '2000-01-01T00:00:00Z', 
+      last_counted_at: ing.last_counted_at || '2000-01-01T00:00:00Z',
+      last_count_method: null,
+      last_count_at: null,
       theoretical: 0,
       unit_price: parseFloat(ing.unit_price) || 0,
       unit: ing.unit,
@@ -435,7 +477,7 @@ export async function getAnalyticsData(
 // =========================================================================
   // АГУУЛАХЫН ТООЛЛОГЫГ ЦАГ ХУГАЦААНЫ ДАРААЛЛААР ЗӨВ ТАНИХ ШИНЭ ЛОГИК
   // =========================================================================
-  const itemCountsHistory: Record<string, Array<{ date: string; qty: number }>> = {};
+  const itemCountsHistory: Record<string, Array<{ date: string; qty: number; method?: string | null; id?: string }>> = {};
 
   rawInventoryLogs.forEach((log: any) => {
     const cost = parseFloat(log.total_cost) || 0;
@@ -507,23 +549,35 @@ export async function getAnalyticsData(
         if (!itemCountsHistory[key]) itemCountsHistory[key] = [];
         itemCountsHistory[key].push({
           date: log.date,
-          qty: qty
+          qty: qty,
+          method: log.count_method || null,
+          id: log.id,
         });
+        const prevAt = master[key]?.last_count_at ? new Date(master[key].last_count_at).getTime() : -Infinity;
+        if (master[key] && new Date(log.date).getTime() >= prevAt) {
+          master[key].last_count_method = log.count_method || "exact";
+          master[key].last_count_at = log.date;
+        }
       }
     }
   });
 
-  const afterCounts: Record<string, Array<{ date: string; qty: number }>> = {};
+  const afterCounts: Record<string, Array<{ date: string; qty: number; method?: string | null }>> = {};
   const afterPurchases: Record<string, Array<{ date: string; qty: number }>> = {};
   (rawAfterLogs || []).forEach((log: any) => {
     if (!log.ingredient_id || !log.date) return;
     const ing = rawIngredients.find((i: any) => i.id === log.ingredient_id);
     if (!ing) return;
     const key = cleanString(ing.name);
-    const row = { date: log.date, qty: parseFloat(log.quantity) || 0 };
+    const row = { date: log.date, qty: parseFloat(log.quantity) || 0, method: log.count_method || null };
     if (log.type === "count") {
       if (!afterCounts[key]) afterCounts[key] = [];
       afterCounts[key].push(row);
+      const prevAt = master[key]?.last_count_at ? new Date(master[key].last_count_at).getTime() : -Infinity;
+      if (master[key] && new Date(log.date).getTime() >= prevAt) {
+        master[key].last_count_method = log.count_method || "exact";
+        master[key].last_count_at = log.date;
+      }
     } else if (log.type === "purchase") {
       if (!afterPurchases[key]) afterPurchases[key] = [];
       afterPurchases[key].push(row);
@@ -797,6 +851,7 @@ for (const key in master) {
         live_stock: m.live_stock,
         current_stock: m.live_stock,
         last_counted_at: m.last_counted_at,
+        last_count_method: m.last_count_method || null,
         is_critical: m.is_critical,
         is_suspicious_promoted: m.is_suspicious_promoted,
         promoted_until: m.promoted_until,
@@ -852,6 +907,7 @@ for (const key in master) {
       live_stock: m.live_stock,
       current_stock: m.live_stock,
       last_counted_at: m.last_counted_at,
+      last_count_method: m.last_count_method || null,
       is_critical: m.is_critical,
       is_suspicious_promoted: m.is_suspicious_promoted,
       promoted_until: m.promoted_until,
@@ -924,7 +980,7 @@ for (const key in master) {
   const thirtyDaysAgo = new Date(Date.now() - (30 * 24 * 60 * 60 * 1000)).toISOString();
   const countedInCycleCount = fullInventory.filter((i: any) => i.last_counted_at && i.last_counted_at >= thirtyDaysAgo).length;
   const uncountedInCycleCount = N - countedInCycleCount;
-  const dailyCycleQuota = Math.max(1, Math.ceil(N / 30));
+  const dailyCycleQuota = N === 0 ? 0 : Math.min(N, cycleCountQuota(N));
 
   const GLOBAL_CATEGORY_MARGINS: Record<string, number> = {
     'HOT_BEVERAGE': 82,

@@ -20,6 +20,10 @@ import {
   takeSaveLock,
   releaseSaveLock,
   openingInsertDecision,
+  cycleCountQuota,
+  isLargeCloseGap,
+  gapRecountRemaining,
+  GAP_RECOUNT_SHIFTS,
   type CycleCandidate,
   type CycleItem,
 } from "../src/lib/shiftCycle";
@@ -217,5 +221,112 @@ for (const file of files) {
   assert.equal(/\balert\(/.test(source), false, file);
   assert.equal(/\bprompt\(/.test(source), false, file);
 }
+
+assert.equal(cycleCountQuota(0), 0);
+assert.equal(cycleCountQuota(12), 5);
+assert.equal(cycleCountQuota(40), 5);
+assert.equal(cycleCountQuota(80), 8);
+assert.equal(cycleCountQuota(200), 20);
+
+const eighty: CycleCandidate[] = Array.from({ length: 80 }, (_, index) => ({
+  id: `n${String(index).padStart(3, "0")}`,
+  purchaseValue30d: 80 - index,
+  shiftsSinceCount: index % 7,
+}));
+assert.equal(pickCloseItems(eighty, []).length, 8);
+const firstEighty = pickCloseItems(eighty, []);
+const secondEighty = pickCloseItems(eighty, firstEighty);
+assert.equal(secondEighty.length, 8);
+assert.notDeepEqual([...secondEighty].sort(), [...firstEighty].sort());
+
+assert.equal(isLargeCloseGap({
+  previousQty: 20,
+  purchasesBetween: 0,
+  thisQty: 0,
+  recipeUsage: 10,
+  unitPrice: 1000,
+}), true);
+assert.equal(isLargeCloseGap({
+  previousQty: 10,
+  purchasesBetween: 0,
+  thisQty: 9,
+  recipeUsage: 1,
+  unitPrice: 1000,
+}), false);
+assert.equal(isLargeCloseGap({
+  previousQty: 20,
+  purchasesBetween: 0,
+  thisQty: 0,
+  recipeUsage: 10,
+  unitPrice: null,
+}), false);
+
+const gapped: CycleCandidate[] = [
+  ...Array.from({ length: 12 }, (_, index) => ({
+    id: `ok${index}`,
+    purchaseValue30d: 10000,
+    shiftsSinceCount: 8,
+  })),
+  { id: "gap-item", purchaseValue30d: 1, shiftsSinceCount: 0, gapRecountRemaining: 2 },
+];
+const forced = pickCloseItems(gapped, []);
+assert.ok(forced.includes("gap-item"), "recent large-gap item is forced into the next close set");
+const afterOne = advanceDue(gapped, forced);
+assert.equal(afterOne.find((item) => item.id === "gap-item")?.gapRecountRemaining, 1);
+const forcedAgain = pickCloseItems(afterOne, forced);
+assert.ok(forcedAgain.includes("gap-item"), "gap item stays forced for a second close");
+const afterTwo = advanceDue(afterOne, forcedAgain);
+assert.equal(afterTwo.find((item) => item.id === "gap-item")?.gapRecountRemaining, 0);
+
+assert.equal(GAP_RECOUNT_SHIFTS, 2);
+assert.equal(gapRecountRemaining(
+  [
+    { qty: 0, date: "2026-11-10T14:00:00Z" },
+  ],
+  {
+    allCounts: [
+      { qty: 20, date: "2026-11-01T14:00:00Z" },
+      { qty: 0, date: "2026-11-10T14:00:00Z" },
+    ],
+    purchases: [],
+    usage: [{ qty: 10, date: "2026-11-05T00:00:00Z" }],
+    unitPrice: 1000,
+  },
+), 2);
+assert.equal(gapRecountRemaining(
+  [
+    { qty: 0, date: "2026-11-10T14:00:00Z" },
+    { qty: 0, date: "2026-11-12T14:00:00Z" },
+    { qty: 0, date: "2026-11-14T14:00:00Z" },
+  ],
+  {
+    allCounts: [
+      { qty: 20, date: "2026-11-01T14:00:00Z" },
+      { qty: 0, date: "2026-11-10T14:00:00Z" },
+      { qty: 0, date: "2026-11-12T14:00:00Z" },
+      { qty: 0, date: "2026-11-14T14:00:00Z" },
+    ],
+    purchases: [],
+    usage: [{ qty: 10, date: "2026-11-05T00:00:00Z" }],
+    unitPrice: 1000,
+  },
+), 0, "boost ends after two follow-up counts even if the gap remains");
+
+const roughPool: CycleCandidate[] = [
+  { id: "cheap", purchaseValue30d: 100, shiftsSinceCount: 5 },
+  { id: "costly-rough", purchaseValue30d: 100000, shiftsSinceCount: 5, allowRoughCount: true },
+  { id: "costly-exact", purchaseValue30d: 100000, shiftsSinceCount: 5 },
+  ...Array.from({ length: 17 }, (_, index) => ({
+    id: `x${index}`,
+    purchaseValue30d: 100,
+    shiftsSinceCount: 0,
+  })),
+];
+const roughPicked = pickCloseItems(roughPool, []);
+assert.equal(roughPicked[0], "costly-exact", "exact high-value item still gets the purchase-value boost");
+assert.ok(
+  !roughPicked.includes("costly-rough") || roughPicked.indexOf("costly-exact") < roughPicked.indexOf("costly-rough"),
+  "rough items should not outrank on purchase value alone",
+);
 
 console.log("shift cycle checks passed");
