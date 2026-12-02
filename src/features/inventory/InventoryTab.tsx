@@ -221,7 +221,7 @@ export default function InventoryTab({
             quantity: resolved.quantity,
             type: "count",
             count_method: resolved.method,
-            count_detail: resolved.detail,
+            count_detail: resolved.detail ?? {},
             notes: `${markBaseline ? `${BASELINE_LABEL} (Менежер Grid)` : "Гараар Тоолсон Үлдэгдэл (Менежер Grid)"}${resolved.method === "bottle" ? `: ${resolved.quantity} мл` : ""}`,
             ...(markBaseline ? { incident_type: BASELINE_COUNT } : {}),
             date: currentDate,

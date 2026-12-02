@@ -587,7 +587,7 @@ export function buildCountLog(input: {
     date: input.now,
   };
   if (input.countMethod) row.count_method = input.countMethod;
-  if (input.countDetail) row.count_detail = input.countDetail;
+  if (input.countDetail) row.count_detail = input.countDetail || {};
   return row;
 }
 

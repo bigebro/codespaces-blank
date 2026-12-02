@@ -350,10 +350,15 @@ export default function RecipeEditor({
     }
   };
 
-  const { fetchRecipes, recordRecipeSnapshot } = useRecipes(
-    activeClient,
-    ingredients,
-  );
+  const { recordRecipeSnapshot } = useRecipes(activeClient, ingredients);
+  const fetchRecipes = async () => {
+    if (!activeClient) return;
+    const { data } = await supabase
+      .from("recipes")
+      .select("*")
+      .eq("client_id", activeClient);
+    if (data) setRecipes(data);
+  };
   const allRecipeProductNames = Array.from(
     new Set(recipes.map((r: any) => r.product_name)),
   );

@@ -1385,7 +1385,7 @@ const handleKioskBulkSave = async () => {
             type: "count",
             incident_type: "kiosk_count",
             count_method: resolved.method,
-            count_detail: resolved.detail,
+            count_detail: resolved.detail ?? {},
             notes: resolved.method === "bottle" ? `Таблет Тооллого: ${resolved.quantity} мл` : `Таблет Тооллого: ${resolved.quantity}`,
             date: currentDate,
             worker_name: currentWorkerName,
@@ -1407,7 +1407,7 @@ const handleKioskBulkSave = async () => {
             incident_type: row.incident_type,
             notes: row.notes,
             count_method: row.count_method,
-            count_detail: row.count_detail,
+             count_detail: row.count_detail ?? {},
           })) });
           return { data: (saved.ids || []).map((id: string) => ({ id })), errorMessage: "" };
         } catch (err: any) {
@@ -2044,7 +2044,7 @@ const initKioskContext = async () => {
         quantity: resolved.quantity,
         type: "count",
         count_method: resolved.method,
-        count_detail: resolved.detail,
+        count_detail: resolved.detail ?? {},
         notes: `Тоолох даалгавар: ${ing?.name || ""}`.slice(0, 180),
       };
     });
@@ -2194,7 +2194,7 @@ const handleCloseShift = async () => {
           name: item.name,
           quantity: item.quantity,
           count_method: item.countMethod,
-          count_detail: item.countDetail,
+          count_detail: item.countDetail ?? {},
         })),
         waste: counted.waste,
         unexplained: counted.unexplained,
