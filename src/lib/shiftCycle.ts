@@ -270,7 +270,8 @@ export const GAP_BOOST_FRACTION = 0.3;
 export function cycleCountQuota(itemCount: number) {
   const n = Math.max(0, Math.floor(Number(itemCount) || 0));
   if (n === 0) return 0;
-  return Math.max(CYCLE_COUNT_MIN, Math.ceil(n * CYCLE_COUNT_FRACTION));
+  // return Math.max(CYCLE_COUNT_MIN, Math.ceil(n * CYCLE_COUNT_FRACTION));
+    return Math.min(n, CYCLE_COUNT_MIN);
 }
 
 function sameSet(a: string[], b: string[]) {
