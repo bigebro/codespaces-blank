@@ -33,8 +33,16 @@ function money(value: number | null, signed = false) {
   return `${signed && rounded > 0 ? "+" : ""}${rounded.toLocaleString()}₮`;
 }
 
-export default function BetweenCounts({ refreshKey }: { refreshKey?: unknown }) {
-  const [data, setData] = useState<{ rows: BetweenRow[]; summary: BetweenSummary } | null>(null);
+export default function BetweenCounts({
+  refreshKey,
+  startDate,
+  endDate,
+}: {
+  refreshKey?: unknown;
+  startDate?: string;
+  endDate?: string;
+}) {
+  const [data, setData] = useState<{ rows: BetweenRow[]; summary: BetweenSummary; baselineAt?: string | null } | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -42,14 +50,17 @@ export default function BetweenCounts({ refreshKey }: { refreshKey?: unknown }) 
     (async () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
-        const res = await fetch("/api/inventory/between-counts", {
+        const query = new URLSearchParams();
+        if (startDate) query.set("from", startDate);
+        if (endDate) query.set("to", endDate);
+        const res = await fetch(`/api/inventory/between-counts${query.toString() ? `?${query}` : ""}`, {
           headers: { Authorization: `Bearer ${sessionData.session?.access_token || ""}` },
           cache: "no-store",
         });
         const json = await res.json().catch(() => ({}));
         if (!res.ok || !Array.isArray(json.rows)) throw new Error(json.error || "Тооцоо ачааллагдсангүй.");
         if (alive) {
-          setData({ rows: json.rows, summary: json.summary });
+          setData({ rows: json.rows, summary: json.summary, baselineAt: json.baselineAt || null });
           setError("");
         }
       } catch (e: any) {
@@ -59,7 +70,7 @@ export default function BetweenCounts({ refreshKey }: { refreshKey?: unknown }) 
     return () => {
       alive = false;
     };
-  }, [refreshKey]);
+  }, [refreshKey, startDate, endDate]);
 
   const measured = (data?.rows || []).filter((row) => row.countsAvailable >= 2);
   const waiting = (data?.rows || []).filter((row) => row.countsAvailable < 2);
@@ -70,6 +81,10 @@ export default function BetweenCounts({ refreshKey }: { refreshKey?: unknown }) 
       <div>
         <h3 className="text-base font-black text-white">{BETWEEN_COUNTS_TITLE}</h3>
         <p className="text-sm text-zinc-400 mt-1">{BETWEEN_COUNTS_NOTE}</p>
+        <p className="text-xs text-zinc-500 mt-1">
+          Хоёр тооллого хоёул сонгосон хугацаанд байх ёстой.
+          {data?.baselineAt ? ` Эхлэлийн тооллого: ${monthDay(data.baselineAt)}. Түүнээс өмнөх тооллогыг харьцуулахгүй.` : ""}
+        </p>
       </div>
       {error && <p className="text-sm text-rose-300">{error}</p>}
       {!data && !error && <p className="text-sm text-zinc-400">Ачааллаж байна...</p>}
@@ -102,7 +117,7 @@ export default function BetweenCounts({ refreshKey }: { refreshKey?: unknown }) 
           </div>
 
           {measured.length === 0 ? (
-            <p className="text-sm text-zinc-400">Хоёр тооллоготой бараа алга. Бараа хоёр дахь удаагаа тоологдсоны дараа энд гарна.</p>
+            <p className="text-sm text-zinc-400">Сонгосон хугацаанд хоёр тооллоготой бараа алга. Хугацаагаа уртасгах эсвэл бараа дахин тоологдсоны дараа энд гарна.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">

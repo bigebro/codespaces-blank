@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Database, Save, AlertTriangle, Edit2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { clearCountDraft, countDraftKey, countSummary, loadCountDraft, saveCountDraft } from "@/lib/countDraft";
+import { BASELINE_COUNT, BASELINE_LABEL } from "@/lib/countBaseline";
 
 interface InventoryTabProps {
   activeClient: string;
@@ -44,6 +45,7 @@ export default function InventoryTab({
   const [hasSavedCount, setHasSavedCount] = useState(false);
   const [draftNote, setDraftNote] = useState(false);
   const [showFinish, setShowFinish] = useState(false);
+  const [markBaseline, setMarkBaseline] = useState(false);
   const draftReadyRef = useRef("");
   const draftKey = activeClient ? countDraftKey(activeClient, "manager_grid") : "";
 
@@ -160,7 +162,8 @@ export default function InventoryTab({
             ingredient_id: id,
             quantity: stockVal,
             type: "count",
-            notes: `Гараар Тоолсон Үлдэгдэл (Менежер Grid)`,
+            notes: markBaseline ? `${BASELINE_LABEL} (Менежер Grid)` : `Гараар Тоолсон Үлдэгдэл (Менежер Grid)`,
+            ...(markBaseline ? { incident_type: BASELINE_COUNT } : {}),
             date: currentDate,
             worker_name: "Менежер",
           });
@@ -187,6 +190,7 @@ export default function InventoryTab({
       if (draftKey) clearCountDraft(draftKey);
       setDraftNote(false);
       setShowFinish(false);
+      setMarkBaseline(false);
       setBulkStock({});
       await fetchDatabaseData(activeClient);
     } catch (e: any) {
@@ -245,6 +249,20 @@ export default function InventoryTab({
                   <p>{summary.uncounted.map((ing: any) => ing.name).join(", ")}</p>
                 </div>
               )}
+              <label className="flex items-start gap-2 text-sm text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={markBaseline}
+                  onChange={(e) => setMarkBaseline(e.target.checked)}
+                  className="mt-1 h-4 w-4 accent-white"
+                />
+                <span>
+                  {BASELINE_LABEL} гэж тэмдэглэх
+                  <span className="block text-xs text-zinc-400">
+                    Шинээр эхлэх үед сонгоно. Энэ тооллогоос өмнөх тооллоготой зөрүү тооцохгүй.
+                  </span>
+                </span>
+              </label>
               <div className="flex gap-2 justify-end">
                 <button type="button" onClick={() => setShowFinish(false)} className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-bold">
                   Тооллого руу буцах
