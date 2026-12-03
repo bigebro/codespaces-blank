@@ -24,3 +24,14 @@ export function withoutCountMethodFields<T extends Record<string, unknown>>(rows
     return next;
   });
 }
+
+/** PostgREST fills missing keys with null in a mixed batch insert, which breaks NOT NULL count_detail. */
+export function withDefaultCountDetail<T extends Record<string, unknown>>(rows: T[]) {
+  return rows.map((row) => {
+    const detail = row.count_detail;
+    return {
+      ...row,
+      count_detail: detail && typeof detail === "object" ? detail : {},
+    };
+  });
+}

@@ -7,7 +7,7 @@ import { loadKioskPhase4 } from "@/lib/phase4Load";
 import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/shiftCycle";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
-import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchema";
+import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
 
 export const dynamic = "force-dynamic";
 
@@ -175,7 +175,7 @@ export async function POST(request: Request) {
           }
         }
       }
-      let inserted = await supabaseAdmin.from("inventory_logs").insert(prepared).select("id");
+      let inserted = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(prepared)).select("id");
       if (inserted.error && isMissingSchemaError(inserted.error)) {
         inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(prepared)).select("id");
       }
@@ -278,7 +278,7 @@ export async function POST(request: Request) {
       }
       const { data: openShift } = await supabaseAdmin.from("shifts").select("id").eq("id", id).eq("client_id", worker.clientId).eq("is_active", true).maybeSingle();
       if (!openShift) return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
-      const logs = [];
+      const logs: Record<string, unknown>[] = [];
       for (const item of counts) {
         const qty = Number(item.quantity);
         if (!Number.isFinite(qty) || qty < 0) return fail("Хаалтын тоо буруу байна.");
@@ -355,7 +355,7 @@ export async function POST(request: Request) {
         });
       }
       if (logs.length) {
-        let inserted = await supabaseAdmin.from("inventory_logs").insert(logs);
+        let inserted = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(logs));
         if (inserted.error && isMissingSchemaError(inserted.error)) {
           inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(logs));
         }

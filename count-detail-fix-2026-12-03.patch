@@ -1,0 +1,72 @@
+diff --git a/src/app/api/kiosk/ops/route.ts b/src/app/api/kiosk/ops/route.ts
+index 749472f..6d6ef3c 100644
+--- a/src/app/api/kiosk/ops/route.ts
++++ b/src/app/api/kiosk/ops/route.ts
+@@ -7,7 +7,7 @@ import { loadKioskPhase4 } from "@/lib/phase4Load";
+ import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/shiftCycle";
+ import { clearAnalyticsCache } from "@/lib/analyticsCache";
+ import { convertToIngredientUnit } from "@/lib/units";
+-import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchema";
++import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
+ 
+ export const dynamic = "force-dynamic";
+ 
+@@ -175,7 +175,7 @@ export async function POST(request: Request) {
+           }
+         }
+       }
+-      let inserted = await supabaseAdmin.from("inventory_logs").insert(prepared).select("id");
++      let inserted = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(prepared)).select("id");
+       if (inserted.error && isMissingSchemaError(inserted.error)) {
+         inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(prepared)).select("id");
+       }
+@@ -278,7 +278,7 @@ export async function POST(request: Request) {
+       }
+       const { data: openShift } = await supabaseAdmin.from("shifts").select("id").eq("id", id).eq("client_id", worker.clientId).eq("is_active", true).maybeSingle();
+       if (!openShift) return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
+-      const logs = [];
++      const logs: Record<string, unknown>[] = [];
+       for (const item of counts) {
+         const qty = Number(item.quantity);
+         if (!Number.isFinite(qty) || qty < 0) return fail("Хаалтын тоо буруу байна.");
+@@ -355,7 +355,7 @@ export async function POST(request: Request) {
+         });
+       }
+       if (logs.length) {
+-        let inserted = await supabaseAdmin.from("inventory_logs").insert(logs);
++        let inserted = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(logs));
+         if (inserted.error && isMissingSchemaError(inserted.error)) {
+           inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(logs));
+         }
+diff --git a/src/lib/countSchema.ts b/src/lib/countSchema.ts
+index a91d634..4b42260 100644
+--- a/src/lib/countSchema.ts
++++ b/src/lib/countSchema.ts
+@@ -24,3 +24,14 @@ export function withoutCountMethodFields<T extends Record<string, unknown>>(rows
+     return next;
+   });
+ }
++
++/** PostgREST fills missing keys with null in a mixed batch insert, which breaks NOT NULL count_detail. */
++export function withDefaultCountDetail<T extends Record<string, unknown>>(rows: T[]) {
++  return rows.map((row) => {
++    const detail = row.count_detail;
++    return {
++      ...row,
++      count_detail: detail && typeof detail === "object" ? detail : {},
++    };
++  });
++}
+diff --git a/src/lib/shiftCycle.ts b/src/lib/shiftCycle.ts
+index 8d1493e..b56e9dd 100644
+--- a/src/lib/shiftCycle.ts
++++ b/src/lib/shiftCycle.ts
+@@ -587,7 +587,7 @@ export function buildCountLog(input: {
+     date: input.now,
+   };
+   if (input.countMethod) row.count_method = input.countMethod;
+-  if (input.countDetail) row.count_detail = input.countDetail || {};
++  row.count_detail = input.countDetail ?? {};
+   return row;
+ }
+ 
