@@ -35,6 +35,14 @@ function cleanString(str: string) {
     .trim();
 }
 
+async function ownerAuthHeaders() {
+  const { data } = await supabase.auth.getSession();
+  return {
+    Authorization: `Bearer ${data.session?.access_token || ""}`,
+    "Content-Type": "application/json",
+  };
+}
+
 
 // 4. ОРОХ ӨГӨГДЛИЙН ГЭРЭЭ (PROPS):
 interface FinanceTabProps {
@@ -507,15 +515,29 @@ export default function FinanceTab({
             </select>
 
             <button
-                      onClick={() => {
-            if (tenantInfo?.plan === "starter") {
-               setUpsellFeature?.("E-Tax СТ-2 татварын тайлан экспортлох");
-              setShowCheckoutModal?.(true);
-              return;
-            }
-              exportAuditExcel(liveAnalytics, activeClient, startDate, endDate);
-              setEtaxNotice("E-Tax файл татагдлаа");
-              setTimeout(() => setEtaxNotice(null), 4000);
+                      onClick={async () => {
+              try {
+                const res = await fetch("/api/finance/etax", {
+                  method: "POST",
+                  headers: await ownerAuthHeaders(),
+                });
+                const json = await res.json().catch(() => ({}));
+                if (json?.code === "starter_upgrade") {
+                  setEtaxNotice(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                  setUpsellFeature?.("E-Tax СТ-2 татварын тайлан экспортлох");
+                  setShowCheckoutModal?.(true);
+                  return;
+                }
+                if (!res.ok || json.ok === false) {
+                  setEtaxNotice(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                  return;
+                }
+                exportAuditExcel(liveAnalytics, activeClient, startDate, endDate);
+                setEtaxNotice("E-Tax файл татагдлаа");
+                setTimeout(() => setEtaxNotice(null), 4000);
+              } catch {
+                setEtaxNotice("Мэдээлэл дутуу");
+              }
             }}
               className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-4 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-md active:scale-95 shrink-0"
             >
@@ -1138,11 +1160,6 @@ export default function FinanceTab({
                                     currentEditingPrice <= marginItem.cost_price || loading
                                   }
                                   onClick={async () => {
-                                      if (tenantInfo?.plan === "starter") {
-                                         setUpsellFeature?.("Маржин хамгаалагч (Үнэ автоматаар тохируулах)");
-                                        setShowCheckoutModal?.(true);
-                                        return;
-                                }
                                     const targetProd = productsList.find(
                                       (p) =>
                                         cleanString(p.name).toLowerCase() ===
@@ -1160,24 +1177,30 @@ export default function FinanceTab({
                                       return;
 
                                     setLoading(true);
-                                    const { error } = await supabase
-                                      .from("products")
-                                      .update({
-                                        selling_price: currentEditingPrice,
-                                      })
-                                      .eq("id", targetProd.id);
-
-                                    if (error) {
-                                      alert(
-                                        "Үнэ шинэчлэхэд алдаа: " +
-                                          error.message,
-                                      );
-                                    } else {
+                                    try {
+                                      const res = await fetch("/api/finance/margin-price", {
+                                        method: "POST",
+                                        headers: await ownerAuthHeaders(),
+                                        body: JSON.stringify({
+                                          productId: targetProd.id,
+                                          sellingPrice: currentEditingPrice,
+                                        }),
+                                      });
+                                      const json = await res.json().catch(() => ({}));
+                                      if (json?.code === "starter_upgrade") {
+                                        alert(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                                        setUpsellFeature?.("Маржин хамгаалагч (Үнэ автоматаар тохируулах)");
+                                        setShowCheckoutModal?.(true);
+                                        return;
+                                      }
+                                      if (!res.ok || json.ok === false) {
+                                        alert(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                                        return;
+                                      }
                                       alert(
                                         ` "${targetProd.name}"-ийн зарах үнэ ${currentEditingPrice.toLocaleString()} ₮ болж шинэчлэгдлээ!`,
                                       );
 
-                                      // Санах ойноос устгах
                                       setCustomMarginPrices((prev) => {
                                         const newObj = { ...prev };
                                         delete newObj[marginItem.product_name];
@@ -1190,8 +1213,11 @@ export default function FinanceTab({
                                         endDate,
                                         true,
                                       );
+                                    } catch {
+                                      alert("Мэдээлэл дутуу");
+                                    } finally {
+                                      setLoading(false);
                                     }
-                                    setLoading(false);
                                   }}
                                   className="bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black px-3 py-1.5 rounded-lg text-xs transition shadow shrink-0"
                                 >

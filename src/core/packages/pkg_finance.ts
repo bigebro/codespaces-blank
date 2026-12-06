@@ -176,24 +176,39 @@ export async function getCashflowPackage(
 
   let cashRevenue = 0;
   let bankRevenue = 0;
+  let salesMissingMethod = 0;
   (sales || []).forEach((s) => {
     const rev = Number(s.total_revenue) || 0;
     if (s.payment_method === "cash") cashRevenue += rev;
-    else bankRevenue += rev;
+    else {
+      bankRevenue += rev;
+      if (s.payment_method !== "bank") salesMissingMethod += rev;
+    }
   });
 
   let purchasesCashPaid = 0;
   let purchasesBankPaid = 0;
   let ownerDraws = 0;
+  let recordedDrawCash = 0;
+  let recordedDrawBank = 0;
+  let unrecordedDraws = 0;
+  let purchasesMissingMethod = 0;
 
   (logs || []).forEach((l) => {
     const cost = Math.abs(Number(l.total_cost) || 0);
     const note = (l.notes || "").toLowerCase();
     if (note.includes("draw") || note.includes("эзний")) {
       ownerDraws += cost;
+      const method = String(l.payment_method || "").toLowerCase();
+      if (method === "cash") recordedDrawCash += cost;
+      else if (method === "bank") recordedDrawBank += cost;
+      else unrecordedDraws += cost;
     } else if (l.type === "purchase") {
       if (l.payment_method === "cash") purchasesCashPaid += cost;
-      else purchasesBankPaid += cost;
+      else {
+        purchasesBankPaid += cost;
+        if (l.payment_method !== "bank") purchasesMissingMethod += cost;
+      }
     }
   });
 
@@ -216,7 +231,18 @@ export async function getCashflowPackage(
     adjustedOpex: fixedOpexTotal,
     ownerDraws,
     fixedAssetsPaidBank,
+    recordedDrawCash,
+    recordedDrawBank,
+    unrecordedDraws,
   });
 
-  return cashflow;
+  const estimate_notes = [...(cashflow.estimate_notes || [])];
+  if (salesMissingMethod > 0) {
+    estimate_notes.push("Төлбөрийн хэлбэргүй борлуулалтыг банкаар тооцсон. Энэ хэсэг нь тооцоо.");
+  }
+  if (purchasesMissingMethod > 0) {
+    estimate_notes.push("Төлбөрийн хэлбэргүй худалдан авалтыг банкаар тооцсон. Энэ хэсэг нь тооцоо.");
+  }
+
+  return { ...cashflow, estimate_notes };
 }
