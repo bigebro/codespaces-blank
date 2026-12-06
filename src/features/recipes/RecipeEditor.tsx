@@ -136,7 +136,8 @@ export default function RecipeEditor({
       setIsCreatingRecipeCard(true);
       setNewRecipeNameDraft(initialDraft.name);
       setNewRecipePriceDraft(initialDraft.price);
-      onDraftCleared?.();
+     onDraftCleared?.();
+      setTimeout(() => document.getElementById("recipe-create-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
     }
   }, [initialDraft]);
 
@@ -511,7 +512,8 @@ export default function RecipeEditor({
       {/* ЖОРЫН ХАЙЛТТАЙ & ЭМХ ЦЭГЦТЭЙ КАРТ */}
       {/* ЯГААН КАРТ: ДЭЭР НЬ ЧИРЧ УНАГАХ (DROP ZONE) БОЛОМЖТОЙ */}
       {isCreatingRecipeCard && (
-        <div
+         <div
+          id="recipe-create-card"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();

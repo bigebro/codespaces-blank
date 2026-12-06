@@ -554,7 +554,7 @@ export default function FinanceTab({
             <button
               onClick={() => {
                 setActiveTab("settings");
-                setCatalogTab("recipes");
+                  setCatalogTab("products");
               }}
               className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-4 py-2.5 rounded-xl text-xs transition active:scale-95 shrink-0 shadow-md cursor-pointer"
             >
