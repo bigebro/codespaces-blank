@@ -38,6 +38,23 @@ export async function subscriptionBlockMessage(clientId: string): Promise<string
   return "Таны багцын хугацаа дууссан байна. AI болон автомат ажиллагааг үргэлжлүүлэхийн тулд эрхээ сунгана уу.";
 }
 
+/** Paid Starter only. Trial and every other plan stay open. Null billing is not a guess. */
+export function starterPlanBlock(
+  billing: { status?: string | null; plan?: string | null } | null,
+  feature: string,
+): string | null {
+  if (!billing) return null;
+  const status = String(billing.status || "").toLowerCase();
+  const plan = String(billing.plan || "").toLowerCase();
+  if (status === "trial" || plan === "trial") return null;
+  if (plan !== "starter") return null;
+  return `${feature} Эхлэл багцад хаалттай. Professional багц руу ахиулна уу.`;
+}
+
+export async function starterUpgradeBlock(clientId: string, feature: string): Promise<string | null> {
+  return starterPlanBlock(await getTenantBilling(clientId), feature);
+}
+
 /** Nightly: flip active tenants whose end date has passed. */
 export async function markPastDueTenants(): Promise<number> {
   const now = new Date().toISOString();

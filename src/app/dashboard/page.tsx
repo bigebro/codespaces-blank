@@ -284,6 +284,45 @@ function ListSkeleton({ rows = 3 }: { rows?: number }) {
   );
 }
 
+function StarterAiLock({ onUpgrade }: { onUpgrade: () => void }) {
+  const [message, setMessage] = useState("Мэдээлэл дутуу");
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase.auth.getSession();
+      const res = await fetch("/api/kiosk-ai", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${data.session?.access_token || ""}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "owner_chat_gate" }),
+      });
+      const json = await res.json().catch(() => null);
+      if (cancelled) return;
+      if (typeof json?.message === "string" && json.message) setMessage(json.message);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return (
+    <div className="flex flex-col items-center justify-center h-[75vh] bg-zinc-900/40 rounded-3xl border border-zinc-800 p-6 text-center">
+      <div className="bg-zinc-800/60 p-4 rounded-full mb-4"><Bot className="h-10 w-10 text-zinc-300" /></div>
+      <p className="text-sm text-zinc-100 max-w-md mb-3 font-bold">{message}</p>
+      <p className="text-sm text-zinc-200 max-w-md mb-6">
+        Танай бизнесийн бүх датанд суурилсан AI шинжээч. Борлуулалт, орцын өртөг, цэвэр ашгаа гүнзгийрүүлэн шинжлүүлж, шууд асуулт асуух боломжтой
+      </p>
+      <button
+        onClick={onUpgrade}
+        className="bg-white hover:bg-zinc-200 text-zinc-950 px-5 py-2.5 rounded-xl font-bold text-xs transition active:scale-95 cursor-pointer shadow-sm"
+      >
+        Багц ахиулах
+      </button>
+    </div>
+  );
+}
+
 function Home() {
   //  add session checking state
   const router = useRouter();
@@ -2883,24 +2922,14 @@ function Home() {
 
               {userRole === "owner" && (
                 <div className={activeTab === "ai_cfo" ? "block" : "hidden"}>
-                  {tenantInfo?.plan === "starter" ? (
-                    <div className="flex flex-col items-center justify-center h-[75vh] bg-zinc-900/40 rounded-3xl border border-zinc-800 p-6 text-center">
-                      <div className="bg-zinc-800/60 p-4 rounded-full mb-4"><Bot className="h-10 w-10 text-zinc-300" /></div>
-
-                      <p className="text-sm text-zinc-200 max-w-md mb-6">
-                     Танай бизнесийн бүх датанд суурилсан AI шинжээч. Борлуулалт, орцын өртөг, цэвэр ашгаа гүнзгийрүүлэн шинжлүүлж, шууд асуулт асуух боломжтой
-                      </p>
-                     <button
-                  onClick={() => {
-                    setUpsellFeature("AI CFO Санхүүгийн зөвлөх"); // Шалтгаан
-                    setCheckoutInitialPlan("professional");
-                    setShowCheckoutModal(true);
-                  }}
-                  className="bg-white hover:bg-zinc-200 text-zinc-950 px-5 py-2.5 rounded-xl font-bold text-xs transition active:scale-95 cursor-pointer shadow-sm"
-                >
-                  Багц ахиулах
-                </button>
-                    </div>
+                  {String(tenantInfo?.plan || "").toLowerCase() === "starter" && !tenantInfo?.isTrial ? (
+                    <StarterAiLock
+                      onUpgrade={() => {
+                        setUpsellFeature("AI CFO Санхүүгийн зөвлөх");
+                        setCheckoutInitialPlan("professional");
+                        setShowCheckoutModal(true);
+                      }}
+                    />
                   ) : (
                     <AiCfoChat
                       activeClient={activeClient}
