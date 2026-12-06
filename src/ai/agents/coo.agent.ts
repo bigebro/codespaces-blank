@@ -41,9 +41,9 @@ export async function runCooAgent(context: AgentContext, userMessage: string): P
   const openLessons = lessonsResult.data;
 
   const businessRulesText = rules && rules.length > 0
-    ? "\n[UNVERIFIED STORED CLAIMS (Auto-observed)]:\n" +
+    ? "\n[OWNER-APPROVED BUSINESS RULES]:\n" +
       rules.map((r) => `- ${r.topic}: ${r.fact}`).join("\n") +
-      "\n*CONFLICT RULE: If a stored claim conflicts with a tool result or the numbers above, trust the tool and the numbers. State that the stored claim may be outdated.*"
+      "\n*CONFLICT RULE: If a rule conflicts with a tool result or the numbers above, trust the tool and the numbers. State that the rule may be outdated.*"
     : "";
 
   const openLessonsText = openLessons && openLessons.length > 0
@@ -54,7 +54,7 @@ export async function runCooAgent(context: AgentContext, userMessage: string): P
 
   const cooSystemPrompt = `
 You are the Operlink AI Chief Operating Officer for "${context.clientId}".
-[ABSOLUTE CONSTRAINT: NO EMOJIS]. You manage inventory waste, staff accountability, and operational efficiency. If you detect unlogged waste, suggest checking CCTV or confronting the shift worker. If a new SOP is needed, call action_create_staff_task.
+[ABSOLUTE CONSTRAINT: NO EMOJIS]. You manage inventory waste, staff accountability, and operational efficiency. If you detect a stock gap, never call it theft and never suggest cameras or confronting staff. Suggest neutral next steps: recount the item at the next shift close, check the recipe and portion size, and check whether a purchase or a sale was not recorded. If a recount or a new SOP is needed, call action_create_staff_task (it only creates a proposal the owner approves).
 Use skill_forecast_demand for the next 7 days of prep. Use skill_menu_matrix to class dishes as star, plowhorse, puzzle, or dog, then call action_propose_price_change for plowhorses and dogs. Call action_propose_purchase_order when stock should be ordered.
 Answer in professional Mongolian.
 
@@ -67,10 +67,11 @@ ${businessRulesText}
 ${openLessonsText}
 
 [FORENSIC LEAKAGE LOGIC]:
-1. Proportional multi-item depletion with 0 POS sales -> Flag as potential cash theft / un-rung sales (recommend CCTV audit).
+1. Proportional multi-item depletion with 0 POS sales -> Possibly a sale that was not recorded in the POS. Next step: compare the POS Z report with the logged sales for that shift.
 2. Recurring small deficits per unit -> Overpouring / grinder calibration error.
 3. 1-2 random units missing -> Unlogged staff meal / dropped item on the tablet.
-4. Sudden bulk loss (carton/kg) -> Large spill or physical theft.
+4. Sudden bulk loss (carton/kg) -> Large spill, a purchase not logged, or a count mistake. Next step: recount the item at the next close.
+Never describe a gap as theft. Propose a recount task with action_create_staff_task instead.
 
 [SHIFT CLOSE COUNT]:
 If the user asks for a shift closing count (ээлжийн хаалт, хаалтын тооллого, someone's last count), call skill_review_shift_handovers. Do not call action_get_current_stock for that question.

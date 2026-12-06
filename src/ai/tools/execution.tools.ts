@@ -219,9 +219,9 @@ export async function executeAiTool(
         const alertRow = await createAlert({
           clientId: context.clientId,
           kind: "shift_plan",
-          title: "Дараа долоо хоногийн ээлж",
-          body: `Хөдөлмөрийн зардал ${plan.estimatedLaborCost.toLocaleString()}₮ / төсөв ${plan.laborBudget.toLocaleString()}₮`,
-          payload: { ...plan, taskName: "Батлагдсан ээлжийн хуваарь", role: "Бүх ажилтан" },
+          title: "Дараа долоо хоногийн ээлжийн ноорог санал",
+          body: `Энэ бол ноорог санал, бодит хуваарь биш. Батлахад ээлж үүсэхгүй, зөвхөн «Ээлжийн хуваарийн ноорог шалгах» даалгавар нэмэгдэнэ. Хөдөлмөрийн зардал ${plan.estimatedLaborCost.toLocaleString()}₮ / төсөв ${plan.laborBudget.toLocaleString()}₮`,
+          payload: { ...plan, taskName: "Ээлжийн хуваарийн ноорог шалгах (ээлж үүсээгүй)", role: "Бүх ажилтан" },
         });
         return {
           success: true,

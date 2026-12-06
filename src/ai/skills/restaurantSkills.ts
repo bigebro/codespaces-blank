@@ -255,6 +255,8 @@ export async function proposeShiftPlan(clientId: string, laborTarget = 0.28) {
   });
 
   return {
+    isDraft: true,
+    note: "DRAFT SUGGESTION ONLY: first 2 non-owner staff, fixed 8h/6h from the busiest hour, staff availability not checked. Approving it does NOT create shifts; it only adds one review task.",
     laborTarget,
     weekRevenue,
     laborBudget,

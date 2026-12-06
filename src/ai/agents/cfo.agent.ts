@@ -129,9 +129,9 @@ ${MN_BUSINESS_SPELLING_NOTE}
   ]);
   const rules = rulesResult.data;
   const businessRulesText = rules && rules.length > 0
-    ? "\n[UNVERIFIED STORED CLAIMS (Auto-observed)]:\n" +
+    ? "\n[OWNER-APPROVED BUSINESS RULES]:\n" +
       rules.map((r) => `- ${r.topic}: ${r.fact}`).join("\n") +
-      "\n*CONFLICT RULE: If a stored claim conflicts with a tool result or the numbers above, trust the tool and the numbers. State that the stored claim may be outdated.*"
+      "\n*CONFLICT RULE: If a rule conflicts with a tool result or the numbers above, trust the tool and the numbers. State that the rule may be outdated.*"
     : "";
   const briefBody = briefResult.data?.body || "";
   const weeklyBriefPromptText = briefBody
@@ -154,8 +154,8 @@ ${businessRulesText}
 [FINANCIAL VITALS]:
 - MTD figures below are NOT the selected period. Do not quote them as facts for the question.
 - MTD Revenue: ${vitals.monthToDateRevenue.toLocaleString()} ₮
-- Est. Net Profit (WARNING: Rough 15% margin guess): ${vitals.estimatedNetProfit.toLocaleString()} ₮
-- Opening balances (NOT live till): Cash ${vitals.currentCashBalance.toLocaleString()} ₮, Bank ${vitals.currentBankBalance.toLocaleString()} ₮
+- Net profit is not given here. Never estimate it as a percentage of revenue; use only a profit figure from a tool result and name its period.
+- Opening balances from Settings, not the live till: Cash ${vitals.currentCashBalance.toLocaleString()} ₮, Bank ${vitals.currentBankBalance.toLocaleString()} ₮
 
 [CATALOG RULE]:
 If asked for a recipe, menu, selling price, ingredient unit price, current stock, or stock at the start of the month, call the tool first: action_get_recipes, action_get_menu, action_get_current_stock, or action_get_opening_counts.

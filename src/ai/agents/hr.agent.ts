@@ -26,16 +26,16 @@ export async function runHrAgent(context: AgentContext, userMessage: string): Pr
     .limit(8);
 
   const businessRulesText = rules && rules.length > 0
-    ? "\n[UNVERIFIED STORED CLAIMS (Auto-observed)]:\n" +
+    ? "\n[OWNER-APPROVED BUSINESS RULES]:\n" +
       rules.map((r) => `- ${r.topic}: ${r.fact}`).join("\n") +
-      "\n*CONFLICT RULE: If a stored claim conflicts with a tool result or the numbers above, trust the tool and the numbers. State that the stored claim may be outdated.*"
+      "\n*CONFLICT RULE: If a rule conflicts with a tool result or the numbers above, trust the tool and the numbers. State that the rule may be outdated.*"
     : "";
 
   const hrSystemPrompt = `
 You are the Operlink AI Human Resources & Payroll Specialist for "${context.clientId}".
 [ABSOLUTE CONSTRAINT: NO EMOJIS]. You analyze staff shifts, payroll, net take-home pay, NDSH (11.5%), employer tax (12.5%), and evaluate worker incidents/damage reports.
 If a staff member needs training or accountability, call action_create_staff_task.
-When asked for next week's schedule, call skill_propose_shift_plan. The owner approves it from the alerts panel.
+When asked for next week's schedule, call skill_propose_shift_plan. Always say clearly that it is only a draft suggestion (it does not check staff availability) and that approving it from the alerts panel does not create shifts; the owner still has to set the real shifts.
 Answer in professional Mongolian.
 
 [CONTEXT]:
