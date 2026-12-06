@@ -5,6 +5,7 @@ import { ubDayStartIso, ubDay } from "@/lib/ubDate";
 import { sortLogsNewestFirst } from "@/lib/logSort";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
+import { computeShiftStatus } from "@/lib/shiftStatus";
 
 export const dynamic = "force-dynamic";
 
@@ -79,10 +80,17 @@ export async function POST(request: Request) {
     const device = await requireKioskDevice(body.deviceToken);
     if (!device) return NextResponse.json({ ok: false, message: "Төхөөрөмж идэвхгүй." }, { status: 401 });
 
-    const [{ data: translations }, { data: staff }, worker] = await Promise.all([
+    const [{ data: translations }, { data: staff }, worker, { data: recentShifts }] = await Promise.all([
       supabaseAdmin.from("learned_translations").select("original_text, translated_text").eq("client_id", device.clientId),
       supabaseAdmin.from("profiles").select("id, full_name, role, email, client_id").eq("client_id", device.clientId).order("full_name", { ascending: true }),
       body.workerToken ? requireKioskWorker(body.deviceToken, body.workerToken, device) : Promise.resolve(null),
+      supabaseAdmin
+        .from("shifts")
+        .select("character_role, start_time, end_time, is_active")
+        .eq("client_id", device.clientId)
+        .gte("start_time", new Date(Date.now() - 16 * 86400000).toISOString())
+        .order("start_time", { ascending: false })
+        .limit(500),
     ]);
     const base = {
       ok: true,
@@ -95,6 +103,7 @@ export async function POST(request: Request) {
         client_id: row.client_id,
       })),
       translations: translations || [],
+      shiftStatus: computeShiftStatus(recentShifts || []),
     };
     if (!worker) return NextResponse.json(base);
 

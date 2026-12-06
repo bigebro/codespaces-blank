@@ -52,6 +52,16 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
 import GettingStarted from "@/features/onboarding/GettingStarted";
+import HelpPanel, { type HelpItem } from "../../components/HelpPanel";
+import ShiftStatusCard from "../../components/ShiftStatusCard";
+
+const DASHBOARD_HELP: HelpItem[] = [
+  { q: "Эхний тохиргоо хэрхэн хийх вэ?", a: "Самбарын дээд талын «Эхлэх алхмууд»-ыг дагана: түүхий эд нэмэх, анхны жор оруулах, агуулахаа тоолох, таблетаа холбох. Алхам бүр дээр дарахад холбогдох хуудас нээгдэнэ." },
+  { q: "Түүхий эд ба жор", a: "Тохиргоо хэсгийн «Түүхий эд» дээр бараагаа нэмнэ. «Жор» дээр цэс бүрд хэдий хэмжээний түүхий эд орохыг бичнэ. Жор байгаа цэс зарагдахад түүхий эд автоматаар хасагдаж, өртөг тооцогдоно." },
+  { q: "ПОС нэр холбох, шар жагсаалт", a: "ПОС-оос орж ирсэн нэр цэстэй таарахгүй бол «Менюний үнэ» хэсэгт шар жагсаалтаар гарна. «Сольж нэгтгэх» нь бичиг алдсан нэрийг одоо байгаа цэстэй холбоно. «+ Шинэ цэс үүсгэх» нь шинэ цэс болгож жор бичүүлнэ." },
+  { q: "Зөрүү ба өртөг, Санхүү яагаад түгжигдэх вэ?", a: "Зарагдсан цэсэнд жор байхгүй бол өртөг буруу гарна. Тиймээс Санхүү түр түгжигдэж, «Жоргүй цэсийг холбох» товч гарна. Тухайн цэсэнд жор бичих эсвэл нэрийг нь холбоход түгжээ автоматаар арилна. Зөрүү гэдэг нь жороор гарах ёстой хэмжээ болон бодит тооллогын зөрүү юм." },
+  { q: "Төхөөрөмж ба ажилтан", a: "Тохиргоо хэсгийн «Гал тогооны таблет» дээр 6 оронтой код үүсгээд таблет дээр оруулж холбоно. Ажилтныг мөн Тохиргооноос нэмнэ, ажилтан таблет дээр нэр болон PIN кодоор ээлжиндээ орно." },
+];
 import {
   autoCategorizeProduct,
   evaluateSaleItem,
@@ -323,6 +333,7 @@ function Home() {
   const [isOwner, setIsOwner] = useState(false);
   const [shifts, setShifts] = useState<any[]>([]);
   const [activeClient, setActiveClient] = useState<string>("");
+  const [showHelp, setShowHelp] = useState(false);
   const [tasks, setTasks] = useState<any[]>([]);
 // 1. Сарыг динамикаар эхлүүлэх (Одоогийн сар)
   const [startDate, setStartDate] = useState(() => {
@@ -2670,6 +2681,13 @@ function Home() {
                 <Menu className="h-5 w-5" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowHelp(true)}
+              className="bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+            >
+              Тусламж
+            </button>
             <select
               value={activeClient}
               onChange={(e) => {
@@ -2701,6 +2719,7 @@ function Home() {
             </button>
           </div>
         </header>
+        {showHelp && <HelpPanel items={DASHBOARD_HELP} onClose={() => setShowHelp(false)} />}
         {/* SCROLLABLE BODY (Tab Contents go here) */}
       <main className={`flex-1 p-4  relative w-full ${activeTab === "ai_cfo" ? "overflow-hidden md:p-2" : "overflow-y-auto overflow-x-hidden md:p-8 "}`}>
           <div className="max-w-7xl mx-auto w-full max-w-full relative">
@@ -2795,6 +2814,7 @@ function Home() {
                             : `Багц ${tenantInfo.daysLeft} хоногийн дараа дуусна. Эрхээ сунгана уу.`}
                         </div>
                       )}
+                    <ShiftStatusCard clientId={activeClient} />
                     <GettingStarted
                       clientId={activeClient}
                       onOpenIngredientImport={() => {

@@ -62,6 +62,17 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { EN_TO_MN_DICT, STATIC_DICT } from "../../lib/autoReconcile";
 import { SignedImg } from "../../components/shared/SignedImg";
+import HelpPanel, { MESSENGER_URL, copyErrorText, type HelpItem } from "../../components/HelpPanel";
+import type { ShiftStatus } from "../../lib/shiftStatus";
+
+const KIOSK_HELP: HelpItem[] = [
+  { q: "Ээлжийг хэрхэн эхлүүлэх вэ?", a: "Эхний дэлгэц дээр өөрийн нэрээ сонгоод PIN кодоо оруулна. Дараа нь хүсвэл гал тогооны зураг дарж, тэмдэглэл бичээд «Ээлж Албан Ёсоор Эхлүүлэх» товчийг дарна." },
+  { q: "Хаягдал, худалдан авалтыг хэрхэн бүртгэх вэ?", a: "Цэс дээрх «Хаягдал» эсвэл «Орлого» горимыг сонгоно. Барааг дарж тоо хэмжээг оруулна. Хаягдал дээр шалтгаанаа заавал сонгоно. Орлого дээр үнэ болон төлбөрийн хэлбэрийг оруулна, 10000₮-өөс дээш бол баримтын зураг шаардана. «Хоол», «Туршилт» горим ижил зарчмаар ажиллана." },
+  { q: "Тоолох хэсэг хэрхэн ажилладаг вэ?", a: "«Тоолох» горимыг сонгоод бараа бүрийн тоог шууд бичнэ. Тоо бүр автоматаар хадгалагдана. Дуусмагц «Тооллого дуусгах» товчийг дарна." },
+  { q: "Z тайлангийн зургийг хаана оруулах вэ?", a: "«Ээлж хаах»-ыг дараад эхлээд тооллогоо дуусгана. Дараа нь ПОС-ын Z тайлангийн зургийг «Камер» эсвэл «Цомог» товчоор оруулна. Зураг сонгогдвол ногоон «Зураг сонгогдлоо» гарна. Зураггүй бол ээлж хаагдахгүй." },
+  { q: "Бэлэн мөнгө, ээлж хаах", a: "Z тайлангийн зургийн доор кассанд байгаа бэлэн мөнгийг бичээд (байхгүй бол 0) «Хаах» товчийг дарна. Ээлжийн дундуур кассаас мөнгө гаргасан бол цэс дээрх «Мөнгө гаргах» товчоор бүртгэнэ." },
+  { q: "Хэлийг хэрхэн солих вэ?", a: "Дээд талын «MN» / «EN» товчийг дарахад бараа болон товчнуудын нэр монгол, англи хооронд солигдоно. Тусламжийн текст үргэлж монгол хэлээр байна." },
+];
 
 let pushNote: (text: string) => void = () => {};
 let pushAsk: (text: string) => Promise<boolean> = async () => false;
@@ -1079,6 +1090,7 @@ function KioskPage() {
     | "tasks"
     | "incident_report"
     | "close_shift"
+    | "shift_closed"
     | "opening_recount"
   >("initializing");
 // ХОЛБОЛТЫН СТЭЙТ (PAIRING)
@@ -1129,6 +1141,32 @@ function KioskPage() {
   const [pin, setPin] = useState("");
   const [activeShift, setActiveShift] = useState<any>(null);
   const [msg, setMsg] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
+  const [errCopied, setErrCopied] = useState(false);
+  const [shiftNow, setShiftNow] = useState<ShiftStatus | null>(null);
+  const [hideNoShiftBanner, setHideNoShiftBanner] = useState(false);
+  const [posZPreview, setPosZPreview] = useState<string | null>(null);
+  // Мессеж хоосон болмогц өнгийг алдаа болгож буцаана (өмнөх амжилтын өнгө үлдэхгүй).
+  useEffect(() => {
+    if (!msg) {
+      setMsgTone("error");
+      setErrCopied(false);
+    }
+  }, [msg]);
+  // Ээлж сонгох дэлгэц дээр нээлттэй ээлж байгаа эсэхийг шинэчилнэ.
+  useEffect(() => {
+    if (step !== "select_worker" || !tenantClientId) return;
+    let cancelled = false;
+    setShiftNow(null);
+    kioskBootstrap()
+      .then((data) => {
+        if (!cancelled && data.shiftStatus) setShiftNow(data.shiftStatus as ShiftStatus);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [step, tenantClientId]);
   const [isAiLoading, setIsAiLoading] = useState(false);
 
   // ХОС ХЭЛНИЙ ТОХИРГОО (tenantClientId-ийн дараа байрлана)
@@ -1266,6 +1304,15 @@ function KioskPage() {
   const [countDraft, setCountDraft] = useState<Record<string, string>>({});
   const [counts, setCounts] = useState<Record<string, string>>({});
   const [posZFile, setPosZFile] = useState<File | null>(null);
+  useEffect(() => {
+    if (!posZFile) {
+      setPosZPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(posZFile);
+    setPosZPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [posZFile]);
   // ШИНЭ: Kiosk 2-Tap Горим & Numpad State-үүд
   const [kioskMode, setKioskMode] = useState<
     "spoilage" | "staff_meal" | "testing" | "purchase"| "count"
@@ -2209,8 +2256,9 @@ const handleCloseShift = async () => {
         })),
       });
 
-      setMsgTone("success"); setMsg("Ээлж хаагдлаа.");
-      setStep("select_worker");
+      setMsg("");
+      setHideNoShiftBanner(false);
+      setStep("shift_closed");
       setSelectedWorker(null);
       localStorage.removeItem("kiosk_worker_token");
       setActiveShift(null);
@@ -2294,6 +2342,14 @@ const handleCloseShift = async () => {
           <span className="text-[10px] sm:text-xs text-zinc-400 font-bold leading-tight max-w-[8.5rem]">
             {lang === "mn" ? "Одоо MN · EN рүү солих" : "Now EN, tap for MN"}
           </span>
+          <button
+            type="button"
+            onClick={() => setShowHelp(true)}
+            aria-label="Тусламж"
+            className="bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 w-8 h-8 rounded-xl text-sm font-black active:scale-95 cursor-pointer"
+          >
+            ?
+          </button>
           <Link
             href="/login?from=kiosk"
             className="text-zinc-300 hover:text-white text-xs font-bold bg-zinc-900 px-2 py-1.5 rounded-xl border border-zinc-800 active:scale-95 transition"
@@ -2334,6 +2390,20 @@ const handleCloseShift = async () => {
               <div className={`${msgTone === "success" ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30" : "bg-rose-500/10 text-rose-400 border-rose-500/20"} p-2.5 rounded-xl mb-2 w-full text-center font-bold text-xs border flex items-center justify-center gap-2 shrink-0`}>
                 {msgTone === "success" ? null : <ShieldAlert className="h-4 w-4 shrink-0" />}
                 <span>{msg}</span>
+                {msgTone === "error" && (
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => setErrCopied(await copyErrorText(msg))}
+                      className="underline underline-offset-2 text-[11px] font-bold cursor-pointer"
+                    >
+                      {errCopied ? "Хуулсан" : "Алдааг хуулах"}
+                    </button>
+                    <a href={MESSENGER_URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 text-[11px] font-bold">
+                      Messenger-ээр бичих
+                    </a>
+                  </span>
+                )}
               </div>
             )}
 
@@ -2414,6 +2484,12 @@ const handleCloseShift = async () => {
               </p>
             </div>
 
+            {shiftNow && !shiftNow.open && !hideNoShiftBanner && (
+              <div className="mt-2 shrink-0 bg-amber-500/10 border border-amber-500/30 text-amber-200 rounded-xl px-3 py-2 text-xs font-bold text-center">
+                Одоогоор нээлттэй ээлж алга. Ажил эхэлсэн бол нэрээ сонгож ээлж эхлүүлнэ үү.
+              </div>
+            )}
+
             <div className="space-y-3 w-full my-auto overflow-y-auto max-h-[60vh] px-1">
               {/* 1. Хэрэв дата ачаалж байгаа бол түр зуур 2 саарал товчлуур лугшина (Гацалтгүй шууд онгойно) */}
               {isLoadingKiosk ? (
@@ -2459,6 +2535,32 @@ const handleCloseShift = async () => {
             <div className="text-center text-xs text-zinc-500 pb-1 shrink-0">
               {tenantClientId} · Гал тогооны таблет
             </div>
+          </div>
+        )}
+
+        {/* ЭЭЛЖ ХААГДСАНЫ ДАРАА */}
+        {step === "shift_closed" && (
+          <div className="w-full h-full bg-zinc-900 p-6 rounded-3xl border border-zinc-800 shadow-xl flex flex-col items-center justify-center text-center gap-4">
+            <ShieldCheck className="text-emerald-400 h-12 w-12" />
+            <h2 className="text-2xl font-black text-white">Ээлж хаагдлаа</h2>
+            <p className="text-sm text-zinc-400 max-w-xs">Дараагийн ээлжийг эхлүүлэхийн тулд доорх товчийг дарна уу</p>
+            <button
+              type="button"
+              onClick={() => setStep("select_worker")}
+              className="w-full max-w-xs bg-white hover:bg-zinc-200 active:scale-95 text-zinc-950 font-black py-5 rounded-2xl text-lg shadow-lg cursor-pointer"
+            >
+              Шинэ ээлж эхлүүлэх
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setHideNoShiftBanner(true);
+                setStep("select_worker");
+              }}
+              className="text-xs text-zinc-500 hover:text-zinc-300 underline underline-offset-2 cursor-pointer"
+            >
+              Өнөөдөр дахин нээхгүй
+            </button>
           </div>
         )}
 
@@ -4960,7 +5062,10 @@ const handleCloseShift = async () => {
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
                     <p className="text-xs font-bold text-white mb-1.5">ПОС-ын Z-тайлангийн зураг</p>
                     {posZFile ? (
-                      <p className="text-xs text-zinc-300 mb-1.5">{posZFile.name.slice(0, 24)}</p>
+                      <div className="flex items-center gap-2 mb-1.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-1.5">
+                        {posZPreview && <img src={posZPreview} alt="" className="h-12 w-12 rounded-lg object-cover shrink-0" />}
+                        <p className="text-xs font-bold text-emerald-300">Зураг сонгогдлоо</p>
+                      </div>
                     ) : null}
                     <div className="flex gap-2">
                       <input
@@ -5273,6 +5378,7 @@ const handleCloseShift = async () => {
               </>
             )}
       </main>
+      {showHelp && <HelpPanel items={KIOSK_HELP} onClose={() => setShowHelp(false)} />}
       {recentToast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[90] w-[min(36rem,calc(100%-1.5rem))] bg-white text-zinc-950 px-4 py-3 rounded-2xl font-black text-sm shadow-[0_8px_30px_rgba(0,0,0,0.65)] flex items-center justify-between border-2 border-zinc-900">
           <div className="flex flex-wrap items-center gap-1.5 pr-2 flex-1 min-w-0">
