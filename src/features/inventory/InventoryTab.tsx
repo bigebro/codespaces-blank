@@ -9,6 +9,7 @@ import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchem
 import { resolveCountValue, sizesFromIngredient } from "@/lib/bottleCount";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import CountEntryFields from "@/features/kiosk/CountEntryFields";
+import { BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "@/lib/countGroups";
 
 interface InventoryTabProps {
   activeClient: string;
@@ -439,8 +440,8 @@ export default function InventoryTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/50 text-sm">
-                {ingredients
-                  .filter((ing) => {
+                {(() => {
+                  const visible = ingredients.filter((ing) => {
                     const q = invSearch.toLowerCase().trim();
                     const matchSearch =
                       !q || String(ing.name || "").toLowerCase().includes(q);
@@ -458,8 +459,26 @@ export default function InventoryTab({
                           (ing.par_level || 50)) ||
                       (invFilter === "critical" && isAClass);
                     return matchSearch && matchFilter;
-                  })
-                  .map((ing) => {
+                  });
+                  const { drinks, others } = partitionBottledDrinks(visible);
+                  const rows: Array<{ kind: "heading"; label: string } | { kind: "item"; ing: any }> = [];
+                  if (drinks.length) {
+                   rows.push({ kind: "heading", label: BOTTLED_DRINK_GROUP_MN });
+                    drinks.forEach((ing) => rows.push({ kind: "item", ing }));
+                  }
+                  if (drinks.length && others.length) rows.push({ kind: "heading", label: "Бусад бараа" });
+                    others.forEach((ing) => rows.push({ kind: "item", ing }));
+                  return rows.map((row) => {
+                    if (row.kind === "heading") {
+                      return (
+                        <tr key={`group-${row.label}`} className="bg-zinc-950">
+                          <td colSpan={7} className="py-2 px-3 text-xs font-black uppercase tracking-wider text-zinc-300">
+                           {row.label}
+                          </td>
+                        </tr>
+                      );
+                    }
+                    const ing = row.ing;
                     const analItem = liveAnalytics?.all_inventory_data?.find(
                       (i: any) =>
                         i.id === ing.id ||
@@ -704,7 +723,8 @@ export default function InventoryTab({
                         </td>
                       </tr>
                     );
-                  })}
+                  });
+                })()}
               </tbody>
             </table>
           </div>

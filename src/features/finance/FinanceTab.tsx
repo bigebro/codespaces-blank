@@ -545,6 +545,11 @@ export default function FinanceTab({
                 цэс жоргүй (технологийн картгүй) байна. Хуурамч 100% ашиг
                 харуулахаас сэргийлж өртөг ба ашгийн тооцоог түр түгжив.
               </p>
+             {(liveAnalytics.financial_ladder.unmatched_sales_names || []).length > 0 && (
+                <p className="text-xs text-zinc-400 mt-1">
+                  Жоргүй: {liveAnalytics.financial_ladder.unmatched_sales_names.slice(0, 10).join(", ")}
+                </p>
+              )}
             </div>
             <button
               onClick={() => {

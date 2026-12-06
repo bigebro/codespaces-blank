@@ -1256,11 +1256,24 @@ for (const key in master) {
       const rClean = cleanString(r.product_name).toLowerCase();
       if (rClean === pClean) return true;
       const rTrans = transliterate(rClean).replace(/\s+/g, "");
-      return rTrans === pTrans || getSimilarity(rTrans, pTrans) >= 0.70;
+      return rTrans === pTrans;
     });
 
     return !hasRecipe; // Жоргүй (Орц угсрах товчтой) цэсүүдийг тоолно!
   }).length;
+
+  const unmatchedSalesNames = Array.from(new Set(
+    (rawSales || [])
+      .filter((s: any) => (parseInt(s.quantity_sold) || 0) > 0)
+      .filter((s: any) => {
+        const cleanPos = cleanString(s.product_name).toLowerCase();
+        return !Object.keys(allRecipesMap).some(
+          (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(s.product_name, rName) >= 0.80
+        );
+      })
+            .map((s: any) => cleanString(s.product_name))
+  ));
+  const unmatchedSalesCount = unmatchedSalesNames.length;
 
   const unexplainedGaps = (rawInventoryLogs || [])
     .filter((log: any) => log.incident_type === "unexplained_gap" && log.date && ubDay(log.date) >= startDay && ubDay(log.date) <= endDay)
@@ -1333,8 +1346,10 @@ for (const key in master) {
       verified_gap: verifiedActual - verifiedTheo,
       data_trust: dataTrust,
       is_theoretical_mode: false,
-      has_unmapped_recipes: unmappedCount > 0,
-      unmapped_recipes_count: unmappedCount, // Яг таны меню дээрх 7 гарна!
+      has_unmapped_recipes: unmappedCount > 0 || unmatchedSalesCount > 0,
+      unmatched_sales_count: unmatchedSalesCount,
+      unmatched_sales_names: unmatchedSalesNames,
+      unmapped_recipes_count: Math.max(unmappedCount, unmatchedSalesCount),
       gross_margin: effectiveNetRevenue > 0 ? ((effectiveGrossProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%",
       opex: adjustedOpex,
       depreciation: totalMonthlyDepreciation,

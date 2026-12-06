@@ -19,6 +19,7 @@ interface RecipeEditorProps {
   setProductsList?: React.Dispatch<React.SetStateAction<any[]>>;
   openCreateNonce?: number;
   onAddIngredient?: () => void;
+  missingRecipeNames?: string[];
 }
 function cleanString(str: string) {
   return String(str || "")
@@ -74,6 +75,7 @@ export default function RecipeEditor({
   setProductsList,
   openCreateNonce = 0,
   onAddIngredient,
+  missingRecipeNames = [],
 }: RecipeEditorProps) {
   const [recipeSearch, setRecipeSearch] = useState("");
   const [selectedRecipeProducts, setSelectedRecipeProducts] = useState<
@@ -136,9 +138,16 @@ export default function RecipeEditor({
       setIsCreatingRecipeCard(true);
       setNewRecipeNameDraft(initialDraft.name);
       setNewRecipePriceDraft(initialDraft.price);
-      onDraftCleared?.();
+     onDraftCleared?.();
+      setTimeout(() => document.getElementById("recipe-create-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
     }
   }, [initialDraft]);
+
+  useEffect(() => {
+    if (missingRecipeNames.length > 0) {
+      setTimeout(() => document.getElementById("missing-recipes-box")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+    }
+  }, [missingRecipeNames.length]);
 
   useEffect(() => {
     if (openCreateNonce > 0 && ingredients.length > 0) setIsCreatingRecipeCard(true);
@@ -508,10 +517,42 @@ export default function RecipeEditor({
         </div>
       </div>
 
+      {(() => {
+        const have = new Set(recipes.map((r: any) => cleanString(r.product_name).toLowerCase()));
+        const missing = missingRecipeNames.filter((n) => !have.has(cleanString(n).toLowerCase()));
+        if (!missing.length) return null;
+        return (
+          <div id="missing-recipes-box" className="bg-amber-950/40 border border-amber-800/60 rounded-2xl p-4 mb-4">
+            <p className="text-sm font-black text-amber-200">Санхүүг түгжиж буй жоргүй цэс ({missing.length})</p>
+            <p className="text-xs text-zinc-300 mt-1">Энэ хугацаанд зарагдсан ч жоргүй байна. Нэр дээр дарж орцыг нь оруулаад «Батлах» дарна уу. Бүгдэд нь жор орвол Санхүү нээгдэнэ.</p>
+            <div className="flex flex-wrap gap-2 mt-3">
+              {missing.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => {
+                    const matched = findMenuProduct(productsList, activeClient, name);
+                    setIsCreatingRecipeCard(true);
+                    setNewRecipeNameDraft(name);
+                    setNewRecipePriceDraft(matched?.selling_price ? String(matched.selling_price) : "");
+                    setNewRecipeItemsDraft([]);
+                    setTimeout(() => document.getElementById("recipe-create-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+                  }}
+                  className="bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-black px-3 py-2 rounded-xl transition active:scale-95"
+                >
+                  + {name}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ЖОРЫН ХАЙЛТТАЙ & ЭМХ ЦЭГЦТЭЙ КАРТ */}
       {/* ЯГААН КАРТ: ДЭЭР НЬ ЧИРЧ УНАГАХ (DROP ZONE) БОЛОМЖТОЙ */}
       {isCreatingRecipeCard && (
-        <div
+         <div
+          id="recipe-create-card"
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();

@@ -12,6 +12,7 @@ import CountEntryFields from "../../features/kiosk/CountEntryFields";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
+import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "../../lib/countGroups";
 import { roleLabel } from "../../lib/roleLabel";
 import { formatUbTime } from "../../lib/formatUbTime";
 import { localizedItemName, splitItemName } from "../../lib/itemDisplayName";
@@ -2290,6 +2291,9 @@ const handleCloseShift = async () => {
           >
             {lang === "mn" ? "MN" : "EN"}
           </button>
+          <span className="text-[10px] sm:text-xs text-zinc-400 font-bold leading-tight max-w-[8.5rem]">
+            {lang === "mn" ? "Одоо MN · EN рүү солих" : "Now EN, tap for MN"}
+          </span>
           <Link
             href="/login?from=kiosk"
             className="text-zinc-300 hover:text-white text-xs font-bold bg-zinc-900 px-2 py-1.5 rounded-xl border border-zinc-800 active:scale-95 transition"
@@ -3027,9 +3031,11 @@ const handleCloseShift = async () => {
       className="mt-2 w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-zinc-700"
     />
     <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60 pr-1">
-      {ingredients
-        .filter((ing) => !kioskSearch.trim() || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()))
-        .map((ing) => (
+      {(() => {
+        const visible = ingredients.filter((ing) => !kioskSearch.trim() || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()));
+        const { drinks, others } = partitionBottledDrinks(visible);
+        const drinkLabel = lang === "en" ? BOTTLED_DRINK_GROUP_EN : BOTTLED_DRINK_GROUP_MN;
+        const renderItem = (ing: any) => (
           <div key={ing.id} className="py-2 flex flex-wrap items-start justify-between gap-2">
             <div>
               <span className="font-bold text-sm text-white block">{tName(ing.name)}</span>
@@ -3045,7 +3051,19 @@ const handleCloseShift = async () => {
               />
             </div>
           </div>
-        ))}
+        );
+        return (
+          <>
+            {drinks.length > 0 ? (
+              <>
+                <div className="py-2 text-xs font-black uppercase tracking-wider text-zinc-300">{drinkLabel}</div>
+                {drinks.map(renderItem)}
+              </>
+            ) : null}
+            {others.map(renderItem)}
+          </>
+        );
+      })()}
     </div>
   </div>
 ) : (
@@ -4941,22 +4959,44 @@ const handleCloseShift = async () => {
                 <div className="space-y-2 py-1 flex-1 overflow-y-auto pr-1">
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
                     <p className="text-xs font-bold text-white mb-1.5">ПОС-ын Z-тайлангийн зураг</p>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      id="pos-z-camera"
-                      className="hidden"
-                      onChange={(e) => {
-                        if (e.target.files?.[0]) setPosZFile(e.target.files[0]);
-                      }}
-                    />
-                    <label
-                      htmlFor="pos-z-camera"
-                      className="w-full bg-zinc-900 border border-zinc-700 p-3 rounded-xl flex items-center justify-center cursor-pointer text-sm font-bold text-zinc-200"
-                    >
-                      {posZFile ? posZFile.name.slice(0, 24) : "Z-тайлангийн зураг дарах"}
-                    </label>
+                    {posZFile ? (
+                      <p className="text-xs text-zinc-300 mb-1.5">{posZFile.name.slice(0, 24)}</p>
+                    ) : null}
+                    <div className="flex gap-2">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        id="pos-z-camera"
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.[0]) setPosZFile(e.target.files[0]);
+                        }}
+                      />
+                      <label
+                        htmlFor="pos-z-camera"
+                        className="flex-1 bg-zinc-900 border border-zinc-700 p-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer text-sm font-bold text-zinc-200"
+                      >
+                        <Camera className="h-4 w-4" />
+                        <span>Камер</span>
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        id="pos-z-gallery"
+                        className="hidden"
+                        onChange={(e) => {
+                          if (e.target.files?.[0]) setPosZFile(e.target.files[0]);
+                        }}
+                      />
+                      <label
+                        htmlFor="pos-z-gallery"
+                        className="flex-1 bg-zinc-900 border border-zinc-700 p-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer text-sm font-bold text-zinc-200"
+                      >
+                        <ImageIcon className="h-4 w-4" />
+                        <span>Цомог</span>
+                      </label>
+                    </div>
                   </div>
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
                     <p className="text-xs font-bold text-white mb-1.5">Кассанд байгаа бэлэн мөнгө</p>
