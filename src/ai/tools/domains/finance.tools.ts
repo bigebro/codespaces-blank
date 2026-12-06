@@ -26,7 +26,7 @@ export const financeDefs: FunctionDeclaration[] = [
   {
     name: "skill_reconcile_cashflow",
     description:
-      "TRIGGER THIS WHEN the user asks about: 'бэлэн мөнгө' (cash), 'касс' (cash drawer), 'данс' (bank balance), 'таталт' (owner draws), or physical cash outflow/inflow reconciliation.",
+      "TRIGGER THIS WHEN the user asks about: 'бэлэн мөнгө' (cash), 'касс' (cash drawer), 'данс' (bank balance), 'таталт' (owner draws), or physical cash outflow/inflow reconciliation. estimate_notes are estimates. Say тооцоо for those lines. Never present them as recorded cash or bank.",
     parameters: {
       type: SchemaType.OBJECT,
       properties: {
