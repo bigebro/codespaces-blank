@@ -419,7 +419,7 @@ function Home() {
   // Төлбөрийн цонхны State-үүд:
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
   const [checkoutInitialPlan, setCheckoutInitialPlan] =
-    useState("professional");
+    useState("starter");
   const [checkoutInitialCycle, setCheckoutInitialCycle] = useState("monthly");
   const [userPhone, setUserPhone] = useState("");
   const [showUpgradeSuccess, setShowUpgradeSuccess] = useState(false);
@@ -3712,7 +3712,7 @@ function Home() {
               }}
               clientId={activeClient}
               userPhone={userPhone}
-              initialPlan={checkoutInitialPlan}
+              initialPlan={upsellFeature ? "professional" : checkoutInitialPlan}
               initialCycle={checkoutInitialCycle}
               currentPlan={tenantInfo?.plan || "trial"}
               upsellFeature={upsellFeature}

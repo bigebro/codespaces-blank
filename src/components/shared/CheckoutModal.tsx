@@ -27,7 +27,7 @@ export default function CheckoutModal({
   onClose,
   clientId,
   userPhone,
-  initialPlan = "professional",
+  initialPlan = "starter",
   initialCycle = "yearly",
   currentPlan = "trial",
   upsellFeature = null, 
