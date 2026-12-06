@@ -506,9 +506,6 @@ export default function PremiumLandingPage() {
 
           {/* 2. Professional (Highlighted) */}
           <div className="bg-zinc-900 p-8 sm:p-10 rounded-[2rem] border-2 border-zinc-700 relative  flex flex-col justify-between transform md:scale-105 z-10">
-            <div className="absolute -top-4 left-1/2 -translate-x-1/2 bg-white text-zinc-950 font-black text-xs uppercase px-4 py-1.5 rounded-full whitespace-nowrap">
-              Хамгийн их сонгогддог
-            </div>
             <div>
               <p className="text-sm font-bold text-zinc-200 uppercase tracking-wider mb-2">
                 Professional (Стандарт)
@@ -525,7 +522,6 @@ export default function PremiumLandingPage() {
                 </span>
               </div>
               <ul className="space-y-4 mb-8 text-sm text-zinc-200 font-medium">
-                <li className="flex gap-3">3 хүртэлх төхөөрөмж холболт</li>
                 <li className="flex gap-3">
                   Санхүүгийн гүнзгийрүүлсэн шинжилгээ
                 </li>
@@ -566,7 +562,6 @@ export default function PremiumLandingPage() {
 
               <ul className="space-y-4 mb-8 text-sm text-zinc-300">
                 <li className="flex gap-3">Бүх Pro боломжууд</li>
-                <li className="flex gap-3">Олон салбарын нэгдсэн удирдлага</li>
                 <li className="flex gap-3">Захиалгалт хөгжүүлэлт</li>
               </ul>
             </div>
