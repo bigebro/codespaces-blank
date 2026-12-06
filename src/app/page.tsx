@@ -182,8 +182,8 @@ export default function PremiumLandingPage() {
 
       {/* 2. THE HERO SECTION */}
       <section className="relative z-10 max-w-6xl mx-auto px-6 pt-20 pb-12">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-          <div className="text-center lg:text-left">
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-10 items-center">
+          <div className="text-center lg:text-left lg:col-span-2">
             <h1 className="text-4xl sm:text-6xl font-black text-white tracking-tight leading-[1.1] mb-6">
           Бизнесээ нэг самбараас удирд.
             </h1>
@@ -203,7 +203,7 @@ export default function PremiumLandingPage() {
 
           <div
             id="hero-media"
-            className="relative w-full overflow-hidden rounded-3xl border border-white/10 bg-zinc-950 shadow-[0_24px_80px_-24px_rgba(0,0,0,0.85)]"
+            className="relative w-full lg:col-span-3 lg:w-[calc(100%+1.5rem)] overflow-hidden rounded-3xl border border-white/10 bg-zinc-950 shadow-[0_24px_80px_-24px_rgba(0,0,0,0.85)]"
           >
             <video
               src="/hero.mp4"
