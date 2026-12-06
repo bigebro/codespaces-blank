@@ -461,18 +461,19 @@ export default function InventoryTab({
                     return matchSearch && matchFilter;
                   });
                   const { drinks, others } = partitionBottledDrinks(visible);
-                  const rows: Array<{ kind: "heading" } | { kind: "item"; ing: any }> = [];
+                  const rows: Array<{ kind: "heading"; label: string } | { kind: "item"; ing: any }> = [];
                   if (drinks.length) {
-                    rows.push({ kind: "heading" });
+                   rows.push({ kind: "heading", label: BOTTLED_DRINK_GROUP_MN });
                     drinks.forEach((ing) => rows.push({ kind: "item", ing }));
                   }
-                  others.forEach((ing) => rows.push({ kind: "item", ing }));
+                  if (drinks.length && others.length) rows.push({ kind: "heading", label: "Бусад бараа" });
+                    others.forEach((ing) => rows.push({ kind: "item", ing }));
                   return rows.map((row) => {
                     if (row.kind === "heading") {
                       return (
-                        <tr key="group-undaa" className="bg-zinc-950">
+                        <tr key={`group-${row.label}`} className="bg-zinc-950">
                           <td colSpan={7} className="py-2 px-3 text-xs font-black uppercase tracking-wider text-zinc-300">
-                            {BOTTLED_DRINK_GROUP_MN}
+                           {row.label}
                           </td>
                         </tr>
                       );

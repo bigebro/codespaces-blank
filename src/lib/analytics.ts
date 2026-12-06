@@ -1347,7 +1347,7 @@ for (const key in master) {
       is_theoretical_mode: false,
       has_unmapped_recipes: unmappedCount > 0 || unmatchedSalesCount > 0,
       unmatched_sales_count: unmatchedSalesCount,
-      unmapped_recipes_count: unmappedCount, // Яг таны меню дээрх 7 гарна!
+      unmapped_recipes_count: Math.max(unmappedCount, unmatchedSalesCount),
       gross_margin: effectiveNetRevenue > 0 ? ((effectiveGrossProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%",
       opex: adjustedOpex,
       depreciation: totalMonthlyDepreciation,
