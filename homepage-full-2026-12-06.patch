@@ -1,0 +1,406 @@
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index f318d36..bb5a8e1 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
+ import Link from "next/link";
+ import {
+   ArrowRight,
+-  Calculator,
+   ShieldCheck,
+   ChevronDown,
+   Sparkles,
+@@ -114,22 +113,25 @@ export function OperlinkLogo({
+ 
+ export default function PremiumLandingPage() {
+   const router = useRouter();
+-  const [monthlySpend, setMonthlySpend] = useState(10000000);
+   const [openFaq, setOpenFaq] = useState<number | null>(null);
+   const [isYearly, setIsYearly] = useState(false);
+ 
+-  // Жишээ тооцоо: сарын бараа материалын зардал x 5%. Хэрэглэгчийн бодит өгөгдөл биш.
+-  const monthlySaving = Math.round(monthlySpend * 0.05);
+-  const yearlySaving = monthlySaving * 12;
+-
+   const faqs = [
+     {
+       q: "OPERLINK юу хийдэг вэ?",
+-      a: "Хаягдал, тооллого, худалдан авалт, борлуулалтыг нэг дор цуглуулж, бараа бүрийн зөрүүг харуулна. Өгөгдөл дутуу бол тоог таамаглахгүй, «Дутуу» эсвэл «Шалгах» гэж тэмдэглэнэ.",
++      a: "Тооллого, хаягдал, худалдан авалт, борлуулалт, жор, даалгавар, бүртгэлийн логийг нэг самбарт харуулна. Ээлж хаахад богино тооллого хийнэ. Хоёр хаалтын тооллогын хооронд бүрэн хэмжигдсэн барааг «Баталгаажсан» гэж тэмдэглэнэ. Бусад нь «Шалгах» эсвэл «Дутуу». Мөнгөний нийлбэрт зөвхөн «Баталгаажсан» орно. Цэсний аль нэг нь жоргүй бол санхүүгийн тооцоо түгжигдэнэ.",
++    },
++    {
++      q: "Одоогийн кассын системтэйгээ хэрэглэж болох уу?",
++      a: "Болно. Кассыг солихгүй. Борлуулалт кассын файлаа хуулахад орно.",
+     },
+     {
+       q: "Хэрхэн эхлэх вэ?",
+-      a: "Эхлээд жор, эхний тооллого, таблетаа нэг удаа тохируулна. Цаашид таблетаас бүртгэнэ. Бүх тоо самбарт гарч, AI бизнесийн байдлыг тайлбарлаж, юу хийхийг зөвлөнө. 14 хоног үнэгүй.",
++      a: "Эхлээд жор, эхний тооллого, таблетаа нэг удаа тохируулна. Цаашид таблетаас бүртгэнэ. Тоо самбарт гарна. AI тайлбарлаж, зөвлөнө. 14 хоног үнэгүй.",
++    },
++    {
++      q: "AI юу хийдэг вэ?",
++      a: "Самбарын тоог тайлбарлаж, үнэ, захиалга, даалгавар, дүрэм санал болгоно. Зөвшөөртөл юу ч өөрчлөгдөхгүй.",
+     },
+     {
+       q: "Манай байгууллага өөрийн гэсэн онцлогтой бол яах вэ?",
+@@ -137,7 +139,7 @@ export default function PremiumLandingPage() {
+     },
+     {
+       q: "14 хоногийн туршилт яаж явагдах вэ?",
+-      a: "Бүртгүүлсэн өдрөөс 14 хоног үнэгүй ашиглана. Үргэлжлүүлэх бол Starter багц сард 149,000₮. Туршилтын үеэр төлбөр авахгүй.",
++      a: "Бүртгүүлсэн өдрөөс 14 хоног үнэгүй ашиглана. Туршилтын үеэр төлбөр авахгүй. Үргэлжлүүлэх бол Starter сард 149,000₮, Professional сард 299,000₮.",
+     },
+   ];
+ 
+@@ -186,7 +188,7 @@ export default function PremiumLandingPage() {
+           Бизнесээ нэг самбараас удирд.
+             </h1>
+             <p className="text-zinc-400 text-lg sm:text-xl mb-10 leading-relaxed font-medium">
+-              OPERLINK өдөр тутмын ажлыг хийнэ. Тооллого, хаягдал, өртгийг хянаж, асуудлыг олж, багтаа даалгавар санал болгож, танд юу хийхийг хэлнэ. Та зөвхөн шийднэ.
++              Одоогийн кассын системээ үлдээж болно. Тооллого, хаягдал, худалдан авалт, борлуулалт нэг самбарт орно. AI тайлбарлаж, санал болгоно. Шийдвэрийг та гаргана.
+             </p>
+             <Link
+               href="/login?signup=1"
+@@ -195,7 +197,7 @@ export default function PremiumLandingPage() {
+               14 хоног үнэгүй турших
+             </Link>
+             <p className="text-xs text-zinc-400 mt-4">
+-              Карт шаардлагагүй.
++              Дараа нь сард 149,000₮. Карт шаардлагагүй.
+             </p>
+           </div>
+ 
+@@ -219,8 +221,8 @@ export default function PremiumLandingPage() {
+ 
+         <div className="mt-12 grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
+           {[
+-            "Баг тань таблетаас бүртгэнэ",
+-            "Самбар бодит зөрүүг харуулна",
++            "Баг таблетаас бүртгэнэ",
++            "Самбар зөрүүг харуулна",
+             "AI тайлбарлаж, зөвлөнө",
+           ].map((line) => (
+             <p
+@@ -231,6 +233,49 @@ export default function PremiumLandingPage() {
+             </p>
+           ))}
+         </div>
++
++        <p className="mt-6 text-base sm:text-lg font-medium text-zinc-200 leading-relaxed text-center bg-zinc-900/60 border border-zinc-800 rounded-2xl px-5 py-4">
++          Ээлж бүрийг өөрийн нэрээр нээж, хаахдаа цөөн бараа тоолно. Тайлбаргүй зөрүү нэр бүрээр, өдөр, 7 хоног, сараар харагдана.
++        </p>
++      </section>
++
++      {/* ХЭРХЭН АЖИЛЛАДАГ ВЭ */}
++      <section className="max-w-6xl mx-auto px-6 pt-4 pb-16">
++        <h2 className="text-2xl sm:text-3xl font-black text-white text-center mb-8">
++          Хэрхэн ажилладаг вэ
++        </h2>
++        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
++          {[
++            "Таблет дээр өөрийн нэрээр ээлж нээнэ.",
++            "Ээлжийн үед хаягдал, худалдан авалтаа бүртгэнэ.",
++            "Хаахдаа цөөн бараа тоолно.",
++            "Самбар зөрүүг нэгж болон төгрөгөөр харуулна.",
++          ].map((step, idx) => (
++            <div
++              key={step}
++              className="bg-zinc-900/60 border border-zinc-800 rounded-2xl p-5"
++            >
++              <p className="text-xs font-black text-zinc-400 mb-2">{idx + 1}</p>
++              <p className="text-sm font-bold text-zinc-200 leading-relaxed">
++                {step}
++              </p>
++            </div>
++          ))}
++        </div>
++
++        <div className="mt-6 bg-zinc-900/50 border border-zinc-800 rounded-2xl p-5 max-w-2xl mx-auto">
++          <p className="text-xs font-black uppercase tracking-wider text-zinc-500 mb-3">
++            Жишээ
++          </p>
++          <div className="bg-zinc-950/50 border border-white/5 rounded-xl px-4 py-3">
++            <p className="text-sm font-bold text-white leading-relaxed">
++              Сүү — Тайлбаргүй зөрүү: 2,000 мл · 8,000₮
++            </p>
++          </div>
++          <p className="text-xs text-zinc-500 mt-3">
++            Энэ бол жишээ тоо, бодит үр дүн биш.
++          </p>
++        </div>
+       </section>
+ 
+       {/* 3. ЭХЛЭХ АЛХАМ */}
+@@ -243,7 +288,7 @@ export default function PremiumLandingPage() {
+                Нэг удаа тохируулаад, самбараас удирд.
+             </h2>
+             <p className="text-zinc-300 text-sm sm:text-base leading-relaxed max-w-2xl mx-auto relative z-10">
+-            Эхлээд жор, эхний тооллого, таблетаа нэг удаа тохируулна. Цаашид таблетаас бүртгэнэ. Бүх тоо самбарт гарч, AI бизнесийн байдлыг тайлбарлаж, юу хийхийг зөвлөнө.{" "}
++            Эхлээд жор, эхний тооллого, таблетаа нэг удаа тохируулна. Цаашид таблетаас бүртгэнэ. Тоо самбарт гарна. AI тайлбарлаж, зөвлөнө.{" "}
+               <strong>14 хоног үнэгүй.</strong>
+             </p>
+           </div>
+@@ -256,171 +301,54 @@ export default function PremiumLandingPage() {
+           <h2 className="text-3xl sm:text-4xl font-black text-white mb-4">
+             OPERLINK юу хийдэг вэ
+           </h2>
+-          <p className="text-zinc-400">
+-            Тоо зохиохгүй. Хэмжсэн зүйлээ л харуулна.
+-          </p>
+         </div>
+ 
+         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+-          <div className="bg-zinc-900/50 p-8 rounded-3xl border border-zinc-800 hover:border-zinc-700/40 transition-all duration-300 flex flex-col justify-between group">
+-            <div>
+-              <div className="h-14 w-14 bg-zinc-800/60 rounded-2xl flex items-center justify-center mb-6 border border-zinc-700/20 group-hover:scale-105 transition-transform">
+-                <DollarSign className="h-7 w-7 text-zinc-200" />
+-              </div>
+-              <h3 className="text-xl font-bold text-white mb-3">
+-                Хаягдал ба зөрүү
+-              </h3>
+-              <p className="text-sm text-zinc-400 leading-relaxed">
+-                Баг тань хаягдлаа таблетаас бүртгэнэ. Тооллого ба борлуулалтын
+-                зөрүүг бараа бүрээр харуулж, тайлбаргүй зөрүүг тусад нь гаргана.
+-              </p>
+-            </div>
+-          </div>
+-
+-          <div className="bg-zinc-900/50 p-8 rounded-3xl border border-zinc-800 hover:border-zinc-700/40 transition-all duration-300 flex flex-col justify-between group">
+-            <div>
+-              <div className="h-14 w-14 bg-zinc-800/60 rounded-2xl flex items-center justify-center mb-6 border border-zinc-700/20 group-hover:scale-105 transition-transform">
+-                <Zap className="h-7 w-7 text-zinc-300" />
+-              </div>
+-              <h3 className="text-xl font-bold text-white mb-3">
+-                Хоолны өртөг
+-              </h3>
+-              <p className="text-sm text-zinc-400 leading-relaxed">
+-                Жор, худалдан авалт, тооллогоос бодит ба онолын өртгийг тооцно. Зорилтот ашгийн хувиа тохируулбал, түүнээс доогуур ашигтай бүтээгдэхүүнүүдийг жагсааж харуулна. Баталгаажсан бараа бүр «Баталгаажсан», дутуу нь «Дутуу» гэж тэмдэглэгдэнэ
+-              </p>
+-            </div>
+-          </div>
+-
+-          <div className="bg-zinc-900/50 p-8 rounded-3xl border border-zinc-800 hover:border-zinc-700/40 transition-all duration-300 flex flex-col justify-between group">
+-            <div>
+-              <div className="h-14 w-14 bg-zinc-800/60 rounded-2xl flex items-center justify-center mb-6 border border-zinc-700/20 group-hover:scale-105 transition-transform">
+-                <Compass className="h-7 w-7 text-zinc-300" />
+-              </div>
+-              <h3 className="text-xl font-bold text-white mb-3">
+-                Цаг хомс эзэнд
+-              </h3>
+-              <p className="text-sm text-zinc-400 leading-relaxed">
+-                Ээлжийн тооллого, хаалтын тайлан таблет дээр хийгдэнэ. Та
+-                самбараас өдөр, долоо хоног, сараар харна.
+-              </p>
+-            </div>
+-          </div>
+-
+-          <div className="bg-zinc-900/50 p-8 rounded-3xl border border-zinc-800 hover:border-zinc-700/40 transition-all duration-300 flex flex-col justify-between group">
+-            <div>
+-              <div className="h-14 w-14 bg-zinc-800/60 rounded-2xl flex items-center justify-center mb-6 border border-zinc-700/20 group-hover:scale-105 transition-transform">
+-                <Sparkles className="h-7 w-7 text-zinc-300" />
+-              </div>
+-              <h3 className="text-xl font-bold text-white mb-3">
+-                AI туслах
+-              </h3>
+-              <p className="text-sm text-zinc-400 leading-relaxed">
+-              Бизнесийн тоог тайлбарлаж, юу хийхийг зөвлөж, даалгавар санал болгоно.
+-              </p>
+-            </div>
+-          </div>
+-
+-          <div className="bg-zinc-900/50 p-8 rounded-3xl border border-zinc-800 hover:border-zinc-700/40 transition-all duration-300 flex flex-col justify-between group">
+-            <div>
+-              <div className="h-14 w-14 bg-zinc-800/60 rounded-2xl flex items-center justify-center mb-6 border border-zinc-700/20 group-hover:scale-105 transition-transform">
+-                <DollarSign className="h-7 w-7 text-zinc-300" />
+-              </div>
+-              <h3 className="text-xl font-bold text-white mb-3">
+-                Өсөлтөө тоогоор хар
+-              </h3>
+-              <p className="text-sm text-zinc-400 leading-relaxed">
+-                Борлуулалт, өртөг, зөрүү өдөр, долоо хоног, сараар хэрхэн өөрчлөгдөж байгааг харж, зөв шийдвэр гаргана.
+-              </p>
+-            </div>
+-          </div>
+-          
+-          <div className="bg-zinc-900/50 p-8 rounded-3xl border border-zinc-800 hover:border-zinc-700/40 transition-all duration-300 flex flex-col justify-between group">
+-            <div>
+-              <div className="h-14 w-14 bg-zinc-800/60 rounded-2xl flex items-center justify-center mb-6 border border-zinc-700/20 group-hover:scale-105 transition-transform">
+-                <ShoppingCart className="h-7 w-7 text-zinc-300" />
++          {[
++            {
++              Icon: DollarSign,
++              title: "Хаягдал ба зөрүү",
++              body: "Хаягдлыг шалтгааны хамт таблетаас бүртгэнэ. Тооллого ба борлуулалтын зөрүүг бараа бүрээр харуулна. Бүртгэсэн хаягдал, тайлбаргүй зөрүү хоёр тусдаа тоо.",
++            },
++            {
++              Icon: Compass,
++              title: "Богино тооллого",
++              body: "Ээлж хаахад цөөн барааг тоолно. Тоолох бараа өдөр бүр солигдоно, их зөрсөн бараа дахин гарна.",
++            },
++            {
++              Icon: ShoppingCart,
++              title: "Баримтын зураг",
++              body: "Баримт эсвэл eBarimt-ийн зургийг уншуулна. Мөрийг бараанд тааруулж, тоо, үнэ, бэлэн эсвэл банкыг шалгасны дараа хадгална. Шинэ үнэ дундаж өртгийг шинэчилж, жорын өртөг тэр хэмжээгээр явна.",
++            },
++            {
++              Icon: Zap,
++              title: "Ашгийн хувь",
++              body: "Ангилал бүрт зорилтот ашгийн хувь тохируулна. Түүнээс доогуур барааг одоогийн хувь, зорилт, өртөг, санал болгосон үнийн хамт жагсаана.",
++            },
++            {
++              Icon: Sparkles,
++              title: "Даалгавар",
++              body: "Даалгавар үүсгэнэ. Ээлж нээх, хаахад таблет дээрх жагсаалтад гарна. AI даалгавар санал болгож болно. Жагсаалтад зөвхөн зөвшөөрсөн нь орно.",
++            },
++            {
++              Icon: ShieldCheck,
++              title: "Одоогийн касс",
++              body: "Кассын системаа солихгүй. Борлуулалт кассын файлаа хуулахад орно. Z-тайлангийн зураг хадгалагдана. Борлуулалтын тоог түүнээс уншихгүй.",
++            },
++          ].map(({ Icon, title, body }) => (
++            <div
++              key={title}
++              className="bg-zinc-900/50 p-8 rounded-3xl border border-zinc-800 hover:border-zinc-700/40 transition-all duration-300 flex flex-col justify-between group"
++            >
++              <div>
++                <div className="h-14 w-14 bg-zinc-800/60 rounded-2xl flex items-center justify-center mb-6 border border-zinc-700/20 group-hover:scale-105 transition-transform">
++                  <Icon className="h-7 w-7 text-zinc-300" />
++                </div>
++                <h3 className="text-xl font-bold text-white mb-3">{title}</h3>
++                <p className="text-sm text-zinc-400 leading-relaxed">{body}</p>
+               </div>
+-              <h3 className="text-xl font-bold text-white mb-3">
+-                Ухаалаг захиалга
+-              </h3>
+-              <p className="text-sm text-zinc-400 leading-relaxed">
+-                Нөөцийн доод хэмжээнд тулгуурлан түвшинд тулгуурлан юу, хэдийг захиалахыг санал болгож, таны зөвшөөрлөөр нийлүүлэгч рүү илгээнэ.
+-              </p>
+-            </div>
+-          </div>
+-        </div>
+-        <div className="mt-10 rounded-3xl border border-dashed border-zinc-800 p-6 opacity-60">
+-          <p className="text-xs font-black uppercase tracking-wider text-zinc-500 mb-3">
+-            Удахгүй (одоогоор ашиглах боломжгүй)
+-          </p>
+-          <div className="flex flex-wrap gap-2">
+-            {["Ажилтантай ярилцах AI", "Шинэ үйлчлүүлэгч татах", "Контент бэлтгэх"].map((item) => (
+-              <span
+-                key={item}
+-                className="text-sm text-zinc-500 border border-zinc-800 rounded-full px-4 py-1.5"
+-              >
+-                {item}
+-              </span>
+-            ))}
+-          </div>
+-        </div>
+-      </section>
+-
+-      {/* 5. ХЭМНЭЛТИЙН ЖИШЭЭ ТООЦОО */}
+-      <section className="max-w-4xl mx-auto px-6 py-16">
+-        <div className="bg-zinc-900 p-8 sm:p-12 rounded-[2rem] border border-zinc-800 shadow-2xl relative overflow-hidden">
+-          <div className="absolute top-0 right-0 w-64 h-64 bg-zinc-800/60 blur-3xl rounded-full pointer-events-none"></div>
+-
+-          <div className="text-center mb-10 relative z-10">
+-            <h2 className="text-2xl sm:text-3xl font-black text-white mb-2 flex items-center justify-center gap-3">
+-              <Calculator className="text-zinc-200 h-8 w-8" /> Жишээ: зөвхөн хаягдлаас хэдийг хэмнэх вэ?
+-            </h2>
+-            <p className="text-sm text-zinc-400">
+-              Энэ бол жишээ тооцоо, таны өгөгдөл биш. Сарын бараа материалын
+-              зардлаа сонгож үзнэ үү.
+-            </p>
+-          </div>
+-
+-          <div className="mb-12 max-w-2xl mx-auto relative z-10">
+-            <div className="flex justify-between items-end mb-4">
+-              <span className="text-sm font-bold text-zinc-300 uppercase tracking-wide">
+-                Сарын бараа материалын зардал:
+-              </span>
+-              <span className="text-3xl font-black text-white font-mono">
+-                {monthlySpend.toLocaleString()} ₮
+-              </span>
+-            </div>
+-            <input
+-              type="range"
+-              min={2000000}
+-              max={60000000}
+-              step={500000}
+-              value={monthlySpend}
+-              onChange={(e) => setMonthlySpend(Number(e.target.value))}
+-              className="w-full h-3 bg-zinc-800 rounded-full appearance-none cursor-pointer accent-zinc-950/50 outline-none"
+-            />
+-          </div>
+-
+-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-center relative z-10">
+-            <div className="bg-zinc-950/50 p-6 rounded-2xl border border-white/5">
+-              <p className="text-xs text-zinc-400 font-bold mb-2">
+-                Хаягдлаа 5%-иар бууруулвал сард ойролцоогоор
+-              </p>
+-              <p className="text-2xl font-black text-zinc-200 font-mono">
+-                {monthlySaving.toLocaleString()} ₮ хэмнэнэ
+-              </p>
+             </div>
+-            <div className="bg-zinc-800 p-6 rounded-2xl border border-zinc-700/50 shadow-lg flex flex-col justify-center">
+-              <p className="text-xs text-zinc-200 font-bold mb-2">
+-                Жилд ойролцоогоор
+-              </p>
+-              <p className="text-2xl font-black text-zinc-200 font-mono">
+-                {yearlySaving.toLocaleString()} ₮
+-              </p>
+-            </div>
+-          </div>
+-          <p className="text-xs text-zinc-500 text-center mt-6 relative z-10">
+-            Жишээ тооцоо. Бодит үр дүн танай тооллогоос хамаарна.
+-          </p>
++          ))}
+         </div>
+       </section>
+ 
+@@ -431,8 +359,7 @@ export default function PremiumLandingPage() {
+             Шударга үнэ. Орлогоос хувь авахгүй.
+           </h2>
+           <p className="text-zinc-400 text-sm max-w-xl mx-auto mb-8">
+-            Танай борлуулалт хэдэн зуун сая хүрсэн ч бид хувь авахгүй. Зөвхөн
+-            тогтмол төлбөр.
++            Борлуулалтаас хувь авахгүй. Зөвхөн тогтмол төлбөр.
+           </p>
+ 
+           {/* САР БҮР / ЖИЛЭЭР (2 САР ҮНЭГҮЙ) СОНГОГЧ */}
+@@ -488,18 +415,18 @@ export default function PremiumLandingPage() {
+                 </span>
+               </div>
+               <ul className="space-y-4 mb-8 text-sm text-zinc-300">
+-                <li className="flex gap-3">Бүх төхөөрөмж дээр ажиллана</li>
+-                <li className="flex gap-3">Агуулахын тооллого & Хаягдал</li>
+-                <li className="flex gap-3">Бодит ашгийн өдөр тутмын хяналт</li>
++                <li className="flex gap-3">Одоогийн кассынхаа хамт ажиллана</li>
++                <li className="flex gap-3">Таблетаас тооллого, хаягдал, худалдан авалт</li>
++                <li className="flex gap-3">Баталгаажсан бараагаар зөрүү, өртөг</li>
+               </ul>
+             </div>
+ 
+             <div className="space-y-2 pt-4 border-t border-zinc-800">
+               <Link
+-                href={`/login?plan=starter&cycle=${isYearly ? "yearly" : "monthly"}&action=pay`}
++                href={`/login?signup=1&plan=starter&cycle=${isYearly ? "yearly" : "monthly"}`}
+                 className="w-full bg-white hover:bg-zinc-200 text-zinc-950 font-black py-3 rounded-xl text-xs transition flex justify-center items-center gap-1.5 shadow"
+               >
+-                Багц авах
++                14 хоног үнэгүй турших
+               </Link>
+             </div>
+           </div>
+@@ -522,11 +449,9 @@ export default function PremiumLandingPage() {
+                 </span>
+               </div>
+               <ul className="space-y-4 mb-8 text-sm text-zinc-200 font-medium">
+-                <li className="flex gap-3">
+-                  Санхүүгийн гүнзгийрүүлсэн шинжилгээ
+-                </li>
+-                <li className="flex gap-3">E-Tax СТ-2 тайлан экспорт</li>
+-                <li className="flex gap-3">Өртөг, ашгийн автомат хяналт</li>
++                <li className="flex gap-3">Starter-ийн бүх боломж</li>
++                <li className="flex gap-3">AI зөвлөгөө</li>
++                <li className="flex gap-3">Ашгийн хувийн жагсаалт, үнэ зөвшөөрөх</li>
+               </ul>
+             </div>
+ 
