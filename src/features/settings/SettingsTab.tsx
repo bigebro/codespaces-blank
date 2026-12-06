@@ -38,6 +38,7 @@ interface SettingsTabProps {
   user: any;
 
   salesLogs?: any[];
+  missingRecipeNames?: string[];
   learnedMenus?: any[];
   fixedAssets: any[];
   fixedOpexList: any[];
@@ -89,6 +90,7 @@ function catalogCount(n: number) {
 }
 
 export default function SettingsTab({
+  missingRecipeNames = [],
   startDate,
   endDate,
   activeClient,
@@ -386,6 +388,7 @@ export default function SettingsTab({
                       onDraftCleared={() => setTargetRecipeDraft(null)}
                       setProductsList={setProductsList}
                       openCreateNonce={openRecipeNonce}
+                      missingRecipeNames={missingRecipeNames}
                       onAddIngredient={() => {
                         setCatalogTab("ingredients");
                         setLocalAddNonce((n) => n + 1);

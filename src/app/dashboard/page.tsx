@@ -3336,6 +3336,7 @@ function Home() {
                         endDate={endDate}
                         activeClient={activeClient}
                         salesLogs={salesLogs}
+                        missingRecipeNames={liveAnalytics?.financial_ladder?.unmatched_sales_names || []}
                         learnedMenus={learnedMenus}
                         fixedAssets={fixedAssets}
                         fixedOpexList={fixedOpexList}
