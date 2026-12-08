@@ -285,7 +285,8 @@ function ListSkeleton({ rows = 3 }: { rows?: number }) {
 }
 
 function StarterAiLock({ onUpgrade }: { onUpgrade: () => void }) {
-  const [message, setMessage] = useState("Мэдээлэл дутуу");
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -301,6 +302,7 @@ function StarterAiLock({ onUpgrade }: { onUpgrade: () => void }) {
       const json = await res.json().catch(() => null);
       if (cancelled) return;
       if (typeof json?.message === "string" && json.message) setMessage(json.message);
+      setLoading(false);
     })();
     return () => {
       cancelled = true;
@@ -309,7 +311,7 @@ function StarterAiLock({ onUpgrade }: { onUpgrade: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center h-[75vh] bg-zinc-900/40 rounded-3xl border border-zinc-800 p-6 text-center">
       <div className="bg-zinc-800/60 p-4 rounded-full mb-4"><Bot className="h-10 w-10 text-zinc-300" /></div>
-      <p className="text-sm text-zinc-100 max-w-md mb-3 font-bold">{message}</p>
+      <p className="text-sm text-zinc-100 max-w-md mb-3 font-bold">{loading ? "Ачаалж байна…" : message || "—"}</p>
       <p className="text-sm text-zinc-200 max-w-md mb-6">
         Танай бизнесийн бүх датанд суурилсан AI шинжээч. Борлуулалт, орцын өртөг, цэвэр ашгаа гүнзгийрүүлэн шинжлүүлж, шууд асуулт асуух боломжтой
       </p>

@@ -39,9 +39,6 @@ export async function namedGradeForQuestion(context: AgentContext, userMessage: 
 export async function runCfoAgent(context: AgentContext, userMessage: string): Promise<ReadableStream> {
   const now = new Date();
   const currentIsoDate = ubDay(now);
-  const targetYear = context.activeStartDate
-    ? context.activeStartDate.split("-")[0]
-    : String(currentIsoDate.slice(0, 4));
 
   const overviewPeriod = resolveOverviewPeriod(
     userMessage,
@@ -145,7 +142,10 @@ ${MN_BUSINESS_SPELLING_NOTE}
 
 [TEMPORAL CONTEXT]:
 - TODAY: ${currentIsoDate}
-- CURRENT YEAR: ${targetYear}
+- CURRENT YEAR: ${currentIsoDate.slice(0, 4)}
+- A month written without a year (e.g. «11 сар», «11-р сар») means the most recent such month that is not after TODAY. For example, if TODAY is 2026-12-08, «11 сар» = 2026-11, not 2025-11. A written year («2026.11», «2025 оны 11 сар») is used as written.
+- If the user corrects a date or period, keep the previous topic (e.g. cash flow) and rerun the same tool (e.g. skill_reconcile_cashflow) for the corrected period. Do not switch topics.
+- Never tell the owner to review an item's usage («зарцуулалтыг нягталж шалгах») when there are 0 items or no data for the period.
 - OVERVIEW PERIOD: ${overviewPeriod.label} (${overviewPeriod.startDay} – ${overviewPeriod.endDay}, Asia/Ulaanbaatar)
 - If OVERVIEW PERIOD is not today, do not write a «Өнөөдөр (YYYY-MM-DD)» heading. The system already prepends the period.
 ${weeklyBriefPromptText}

@@ -4230,22 +4230,22 @@ const handleCloseShift = async () => {
                           <span className="font-bold text-white block truncate">
                             {item.item_name}
                           </span>
-                          {item.is_food !== false && (
-                            <select
-                              value={item.ingredient_id || matchIngredient(item.item_name)?.id || ""}
+                          <select
+                              value={item.is_food === false ? "__skip__" : item.ingredient_id || matchIngredient(item.item_name)?.id || ""}
                               onChange={(e) => {
                                 const updated = [...ebarimtReview.items];
-                                updated[idx] = { ...updated[idx], ingredient_id: e.target.value };
+                                const skip = e.target.value === "__skip__";
+                                updated[idx] = { ...updated[idx], is_food: !skip, ingredient_id: skip ? "" : e.target.value };
                                 setEbarimtReview({ ...ebarimtReview, items: updated });
                               }}
                               className="mt-1 w-full bg-zinc-950 border border-zinc-700 rounded px-1 py-1 text-xs text-zinc-200"
                             >
                               <option value="">Аль орц вэ?</option>
+                              <option value="__skip__">Орц биш — алгасах</option>
                               {ingredients.map((ing) => (
                                 <option key={ing.id} value={ing.id}>{ing.name}</option>
                               ))}
-                            </select>
-                          )}
+                          </select>
                           {/* Нийт үнийг засах input */}
                           <div className="flex items-center gap-1 mt-0.5">
                             <span className="text-xs text-zinc-500">Үнэ:</span>

@@ -87,6 +87,9 @@ export function resolveOverviewPeriod(
   }
   if (named) return named.period;
 
+  const month = namedMonthPeriod(t, today);
+  if (month) return month;
+
   const startRaw = String(dashboardStart || "").trim();
   const endRaw = String(dashboardEnd || "").trim();
   if (startRaw && endRaw) {
@@ -223,4 +226,30 @@ export function createPeriodPrefixGate(label: string) {
       return out;
     },
   };
+}
+
+/**
+ * «11 сар», «11-р сар», «2025 оны 11 сар», «2026.11», «2026-11».
+ * Жилгүй сар: өнөөдрөөс хойш биш хамгийн сүүлийн тэр сар (UB).
+ */
+function namedMonthPeriod(t: string, today: string): OverviewPeriod | null {
+  const todayYear = Number(today.slice(0, 4));
+  const todayMonth = Number(today.slice(5, 7));
+  let year: number | null = null;
+  let month = 0;
+  const ym = t.match(/(?<![\d.\-])(20\d{2})[.\-](0?[1-9]|1[0-2])(?![\d.\-])/);
+  const mn = t.match(/(?:(20\d{2})\s*он(?:ы|д)?\s*)?(?<!\d)(\d{1,2})\s*(?:-\s*)?(?:р\s*)?сар/);
+  if (ym && (!mn || ym.index! <= mn.index!)) {
+    year = Number(ym[1]);
+    month = Number(ym[2]);
+  } else if (mn) {
+    month = Number(mn[2]);
+    if (month < 1 || month > 12) return null;
+    if (mn[1]) year = Number(mn[1]);
+  } else {
+    return null;
+  }
+  if (year == null) year = month <= todayMonth ? todayYear : todayYear - 1;
+  const first = `${year}-${String(month).padStart(2, "0")}-01`;
+  return period(monthStartDay(first), monthEndDay(first), labelForRange(monthStartDay(first), monthEndDay(first), today), "named");
 }
