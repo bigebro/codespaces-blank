@@ -253,3 +253,18 @@ function namedMonthPeriod(t: string, today: string): OverviewPeriod | null {
   const first = `${year}-${String(month).padStart(2, "0")}-01`;
   return period(monthStartDay(first), monthEndDay(first), labelForRange(monthStartDay(first), monthEndDay(first), today), "named");
 }
+
+const MONTH_YM_RE = /(?<![\d.\-])(20\d{2})[.\-](0?[1-9]|1[0-2])(?![\d.\-])/g;
+const MONTH_MN_RE = /(?:(20\d{2})\s*он(?:ы|д)?\s*)?(?<!\d)(\d{1,2})\s*(?:-\s*)?(?:р\s*)?сар(?:ын|ыг|аас|д)?/g;
+
+/** Зөвхөн хугацаа (заримдаа «үгүй,» гэх залруулгатай) бичсэн мессеж: «үгүй, 11 сар», «2026.11». */
+export function isPeriodOnlyMessage(text: string): boolean {
+  const t = String(text || "").toLowerCase().trim();
+  if (!t) return false;
+  let rest = t.replace(/^(үгүй|биш|no)(?![а-яёөүa-z])[\s,.]*/u, "");
+  const before = rest;
+  rest = rest.replace(MONTH_YM_RE, " ").replace(MONTH_MN_RE, " ");
+  if (rest === before) return false;
+  rest = rest.replace(/[\s,.?!;:—-]+/g, "");
+  return rest.length === 0;
+}

@@ -9,6 +9,7 @@ import { subscriptionBlockMessage } from "@/lib/subscription";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { recordChatMessage } from "@/ai/memory/thread.manager";
 import { isOverviewQuestion } from "./overview";
+import { isPeriodOnlyMessage } from "@/lib/overviewPeriod";
 import { isGradeStatusQuestion } from "@/lib/dashboardFactsBlock";
 import { MN_BUSINESS_SPELLING_NOTE, createSpellingFixer } from "@/ai/runtime/mnSpelling";
 
@@ -208,7 +209,8 @@ export async function routeAiRequest(
     after(() => recordChatMessage(context.clientId, "owner", payload.text).catch(console.error));
   }
 
-  let route: RouterDecision["route"] | null = fastRoute(payload.text);
+  // Зөвхөн хугацаа залруулсан мессеж («үгүй, 11 сар»): санхүүгийн өмнөх сэдвийг үргэлжлүүлэх CFO руу.
+  let route: RouterDecision["route"] | null = isPeriodOnlyMessage(payload.text) ? "CFO" : fastRoute(payload.text);
   if (!route) {
     try {
       route = await classifyIntent(payload.text);

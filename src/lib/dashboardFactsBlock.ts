@@ -240,3 +240,31 @@ export function stripContradictingNumberLines(
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
+
+const INTERNAL_MARKERS = [
+  "Самбарын тоо",
+  "Энэ жагсаалтаас тоол",
+  "Статусыг битгий өөрчил",
+  "INTERNAL DASHBOARD CONTEXT",
+  "самбарын картай ижил",
+];
+
+function leakKey(line: string) {
+  return line.replace(/^\s*(?:[-*•]|\d+[\\]?\.)\s*/, "").replace(/\s+/g, " ").trim();
+}
+
+/** Загвар дотоод контекстийн блокыг хуулж бичвэл тэр мөрүүдийг хасна. Хоосон болвол богино орлох өгүүлбэр. */
+export function stripInternalContextLeak(modelText: string, officialText: string): string {
+  const officialLines = new Set(
+    String(officialText || "").split("\n").map(leakKey).filter((line) => line.length >= 12),
+  );
+  const kept = String(modelText || "")
+    .split("\n")
+    .filter((line) => {
+      if (INTERNAL_MARKERS.some((marker) => line.includes(marker))) return false;
+      const key = leakKey(line);
+      return !(key.length >= 12 && officialLines.has(key));
+    });
+  const out = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return out || "Энэ хугацааны хариултыг одоогоор бэлдэж чадсангүй. Асуултаа дахин илгээнэ үү.";
+}

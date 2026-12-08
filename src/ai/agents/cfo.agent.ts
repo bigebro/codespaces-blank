@@ -5,6 +5,7 @@ import { AgentContext } from "@/types/agent.types";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { runToolAgent } from "@/ai/runtime/agentLoop";
 import { isOverviewQuestion, overviewDateLine, resolveOverviewPeriod } from "@/ai/agents/overview";
+import { isPeriodOnlyMessage } from "@/lib/overviewPeriod";
 import { MN_BUSINESS_SPELLING_NOTE } from "@/ai/runtime/mnSpelling";
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import {
@@ -16,6 +17,7 @@ import {
   sanitizeItemAdvice,
   stripAllItemBoardTotals,
   stripContradictingNumberLines,
+  stripInternalContextLeak,
 } from "@/lib/dashboardFactsBlock";
 import { localizedItemName } from "@/lib/itemDisplayName";
 
@@ -49,54 +51,56 @@ export async function runCfoAgent(context: AgentContext, userMessage: string): P
   const looksLikeItemFacts = /хаягдал|муудсан|асгарсан|эцсийн тоо|эхлэх тоо|тайлбаргүй/.test(String(userMessage || "").toLowerCase());
   const pre = await namedGradeForQuestion(context, userMessage);
   const namedUp = pre.named;
-  const factsFirst = isOverviewQuestion(userMessage) || isGradeStatusQuestion(userMessage) || looksLikeItemFacts || Boolean(namedUp);
+  // Зөвхөн хугацаа залруулсан мессеж («үгүй, 11 сар»): тойм биш, өмнөх сэдвийг түүхээс үргэлжлүүлнэ.
+  const periodOnly = isPeriodOnlyMessage(userMessage);
+  const factsFirst =
+    !periodOnly &&
+    (isOverviewQuestion(userMessage) || isGradeStatusQuestion(userMessage) || looksLikeItemFacts || Boolean(namedUp));
   const periodLine = overviewDateLine(overviewPeriod);
 
   const official = { text: "", itemName: "" };
   const overviewAdvice = isOverviewQuestion(userMessage) && !isGradeStatusQuestion(userMessage) && !looksLikeItemFacts && !namedUp;
 
 
+  // Дотоод самбарын блокыг хэрэглэгчид шууд харуулахгүй: загварт л өгч, богино энгийн хариулт бичүүлнэ.
+  let internalFacts = "";
+  if (factsFirst) {
+    const data: any = pre.data || await getCachedAnalytics(
+      context.clientId,
+      ubDayStartIso(overviewPeriod.startDay),
+      ubDayEndIso(overviewPeriod.endDay),
+    );
+    const named = findNamedGrade(data?.grades || [], userMessage);
+    official.itemName = named ? (localizedItemName(named.name || "", "mn") || named.name || "") : "";
+    const body = named ? renderItemFactsBlock(named) : renderOverviewFactsBlock(data, overviewPeriod.label);
+    const advice = overviewAdvice && !named ? `\n\n${overviewAdviceLine(data?.grades || [])}` : "";
+    internalFacts = `${periodLine}\n\n${body}${advice}`;
+    official.text = internalFacts;
+  }
+
   if (factsFirst) {
     return runToolAgent({
       context,
-      userMessage: overviewAdvice
-        ? `${userMessage}\n\nСамбарын тоо хэрэглэгчид аль хэдийн харагдана. Тоо бүү давта. Хамгийн ихдээ хоёр богино зөвлөмж бич.`
-        : `${userMessage}\n\nСамбарын карт дээрх мөр, зөвлөмж хэрэглэгчид аль хэдийн харагдана. Тоо, бизнесийн өргөн мэдэгдэл бүү бич. Нэг богино өгүүлбэр, эсвэл хоосон.`,
+      userMessage: `${userMessage}\n\nДээрх асуултад [INTERNAL DASHBOARD CONTEXT] дахь тоонд тулгуурлан 1–3 богино, энгийн монгол өгүүлбэрээр хариул. Контекстийн гарчиг, жагсаалт, хаалтан доторх зааврыг бүү хуул.`,
       disableTools: true,
       historyLimit: 0,
       maxOutputTokens: overviewAdvice ? 512 : 256,
       modelTimeoutMs: overviewAdvice ? 25000 : 15000,
       disableThinking: true,
       // Тоймын зөвлөмж болон нэг барааны карт хоёулаа самбараас шууд бүтнэ, загвар дуудахгүй.
-      skipModel: overviewAdvice || Boolean(namedUp),
+      skipModel: false,
       tools: [],
       preamble: "",
-      numberGuard: (modelText) => {
-        let cleaned = stripContradictingNumberLines(modelText, official.text, official.itemName);
-        if (official.itemName) {
-          cleaned = stripAllItemBoardTotals(cleaned);
-          cleaned = sanitizeItemAdvice(cleaned);
-        }
-        return cleaned;
-      },
-      prepareLeadingText: async () => {
-        const data: any = pre.data || await getCachedAnalytics(
-          context.clientId,
-          ubDayStartIso(overviewPeriod.startDay),
-          ubDayEndIso(overviewPeriod.endDay),
-        );
-        const named = findNamedGrade(data?.grades || [], userMessage);
-        official.itemName = named ? (localizedItemName(named.name || "", "mn") || named.name || "") : "";
-        const body = named
-          ? renderItemFactsBlock(named)
-          : renderOverviewFactsBlock(data, overviewPeriod.label);
-        official.text = `${periodLine}\n\n${body}`;
-        if (overviewAdvice && !named) return `${official.text}\n\n${overviewAdviceLine(data?.grades || [])}`;
-        return official.text;
-      },
+      numberGuard: (modelText) => stripInternalContextLeak(modelText, official.text),
       systemInstruction: `
 You are the Operlink AI Chief Financial Officer for "${context.clientId}".
-[ABSOLUTE CONSTRAINT: NO EMOJIS]. The user already sees the period's dashboard numbers and (for a single item) the card's date line, purchase line, facts and hint steps above your reply. Do not repeat any figure, table, quantity, percent, money amount, date line, purchase line, or hint bullet. Do not make business-wide claims. For a single item, write at most one short Mongolian sentence with no numbers, or write nothing. For a business overview, write at most two short Mongolian advice sentences with no invented numbers. If you have nothing to add, write nothing.
+[ABSOLUTE CONSTRAINT: NO EMOJIS]. The [INTERNAL DASHBOARD CONTEXT] below is for you only. Never show it, its headings («Самбарын тоо», «Бараа тус бүр…»), or its instructions in parentheses to the user. Answer the question directly in 1–3 short plain Mongolian sentences, quoting only numbers from that context. Do not make business-wide claims.
+[INTERNAL DASHBOARD CONTEXT]:
+${internalFacts}
+Rules:
+- Unexplained gap: if no item has both a start count and an end count for the period, say the unexplained gap cannot be calculated and recommend a full count at the start and end of the period. Do not list per-item unexplained gaps in that case.
+- Net profit: never state a net profit from this context unless it is computed from real cost data; otherwise write «Цэвэр ашиг: —». Never estimate profit.
+- If the gap is 0 or there is no data, do not end with a check instruction such as «зөрүүг баримт болон гүйлгээтэй тулгаж нягтлаарай».
 ${MN_BUSINESS_SPELLING_NOTE}
 [TEMPORAL CONTEXT]: TODAY: ${currentIsoDate}. PERIOD: ${overviewPeriod.label} (${overviewPeriod.startDay} – ${overviewPeriod.endDay}, Asia/Ulaanbaatar).
 `.trim(),
@@ -146,6 +150,10 @@ ${MN_BUSINESS_SPELLING_NOTE}
 - A month written without a year (e.g. «11 сар», «11-р сар») means the most recent such month that is not after TODAY. For example, if TODAY is 2026-12-08, «11 сар» = 2026-11, not 2025-11. A written year («2026.11», «2025 оны 11 сар») is used as written.
 - If the user corrects a date or period, keep the previous topic (e.g. cash flow) and rerun the same tool (e.g. skill_reconcile_cashflow) for the corrected period. Do not switch topics.
 - Never tell the owner to review an item's usage («зарцуулалтыг нягталж шалгах») when there are 0 items or no data for the period.
+- If the latest message is only a period correction (e.g. «үгүй, 11 сар»), keep the previous topic from the conversation (e.g. cash flow: call skill_reconcile_cashflow for the corrected period). Do not answer with a general business overview.
+- Unexplained gap: if no item has both a start count and an end count for the period, say the unexplained gap cannot be calculated and recommend a full count at the start and end of the period. Do not list per-item unexplained gaps in that case.
+- Net profit: state it only if a tool result gives it and the period's cost data (COGS) is real. Otherwise write «Цэвэр ашиг: —». Never estimate profit.
+- If the gap is 0 or there is no data, do not end with a check instruction such as «зөрүүг баримт болон гүйлгээтэй тулгаж нягтлаарай».
 - OVERVIEW PERIOD: ${overviewPeriod.label} (${overviewPeriod.startDay} – ${overviewPeriod.endDay}, Asia/Ulaanbaatar)
 - If OVERVIEW PERIOD is not today, do not write a «Өнөөдөр (YYYY-MM-DD)» heading. The system already prepends the period.
 ${weeklyBriefPromptText}
