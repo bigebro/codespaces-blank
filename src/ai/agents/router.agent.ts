@@ -9,7 +9,8 @@ import { subscriptionBlockMessage } from "@/lib/subscription";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { recordChatMessage } from "@/ai/memory/thread.manager";
 import { isOverviewQuestion } from "./overview";
-import { isPeriodOnlyMessage } from "@/lib/overviewPeriod";
+import { isPeriodOnlyMessage, resolveOverviewPeriod } from "@/lib/overviewPeriod";
+import { buildOpexAnswer, isOpexQuestion } from "@/lib/opexAnswer";
 import { isGradeStatusQuestion } from "@/lib/dashboardFactsBlock";
 import { MN_BUSINESS_SPELLING_NOTE, createSpellingFixer } from "@/ai/runtime/mnSpelling";
 
@@ -194,6 +195,24 @@ ${MN_BUSINESS_SPELLING_NOTE}
   });
 }
 
+
+/** OPEX асуулт, эсвэл OPEX асуултын дараах зөвхөн хугацааны залруулга («үгүй, 11 сар»). */
+async function isOpexTurn(clientId: string, text: string): Promise<boolean> {
+  if (isOpexQuestion(text)) return true;
+  if (!isPeriodOnlyMessage(text)) return false;
+  const { data } = await supabaseAdmin
+    .from("ai_chat_messages")
+    .select("content")
+    .eq("client_id", clientId)
+    .eq("role", "owner")
+    .order("created_at", { ascending: false })
+    .limit(8);
+  const previous = (data || [])
+    .map((row) => String(row.content || "").trim())
+    .find((content) => content && !isPeriodOnlyMessage(content));
+  return previous ? isOpexQuestion(previous) : false;
+}
+
 export async function routeAiRequest(
   context: AgentContext,
   payload: { text: string }
@@ -207,6 +226,14 @@ export async function routeAiRequest(
 
   if (!departmentOnly(payload.text)) {
     after(() => recordChatMessage(context.clientId, "owner", payload.text).catch(console.error));
+  }
+
+  // OPEX асуулт: самбарын OPEX тоог нэрлэсэн хугацаагаар (эсвэл самбарын хүрээгээр) шууд хариулна.
+  if (await isOpexTurn(context.clientId, payload.text)) {
+    const period = resolveOverviewPeriod(payload.text, context.activeStartDate, context.activeEndDate, new Date());
+    const answer = await buildOpexAnswer(context.clientId, period);
+    after(() => recordChatMessage(context.clientId, "ai", answer).catch(console.error));
+    return textStream(answer);
   }
 
   // Зөвхөн хугацаа залруулсан мессеж («үгүй, 11 сар»): санхүүгийн өмнөх сэдвийг үргэлжлүүлэх CFO руу.

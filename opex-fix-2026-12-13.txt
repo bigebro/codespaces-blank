@@ -1,0 +1,114 @@
+diff --git a/src/ai/agents/router.agent.ts b/src/ai/agents/router.agent.ts
+index 6a843b4..6a11162 100644
+--- a/src/ai/agents/router.agent.ts
++++ b/src/ai/agents/router.agent.ts
+@@ -9,7 +9,8 @@ import { subscriptionBlockMessage } from "@/lib/subscription";
+ import { supabaseAdmin } from "@/lib/supabaseAdmin";
+ import { recordChatMessage } from "@/ai/memory/thread.manager";
+ import { isOverviewQuestion } from "./overview";
+-import { isPeriodOnlyMessage } from "@/lib/overviewPeriod";
++import { isPeriodOnlyMessage, resolveOverviewPeriod } from "@/lib/overviewPeriod";
++import { buildOpexAnswer, isOpexQuestion } from "@/lib/opexAnswer";
+ import { isGradeStatusQuestion } from "@/lib/dashboardFactsBlock";
+ import { MN_BUSINESS_SPELLING_NOTE, createSpellingFixer } from "@/ai/runtime/mnSpelling";
+ 
+@@ -194,6 +195,24 @@ ${MN_BUSINESS_SPELLING_NOTE}
+   });
+ }
+ 
++
++/** OPEX асуулт, эсвэл OPEX асуултын дараах зөвхөн хугацааны залруулга («үгүй, 11 сар»). */
++async function isOpexTurn(clientId: string, text: string): Promise<boolean> {
++  if (isOpexQuestion(text)) return true;
++  if (!isPeriodOnlyMessage(text)) return false;
++  const { data } = await supabaseAdmin
++    .from("ai_chat_messages")
++    .select("content")
++    .eq("client_id", clientId)
++    .eq("role", "owner")
++    .order("created_at", { ascending: false })
++    .limit(8);
++  const previous = (data || [])
++    .map((row) => String(row.content || "").trim())
++    .find((content) => content && !isPeriodOnlyMessage(content));
++  return previous ? isOpexQuestion(previous) : false;
++}
++
+ export async function routeAiRequest(
+   context: AgentContext,
+   payload: { text: string }
+@@ -209,6 +228,14 @@ export async function routeAiRequest(
+     after(() => recordChatMessage(context.clientId, "owner", payload.text).catch(console.error));
+   }
+ 
++  // OPEX асуулт: самбарын OPEX тоог нэрлэсэн хугацаагаар (эсвэл самбарын хүрээгээр) шууд хариулна.
++  if (await isOpexTurn(context.clientId, payload.text)) {
++    const period = resolveOverviewPeriod(payload.text, context.activeStartDate, context.activeEndDate, new Date());
++    const answer = await buildOpexAnswer(context.clientId, period);
++    after(() => recordChatMessage(context.clientId, "ai", answer).catch(console.error));
++    return textStream(answer);
++  }
++
+   // Зөвхөн хугацаа залруулсан мессеж («үгүй, 11 сар»): санхүүгийн өмнөх сэдвийг үргэлжлүүлэх CFO руу.
+   let route: RouterDecision["route"] | null = isPeriodOnlyMessage(payload.text) ? "CFO" : fastRoute(payload.text);
+   if (!route) {
+diff --git a/src/lib/opexAnswer.ts b/src/lib/opexAnswer.ts
+new file mode 100644
+index 0000000..6ffcae5
+--- /dev/null
++++ b/src/lib/opexAnswer.ts
+@@ -0,0 +1,54 @@
++import { getCachedAnalytics } from "@/lib/analyticsCache";
++import { ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
++import type { OverviewPeriod } from "@/lib/overviewPeriod";
++
++/** «хүнсний бус зардал», «OPEX», «үйл ажиллагааны зардал» тухай асуулт. */
++export function isOpexQuestion(text: string): boolean {
++  const t = String(text || "").toLowerCase();
++  return /хүнсний\s*бус|\bopex\b|үйл\s*ажиллагааны\s*зардал|operating\s*expense/.test(t);
++}
++
++function mnt(value: number) {
++  return `${Math.round(value).toLocaleString("en-US")} ₮`;
++}
++
++/**
++ * Самбарын «Үйл ажиллагааны зардал» (financial_ladder.opex) болон opex_details-тэй ижил эх сурвалж.
++ * Тоо зохиохгүй: бичлэг байхгүй бол шууд хэлнэ, татаж чадаагүй бол «—».
++ */
++export async function buildOpexAnswer(clientId: string, period: OverviewPeriod): Promise<string> {
++  const { label } = period;
++  try {
++    const data: any = await getCachedAnalytics(clientId, ubDayStartIso(period.startDay), ubDayEndIso(period.endDay));
++    const fin = data?.financial_ladder || {};
++    const details: { category?: string; item?: string; cost?: number }[] = Array.isArray(data?.opex_details) ? data.opex_details : [];
++    const total = Number(fin.opex);
++    const depreciation = Number(fin.depreciation) || 0;
++    const recorded = details.filter((row) => (Number(row?.cost) || 0) !== 0);
++
++    if (!Number.isFinite(total)) {
++      return `${label}\n\nХүнсний бус зардал (OPEX): —. Тоог одоогоор тодорхойлж чадсангүй.`;
++    }
++    if (recorded.length === 0 && Math.round(total) === 0) {
++      return `${label}\n\nЭнэ хугацаанд хүнсний бус зардал (OPEX) бүртгэгдээгүй байна.`;
++    }
++
++    const byCategory = new Map<string, number>();
++    for (const row of recorded) {
++      const key = String(row.category || "Бусад").trim();
++      byCategory.set(key, (byCategory.get(key) || 0) + (Number(row.cost) || 0));
++    }
++    if (depreciation > 0) {
++      byCategory.set("Үндсэн хөрөнгийн элэгдэл", (byCategory.get("Үндсэн хөрөнгийн элэгдэл") || 0) + depreciation);
++    }
++    const top = [...byCategory.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
++    const lines = [label, "", `Хүнсний бус зардал (OPEX) нийт ${mnt(total)}.`];
++    if (top.length > 0) {
++      lines.push(`Үүнээс: ${top.map(([name, cost]) => `${name} ${mnt(cost)}`).join(", ")}.`);
++    }
++    return lines.join("\n");
++  } catch (err) {
++    console.error("[opex answer]", err);
++    return `${label}\n\nХүнсний бус зардал (OPEX)-ын тоог одоогоор татаж чадсангүй: —.`;
++  }
++}
