@@ -82,10 +82,19 @@ export function currentWeekBounds(today: string): { start: string; end: string }
   return { start, end: sunday > today ? today : sunday };
 }
 
-export type RangeMode = "day" | "week" | "month";
+export type RangeMode = "day" | "week" | "month" | "year";
+
+export function yearStartDay(day: string): string {
+  return `${ubDay(day).slice(0, 4)}-01-01`;
+}
+
+export function yearEndDay(day: string): string {
+  return `${ubDay(day).slice(0, 4)}-12-31`;
+}
 
 export function detectRangeMode(start: string, end: string): RangeMode {
   if (start === end) return "day";
+  if (start === yearStartDay(start) && end === yearEndDay(start)) return "year";
   if (start === mondayOf(start) && end > start && end <= addDaysStr(start, 6)) return "week";
   return "month";
 }

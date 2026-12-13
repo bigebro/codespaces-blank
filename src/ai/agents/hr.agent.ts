@@ -1,4 +1,5 @@
-import { ubDay } from "@/lib/ubDate";
+import { ubDay, ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
+import { wholeYearFromMessage } from "@/lib/overviewPeriod";
 import { hrSkills } from "@/ai/tools/skills.network";
 import { AgentContext } from "@/types/agent.types";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -14,6 +15,7 @@ function sanitizeDateWithYear(dateStr: string | undefined, fallbackDate: string,
 export async function runHrAgent(context: AgentContext, userMessage: string): Promise<ReadableStream> {
   const now = new Date();
   const currentIsoDate = ubDay(now); // Asia/Ulaanbaatar өдөр, UTC биш
+  const wholeYear = wholeYearFromMessage(userMessage, now);
   const targetYear = context.activeStartDate
     ? context.activeStartDate.split("-")[0]
     : String(currentIsoDate.slice(0, 4));
@@ -41,6 +43,7 @@ Answer in professional Mongolian.
 [CONTEXT]:
 - TODAY: ${currentIsoDate}
 - CURRENT YEAR: ${targetYear}
+${wholeYear ? `- REQUESTED PERIOD: ${wholeYear.label}. The owner asked for the whole calendar year; every tool runs for this full year.` : ""}
 ${businessRulesText}
 `.trim();
 
@@ -49,7 +52,9 @@ ${businessRulesText}
     userMessage,
     systemInstruction: hrSystemPrompt,
     tools: hrSkills as never,
-    sanitizeArgs: (raw) => ({
+    sanitizeArgs: (raw) => wholeYear
+      ? { ...raw, startDate: ubDayStartIso(wholeYear.startDay), endDate: ubDayEndIso(wholeYear.endDay) }
+      : ({
       ...raw,
       startDate: sanitizeDateWithYear(raw.startDate as string | undefined, context.activeStartDate || `${targetYear}-01-01`, targetYear),
       endDate: sanitizeDateWithYear(raw.endDate as string | undefined, context.activeEndDate || currentIsoDate, targetYear),

@@ -5,6 +5,8 @@ import {
   monthEndDay,
   monthStartDay,
   ubDay,
+  yearEndDay,
+  yearStartDay,
   type RangeMode,
 } from "./ubDate";
 
@@ -64,6 +66,17 @@ export function boundsForMode(
     return current;
   }
 
+  if (mode === "year") {
+    const yStart = custom?.startDay;
+    const currentYear = { startDay: yearStartDay(today), endDay: yearEndDay(today) };
+    if (yStart && isValidDay(yStart) && yStart === yearStartDay(yStart) && yStart <= today) {
+      const asOf = custom?.asOfDay;
+      if (asOf && isValidDay(asOf) && yStart === yearStartDay(asOf)) return currentYear;
+      return { startDay: yStart, endDay: yearEndDay(yStart) };
+    }
+    return currentYear;
+  }
+
   const start = custom?.startDay;
   if (start && isValidDay(start) && start === monthStartDay(start) && start <= today) {
     const asOf = custom?.asOfDay;
@@ -79,7 +92,7 @@ export function restoreDashboardRange(raw: unknown, now = new Date()) {
   const fallback = defaultMonthRange(now);
   if (!raw || typeof raw !== "object") return fallback;
   const rec = raw as Record<string, unknown>;
-  const mode: RangeMode = rec.mode === "day" || rec.mode === "week" || rec.mode === "month" ? rec.mode : "month";
+  const mode: RangeMode = rec.mode === "day" || rec.mode === "week" || rec.mode === "month" || rec.mode === "year" ? rec.mode : "month";
   const bounds = boundsForMode(mode, ubDay(now), {
     startDay: typeof rec.startDay === "string" ? rec.startDay : undefined,
     endDay: typeof rec.endDay === "string" ? rec.endDay : undefined,

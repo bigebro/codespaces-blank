@@ -5,7 +5,7 @@ export interface AgentContext {
   workerName: string;
   activeStartDate?: string;
   activeEndDate?: string;
-  rangeMode?: "day" | "week" | "month";
+  rangeMode?: "day" | "week" | "month" | "year";
 }
 
 export interface ToolExecutionResult {

@@ -16,7 +16,7 @@ export function normalizeDashboardRange(
   if (!startRaw && !endRaw) return null;
   const startDay = ubDay(startRaw || endRaw);
   const endDay = ubDay(endRaw || startRaw);
-  const allowed: RangeMode[] = ["day", "week", "month"];
+  const allowed: RangeMode[] = ["day", "week", "month", "year"];
   const given = allowed.includes(mode as RangeMode) ? (mode as RangeMode) : detectRangeMode(startDay, endDay);
   return { startDay, endDay, mode: given };
 }

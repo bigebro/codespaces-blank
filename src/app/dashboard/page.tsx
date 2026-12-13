@@ -1757,7 +1757,7 @@ function Home() {
           const fromIso = ubDayStartIso(startDay);
           const toIso = ubDayEndIso(endDay);
           const rows: any[] = [];
-          for (let offset = 0; offset < 8000; offset += 1000) {
+          for (let offset = 0; offset < 20000; offset += 1000) {
             const { data, error } = await supabase
               .from("inventory_logs")
               .select("*")

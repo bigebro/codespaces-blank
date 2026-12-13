@@ -149,6 +149,7 @@ ${MN_BUSINESS_SPELLING_NOTE}
 - TODAY: ${currentIsoDate}
 - CURRENT YEAR: ${currentIsoDate.slice(0, 4)}
 - A month written without a year (e.g. «11 сар», «11-р сар») means the most recent such month that is not after TODAY. For example, if TODAY is 2026-12-08, «11 сар» = 2026-11, not 2025-11. A written year («2026.11», «2025 оны 11 сар») is used as written.
+- A whole year («энэ жил», «2026 он», «жилийн», «өнгөрсөн жил») means the full calendar year 01-01 – 12-31. OVERVIEW PERIOD below already gives that range; use it as is and never shrink it to one month.
 - If the user corrects a date or period, keep the previous topic (e.g. cash flow) and rerun the same tool (e.g. skill_reconcile_cashflow) for the corrected period. Do not switch topics.
 - Never tell the owner to review an item's usage («зарцуулалтыг нягталж шалгах») when there are 0 items or no data for the period.
 - If the latest message is only a period correction (e.g. «үгүй, 11 сар»), keep the previous topic from the conversation (e.g. cash flow: call skill_reconcile_cashflow for the corrected period). Do not answer with a general business overview.

@@ -5,6 +5,8 @@ import {
   monthEndDay,
   monthStartDay,
   ubDay,
+  yearEndDay,
+  yearStartDay,
 } from "./ubDate";
 
 export type OverviewPeriod = {
@@ -38,6 +40,13 @@ function monthPeriod(today: string): OverviewPeriod {
   return period(start, end, `Энэ сар (${start} – ${end})`, "named");
 }
 
+function yearPeriod(year: number, today: string): OverviewPeriod {
+  const start = yearStartDay(`${year}-06-01`);
+  const end = yearEndDay(start);
+  const title = year === Number(today.slice(0, 4)) ? "Энэ жил" : `${year} он`;
+  return period(start, end, `${title} (${start} – ${end})`, "named");
+}
+
 function labelForRange(start: string, end: string, today: string): string {
   const kind = detectRangeMode(start, end);
   if (kind === "day") {
@@ -50,6 +59,10 @@ function labelForRange(start: string, end: string, today: string): string {
     const title = start === current.start && end === current.end ? "Энэ долоо хоног" : "7 хоног";
     return `${title} (${start} – ${end})`;
   }
+  if (kind === "year") {
+    const y = Number(start.slice(0, 4));
+    return yearPeriod(y, today).label;
+  }
   const title =
     start === monthStartDay(today) && end === monthEndDay(today) ? "Энэ сар" : "Сар";
   return `${title} (${start} – ${end})`;
@@ -60,7 +73,14 @@ const NAMED_PERIODS: Array<{ re: RegExp; make: (today: string) => OverviewPeriod
   { re: /энэ\s*долоо\s*хоног|энэ\s*7\s*хоног|this\s*week/, make: weekPeriod },
   { re: /энэ\s*сар|this\s*month/, make: monthPeriod },
   { re: /өнөөдөр|өнөөдрийн|\btoday\b/, make: (today) => todayPeriod(today, "named") },
+  { re: /өнгөрсөн\s*жил|last\s*year|ноднин/, make: (today) => yearPeriod(Number(today.slice(0, 4)) - 1, today) },
+  { re: /энэ\s*жил|this\s*year|жилийн/, make: (today) => yearPeriod(Number(today.slice(0, 4)), today) },
 ];
+
+/** «2026 он», «2025 оны», «2026 онд», «2026 жил». Сартай хослосон («2026 оны 11 сар») бол сарыг түрүүлж таньдаг. */
+const YEAR_NUM_RE = /(?<![\d.\-])(20\d{2})\s*(?:он(?:ы|д|оос)?|жил(?:ийн)?)(?![а-яёөүa-z])/;
+const YEAR_NUM_RE_G = new RegExp(YEAR_NUM_RE.source, "g");
+const YEAR_WORD_RE_G = /(?:өнгөрсөн|энэ)\s*жил(?:ийн)?/g;
 
 
 /** Асуултад өчигдөр/өнөөдөр/энэ сар зэрэг нэрлэсэн хугацаа байгаа эсэх. */
@@ -90,6 +110,9 @@ export function resolveOverviewPeriod(
   const month = namedMonthPeriod(t, today);
   if (month) return month;
 
+  const yearNum = t.match(YEAR_NUM_RE);
+  if (yearNum) return yearPeriod(Number(yearNum[1]), today);
+
   const startRaw = String(dashboardStart || "").trim();
   const endRaw = String(dashboardEnd || "").trim();
   if (startRaw && endRaw) {
@@ -102,6 +125,12 @@ export function resolveOverviewPeriod(
     return period(start, start, labelForRange(start, start, today), "dashboard");
   }
   return todayPeriod(today, "today");
+}
+
+/** Асуултад бүтэн жил («энэ жил», «2026 он», «жилийн») нэрлэсэн бол тэр жилийг, үгүй бол null. COO/HR агентад. */
+export function wholeYearFromMessage(text: string, now = new Date()): OverviewPeriod | null {
+  const found = resolveOverviewPeriod(text, null, null, now);
+  return found.source === "named" && detectRangeMode(found.startDay, found.endDay) === "year" ? found : null;
 }
 
 export function overviewDateLine(value: OverviewPeriod | string) {
@@ -263,7 +292,7 @@ export function isPeriodOnlyMessage(text: string): boolean {
   if (!t) return false;
   let rest = t.replace(/^(үгүй|биш|no)(?![а-яёөүa-z])[\s,.]*/u, "");
   const before = rest;
-  rest = rest.replace(MONTH_YM_RE, " ").replace(MONTH_MN_RE, " ");
+  rest = rest.replace(MONTH_YM_RE, " ").replace(MONTH_MN_RE, " ").replace(YEAR_NUM_RE_G, " ").replace(YEAR_WORD_RE_G, " ");
   if (rest === before) return false;
   rest = rest.replace(/[\s,.?!;:—-]+/g, "");
   return rest.length === 0;

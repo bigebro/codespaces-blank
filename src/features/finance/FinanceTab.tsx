@@ -125,6 +125,20 @@ export default function FinanceTab({
     fetchDatabaseData(activeClient, start, end);
   };
 
+  // Жил: 01-01 – 12-31 бүтэн он. Одоогийн жилийг үргэлж оруулна.
+  const availableYears = Array.from(
+    new Set([todayUb.slice(0, 4), ...availableMonths.map((ym) => ym.slice(0, 4))]),
+  ).sort().reverse();
+
+  const goYear = (year: string) => {
+    const start = `${year}-01-01`;
+    const end = `${year}-12-31`;
+    setRangeMode("year");
+    setStartDate(start);
+    setEndDate(end);
+    fetchDatabaseData(activeClient, start, end);
+  };
+
   // 5. ДОТООД ХАЙЛТ БА ҮНИЙН ТӨЛӨВҮҮД (Эндээсээ ажиллана):
   const [financeView, setFinanceView] = useState<"report" | "team">("report");
   const [spikeSearch, setSpikeSearch] = useState("");
@@ -512,6 +526,24 @@ export default function FinanceTab({
                   </option>
                 );
               })}
+            </select>
+
+            <select
+              value={rangeMode === "year" ? startDate.substring(0, 4) : ""}
+              onChange={(e) => goYear(e.target.value)}
+              aria-label="Жил"
+              className="bg-zinc-950 border border-zinc-800 text-zinc-200 font-black text-sm rounded-xl px-3 py-2 outline-none cursor-pointer"
+            >
+              {rangeMode !== "year" && (
+                <option value="" disabled className="bg-zinc-950 text-zinc-500">
+                  Жил
+                </option>
+              )}
+              {availableYears.map((y) => (
+                <option key={y} value={y} className="bg-zinc-950 text-white font-bold">
+                  {y} он
+                </option>
+              ))}
             </select>
 
             <button
