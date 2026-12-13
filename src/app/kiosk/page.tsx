@@ -4951,7 +4951,7 @@ const handleCloseShift = async () => {
 
               <div>
                 <label className="block text-xs font-bold text-zinc-400 mb-1">
-                  2. Алдагдсан / Муудсан түүхий эд
+                  2. Хаягдсан / зарцуулсан түүхий эд
                 </label>
                 <select
                   required
@@ -4970,7 +4970,7 @@ const handleCloseShift = async () => {
 
               <div>
                 <label className="block text-xs font-bold text-zinc-400 mb-1">
-                  3. Алдагдсан тоо хэмжээ
+                  3. Тоо хэмжээ
                 </label>
                 <input
                   type="number"
