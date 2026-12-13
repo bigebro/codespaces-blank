@@ -12,6 +12,7 @@ import { isOverviewQuestion } from "./overview";
 import { isPeriodOnlyMessage, resolveOverviewPeriod } from "@/lib/overviewPeriod";
 import { buildOpexAnswer, isOpexAnswer, isOpexDetailRequest, isOpexQuestion, periodFromOpexAnswer } from "@/lib/opexAnswer";
 import { buildGapAnswer, isUnexplainedGapQuestion } from "@/lib/gapAnswer";
+import { buildFinanceSummaryAnswer, isFinanceSummaryAnswer, isFinanceSummaryQuestion } from "@/lib/financeSummaryAnswer";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
 import { isGradeStatusQuestion } from "@/lib/dashboardFactsBlock";
 import { MN_BUSINESS_SPELLING_NOTE, createSpellingFixer } from "@/ai/runtime/mnSpelling";
@@ -224,6 +225,23 @@ async function opexTurn(
   return previous && isOpexQuestion(previous.content) ? { detail: false, prevPeriod: null } : null;
 }
 
+/** Санхүүгийн хураангуй асуулт, эсвэл түүний дараах зөвхөн хугацааны залруулга («үгүй, 12 сар»). */
+async function isFinanceSummaryTurn(clientId: string, text: string): Promise<boolean> {
+  if (isFinanceSummaryQuestion(text)) return true;
+  if (!isPeriodOnlyMessage(text)) return false;
+  const { data } = await supabaseAdmin
+    .from("ai_chat_messages")
+    .select("role, content")
+    .eq("client_id", clientId)
+    .order("created_at", { ascending: false })
+    .limit(8);
+  const rows = (data || []).map((row) => ({ role: String(row.role), content: String(row.content || "").trim() }));
+  const lastAi = rows.find((row) => row.role === "ai")?.content || "";
+  if (isFinanceSummaryAnswer(lastAi)) return true;
+  const previous = rows.find((row) => row.role === "owner" && row.content && !isPeriodOnlyMessage(row.content));
+  return previous ? isFinanceSummaryQuestion(previous.content) : false;
+}
+
 export async function routeAiRequest(
   context: AgentContext,
   payload: { text: string }
@@ -257,6 +275,14 @@ export async function routeAiRequest(
       after(() => recordChatMessage(context.clientId, "ai", answer).catch(console.error));
       return textStream(answer);
     }
+  }
+
+  // Санхүүгийн хураангуй: самбарын financial_ladder-аас шууд хариулна (тоймын замаар «Цэвэр ашиг: —» гэж бичихгүй).
+  if (await isFinanceSummaryTurn(context.clientId, payload.text)) {
+    const period = resolveOverviewPeriod(payload.text, context.activeStartDate, context.activeEndDate, new Date());
+    const answer = await buildFinanceSummaryAnswer(context.clientId, period);
+    after(() => recordChatMessage(context.clientId, "ai", answer).catch(console.error));
+    return textStream(answer);
   }
 
   // Зөвхөн хугацаа залруулсан мессеж («үгүй, 11 сар»): санхүүгийн өмнөх сэдвийг үргэлжлүүлэх CFO руу.
