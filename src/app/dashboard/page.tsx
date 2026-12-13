@@ -1780,10 +1780,21 @@ function Home() {
           }
           return { data: rows };
         })(),
-        supabase
-          .from("sales_logs")
-          .select("*")
-          .eq("client_id", targetClient),
+        (async () => {
+          const rows: any[] = [];
+          for (let offset = 0; offset < 50000; offset += 1000) {
+            const { data, error } = await supabase
+              .from("sales_logs")
+              .select("*")
+              .eq("client_id", targetClient)
+              .order("date", { ascending: false })
+              .range(offset, offset + 999);
+            if (error || !data || data.length === 0) break;
+            rows.push(...data);
+            if (data.length < 1000) break;
+          }
+          return { data: rows };
+        })(),
         supabase
           .from("profiles")
           .select("*")
@@ -2342,6 +2353,23 @@ function Home() {
     monthsSet.add(currentYm);
 
 
+    // 1б. Одоогийн жилийн 1-р сараас одоогийн сар хүртэл бүх сарыг оруулна (өгөгдөлгүй сар ч сонгож болно).
+    const ubNow = ubDay(now);
+    const nowYear = Number(ubNow.slice(0, 4));
+    const nowMonth = Number(ubNow.slice(5, 7));
+    for (let m = 1; m <= nowMonth; m++) monthsSet.add(String(nowYear) + "-" + String(m).padStart(2, "0"));
+    // Өгөгдөлтэй өмнөх жилүүдийн 12 сарыг бүгдийг оруулна.
+    const dataYears = new Set<number>();
+    [...salesLogs, ...(inventoryLogs || [])]
+      .filter((r: any) => r.client_id === activeClient && r.date)
+      .forEach((r: any) => {
+        const y = Number(ubDay(r.date).slice(0, 4));
+        if (y < nowYear) dataYears.add(y);
+      });
+    dataYears.forEach((y) => {
+      for (let m = 1; m <= 12; m++) monthsSet.add(String(y) + "-" + String(m).padStart(2, "0"));
+    });
+
     // 2. Зөвхөн борлуулалт орсон саруудыг л авна
     salesLogs
       .filter((s) => s.client_id === activeClient && s.date)
@@ -2358,7 +2386,7 @@ function Home() {
     }
 
     return Array.from(monthsSet).sort().reverse();
-  }, [salesLogs, activeClient]);
+  }, [salesLogs, inventoryLogs, activeClient]);
 
   // Түүхийн «Эхлэх/Дуусах» огноо: сонгосон хүрээний өгөгдлийг шинээр татаж, жагсаалтыг шүүнэ.
   const applyLogRange = (start: string, end: string) => {

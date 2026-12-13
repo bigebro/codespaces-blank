@@ -511,7 +511,7 @@ export default function FinanceTab({
             >
               {rangeMode !== "month" && (
                 <option value="" disabled className="bg-zinc-950 text-zinc-500">
-                  Сар
+                  —
                 </option>
               )}
               {availableMonths.map((ym) => {
@@ -536,7 +536,7 @@ export default function FinanceTab({
             >
               {rangeMode !== "year" && (
                 <option value="" disabled className="bg-zinc-950 text-zinc-500">
-                  Жил
+                  —
                 </option>
               )}
               {availableYears.map((y) => (
@@ -545,6 +545,10 @@ export default function FinanceTab({
                 </option>
               ))}
             </select>
+
+            <span className="text-xs font-bold text-zinc-300 font-mono whitespace-nowrap px-1" aria-live="polite">
+              Хугацаа: {startDate || "—"} – {endDate || "—"}
+            </span>
 
             <button
                       onClick={async () => {
