@@ -2728,20 +2728,17 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                         staff_meal
                       </code>{" "}
                       (эсвэл <code className="text-zinc-300">хоол</code>):
-                      Ажилтны хоол → COGS-оос хасагдаж, OPEX
-                      (Ажилчдын хоолны зардал) руу шилжинэ.
+                      Ажилтны хоол.
                     </p>
                     <p>
                       • <code className="text-zinc-300 font-bold">testing</code>{" "}
                       (эсвэл <code className="text-zinc-300">туршилт</code>):
-                      Туршилт, шинэ цэс → COGS-оос хасагдаж, OPEX
-                      (Туршилт, судалгааны зардал) руу шилжинэ.
+                      Туршилт, шинэ цэс.
                     </p>
                     <p>
                       • <code className="text-zinc-300 font-bold">other</code>{" "}
                       (эсвэл <code className="text-zinc-300">бусад</code>):
-                      Дотоод хэрэгцээ (үзүүлэн, сургалт г.м) →
-                      COGS-оос хасагдаж, OPEX руу шилжинэ.
+                      Дотоод хэрэгцээ (үзүүлэн, сургалт г.м).
                     </p>
                     <p className="text-xs text-zinc-500 pt-1">
                       *(Хэрэв Огноо баганыг бичилгүй 4 баганаар хуулбал систем
