@@ -416,7 +416,7 @@ export async function getAnalyticsData(
   let totalPurchasesNoEbarimt = 0;
   let totalOwnerDraws = 0;
 
-  const opexDetails: { category: string; item: string; cost: number }[] = [];
+  const opexDetails: { category: string; item: string; cost: number; date?: string }[] = [];
   let dynamicOpexTotal = 0;
 
   (rawFixedOpex || []).forEach((fo: any) => {
@@ -514,7 +514,8 @@ export async function getAnalyticsData(
           opexDetails.push({
             category: "Хүнсний бус зардал (OPEX)",
             item: `${log.non_food_item || 'Бусад зардал'} (${isEbarimt ? 'E-Barimt' : 'Баримтгүй'})`,
-            cost: Math.round(cost)
+            cost: Math.round(cost),
+            date: logDate
           });
         }
         return;
