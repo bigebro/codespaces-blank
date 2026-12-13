@@ -2720,8 +2720,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                       •{" "}
                       <code className="text-rose-400 font-bold">spoilage</code>{" "}
                       (эсвэл <code className="text-rose-400">муудсан</code>
-                      ): Хоолны хаягдал $\rightarrow$ COGS-д үлдэж, Татварын
-                      хорогдлын албан актад орно (ТЕХ 14-р зүйл).
+                      ): Хоолны хаягдал → COGS-д үлдэнэ.
                     </p>
                     <p>
                       •{" "}
@@ -2729,19 +2728,19 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                         staff_meal
                       </code>{" "}
                       (эсвэл <code className="text-zinc-300">хоол</code>):
-                      Ажилтны хоол $\rightarrow$ COGS-оос хасагдаж, OPEX
+                      Ажилтны хоол → COGS-оос хасагдаж, OPEX
                       (Ажилчдын хоолны зардал) руу шилжинэ.
                     </p>
                     <p>
                       • <code className="text-zinc-300 font-bold">testing</code>{" "}
                       (эсвэл <code className="text-zinc-300">туршилт</code>):
-                      Туршилт, шинэ цэс $\rightarrow$ COGS-оос хасагдаж, OPEX
+                      Туршилт, шинэ цэс → COGS-оос хасагдаж, OPEX
                       (Туршилт, судалгааны зардал) руу шилжинэ.
                     </p>
                     <p>
                       • <code className="text-zinc-300 font-bold">other</code>{" "}
                       (эсвэл <code className="text-zinc-300">бусад</code>):
-                      Дотоод хэрэгцээ (үзүүлэн, сургалт г.м) $\rightarrow$
+                      Дотоод хэрэгцээ (үзүүлэн, сургалт г.м) →
                       COGS-оос хасагдаж, OPEX руу шилжинэ.
                     </p>
                     <p className="text-xs text-zinc-500 pt-1">
