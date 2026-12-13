@@ -1,6 +1,7 @@
 // src/core/packages/pkg_finance.ts
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateDepreciation, calculatePnlLadder } from "@/core/synapses/pnl.synapse";
+import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { reconcileCashflow } from "@/core/synapses/cashflow.synapse";
 
 export async function getProfitabilityPackage(
@@ -85,7 +86,7 @@ export async function getProfitabilityPackage(
 
   const rawActualCogs = totalTheoCogs + totalLoggedSpoilage;
 
-  const pnl = calculatePnlLadder({
+  let pnl = calculatePnlLadder({
     totalRevenue,
     rawActualCogs,
     totalTheoCogs,
@@ -97,6 +98,38 @@ export async function getProfitabilityPackage(
     depreciationTotal: totalMonthlyDepreciation,
     taxMode: settings?.tax_mode || "auto",
   });
+
+  // Самбарын санхүүгийн шатлалтай (financial_ladder) ижил тоо: AI болон Санхүү таб зөрөхгүй.
+  try {
+    const dash: any = await getCachedAnalytics(clientId, start, end);
+    const fin = dash?.financial_ladder;
+    const tax = dash?.tax_summary;
+    if (fin && tax) {
+      pnl = {
+        ...pnl,
+        revenue: Number(fin.revenue) || 0,
+        netRevenue: Number(fin.net_revenue) || 0,
+        actualCogs: Math.round(Number(fin.est_cogs) || 0),
+        theoCogs: Math.round((Number(fin.theo_cogs) || 0) + (Number(fin.unverified_theo) || 0)),
+        grossProfit: Number(fin.gross_profit) || 0,
+        grossMarginPct: parseFloat(String(fin.gross_margin)) || 0,
+        opex: Number(fin.opex) || 0,
+        depreciation: Number(fin.depreciation) || 0,
+        ebit: Number(fin.ebit) || 0,
+        netProfit: Number(fin.net_profit) || 0,
+        netMarginPct: parseFloat(String(fin.net_margin)) || 0,
+        taxSummary: {
+          ...pnl.taxSummary,
+          simplifiedTax1Pct: Number(tax.simplified_1pct) || 0,
+          standardTax10Pct: Number(tax.standard_10pct) || 0,
+          activeTaxAmount: Number(tax.active_tax_amount) || 0,
+          estimatedVat10Pct: Number(tax.estimated_vat_10pct) || 0,
+        },
+      };
+    }
+  } catch (err) {
+    console.error("[profitability ladder]", err);
+  }
 
 
   // ШИНЭ: 1. E-Barimt-ийн харьцааг бодох (purchases_summary)

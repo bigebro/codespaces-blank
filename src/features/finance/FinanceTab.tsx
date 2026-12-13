@@ -830,9 +830,8 @@ export default function FinanceTab({
                   </span>
                 </div>
                 <span className="font-bold text-zinc-300 font-mono">
-                  -
                   {liveAnalytics
-                    ? `${Math.round(liveAnalytics.financial_ladder?.opex || 0).toLocaleString()} ₮`
+                    ? `${Math.round(liveAnalytics.financial_ladder?.opex || 0) > 0 ? "-" : ""}${Math.round(liveAnalytics.financial_ladder?.opex || 0).toLocaleString()} ₮`
                     : ""}
                 </span>
               </div>
