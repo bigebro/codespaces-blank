@@ -412,3 +412,39 @@ export async function getOpeningCounts(clientId: string, asOfDate?: string) {
     currentStock: Number(i.current_stock) || 0,
   }));
 }
+/** Хугацааны татан авалтын мөрүүд (Import табын «татан авалт»-тай ижил: inventory_logs type=purchase). */
+export async function getPurchases(clientId: string, startIso?: string, endIso?: string) {
+  const id = clientId.trim();
+  let q = supabaseAdmin
+    .from("inventory_logs")
+    .select("ingredient_id, non_food_item, quantity, total_cost, date, payment_method")
+    .eq("client_id", id)
+    .eq("type", "purchase")
+    .order("date", { ascending: true })
+    .limit(200);
+  if (startIso) q = q.gte("date", startIso);
+  if (endIso) q = q.lte("date", endIso);
+  const { data: rows, error } = await q;
+  if (error) throw new Error(error.message);
+  const ids = Array.from(new Set((rows || []).map((r) => r.ingredient_id).filter(Boolean)));
+  const names = new Map<string, { name: string; unit: string }>();
+  if (ids.length > 0) {
+    const { data: ings, error: ingError } = await supabaseAdmin.from("ingredients").select("id, name, unit").in("id", ids);
+    if (ingError) throw new Error(ingError.message);
+    for (const i of ings || []) names.set(i.id, { name: i.name, unit: i.unit });
+  }
+  const lines = (rows || []).map((r) => {
+    const ing = r.ingredient_id ? names.get(r.ingredient_id) : undefined;
+    return {
+      item: ing?.name || r.non_food_item || "—",
+      unit: ing?.unit || null,
+      quantity: Number(r.quantity) || 0,
+      totalCost: Number(r.total_cost) || 0,
+      date: r.date,
+      paymentMethod: r.payment_method || null,
+      nonFood: !r.ingredient_id,
+    };
+  });
+  const totalCost = lines.reduce((sum, l) => sum + l.totalCost, 0);
+  return { count: lines.length, totalCost, lines };
+}

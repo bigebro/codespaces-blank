@@ -74,6 +74,7 @@ export const ToolSchemas = {
   action_get_recipes: z.object({}).passthrough(),
   action_get_menu: z.object({}).passthrough(),
   action_get_opening_counts: z.object({ asOfDate: z.string().optional() }),
+  action_get_purchases: DateRange,
   skill_forecast_demand: z.object({}).passthrough(),
   skill_menu_matrix: z.object({}).passthrough(),
   skill_propose_shift_plan: z.object({

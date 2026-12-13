@@ -10,6 +10,7 @@ import {
   getRecipes,
   getMenu,
   getOpeningCounts,
+  getPurchases,
 } from "@/core/packages/pkg_operations";
 import { searchBusinessMemory } from "@/ai/memory/memory.service";
 import { createAlert } from "@/lib/alerts";
@@ -200,6 +201,10 @@ export async function executeAiTool(
 
       case "action_get_menu": {
         return { success: true, data: await getMenu(context.clientId) };
+      }
+
+      case "action_get_purchases": {
+        return { success: true, data: await getPurchases(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate)) };
       }
 
       case "action_get_opening_counts": {
