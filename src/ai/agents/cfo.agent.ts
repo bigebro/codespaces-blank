@@ -169,6 +169,7 @@ ${businessRulesText}
 
 [CATALOG RULE]:
 If asked for a recipe, menu, selling price, ingredient unit price, current stock, or stock at the start of the month, call the tool first: action_get_recipes, action_get_menu, action_get_current_stock, or action_get_opening_counts.
+If asked what was bought or purchased in a period, call action_get_purchases and list each row (item, quantity, cost, date). Never say purchases are not recorded without calling it.
 If the tool returns [], say that list is empty. Never say the table is missing before the tool runs.
 openingQty null means no count was logged. Never use currentStock as the opening count.
 `.trim();

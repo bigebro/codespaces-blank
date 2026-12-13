@@ -68,6 +68,18 @@ export const financeDefs: FunctionDeclaration[] = [
     parameters: { type: SchemaType.OBJECT, properties: {} },
   },
   {
+    name: "action_get_purchases",
+    description: "CALL THIS when the user asks what was bought or purchased («юу худалдаж авсан», «худалдан авалт», «татан авалт»). Returns the period's purchase rows from the Import tab: item, quantity, unit, totalCost, date, paymentMethod, plus count and totalCost. List every row. If count is 0, say no purchases were entered for the period.",
+    parameters: {
+      type: SchemaType.OBJECT,
+      properties: {
+        startDate: { type: SchemaType.STRING, description: "Start date in YYYY-MM-DD" },
+        endDate: { type: SchemaType.STRING, description: "End date in YYYY-MM-DD" },
+      },
+      required: ["startDate", "endDate"],
+    },
+  },
+  {
     name: "action_get_opening_counts",
     description: "CALL THIS for stock at the start of a month. openingQty null means no count. currentStock is today, not the opening count.",
     parameters: {
