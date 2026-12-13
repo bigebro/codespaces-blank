@@ -2109,8 +2109,24 @@ if (cols.length === 2 && costIdx > qtyIdx) {
             )}
             {openDetail === "waste" && existingKitchenCount > 0 && (
               <div className="w-full font-normal">
+                <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                  {["spoilage", "staff_meal", "testing", "other"].map((t) => {
+                    const rows = existingKitchenLogs.filter((r: any) => r.type === t);
+                    const value = rows.reduce((sum: number, r: any) => {
+                      const stored = Math.abs(Number(r.total_cost) || 0);
+                      if (stored > 0) return sum + stored;
+                      const price = Number(ingredients.find((i: any) => i.id === r.ingredient_id)?.unit_price) || 0;
+                      return sum + Math.abs(Number(r.quantity) || 0) * price;
+                    }, 0);
+                    return (
+                      <span key={t} className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono">
+                        {WASTE_TYPE_LABEL[t]}: {rows.length} удаа · {value > 0 ? `${Math.round(value).toLocaleString()} ₮` : "—"}
+                      </span>
+                    );
+                  })}
+                </div>
                 {renderDetailTable(
-                  ["Огноо", "Төрөл", "Бараа", "Тоо", "Шалтгаан", "Эх сурвалж", "Ажилтан"],
+                  ["Огноо", "Төрөл", "Бараа", "Хэмжээ", "Тайлбар", "Эх сурвалж", "Ажилтан"],
                   existingKitchenLogs.map((r: any) => {
                     const src = wasteSource(r);
                     return [
