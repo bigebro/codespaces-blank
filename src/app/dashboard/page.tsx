@@ -3184,7 +3184,7 @@ function Home() {
                               }).length === 0 ? (
                                 <tr>
                                   <td
-                                    colSpan={7}
+                                    colSpan={8}
                                     className="py-8 text-center text-zinc-500 italic"
                                   >
                                     Энэ хугацаанд агуулахын ямар нэгэн хөдөлгөөн
@@ -3218,7 +3218,10 @@ function Home() {
                                       log.client_id === activeClient
                                     );
                                   })
-                                  .map((log) => {
+                                  .map((log, logIdx, logRows) => {
+                                    const logDay = log.date ? ubDay(log.date) : "";
+                                    const prevDay = logIdx > 0 && logRows[logIdx - 1].date ? ubDay(logRows[logIdx - 1].date) : null;
+                                    const showDayHeader = logIdx === 0 || prevDay !== logDay;
                                     const ing = ingredients.find(
                                       (i) => i.id === log.ingredient_id,
                                     );
@@ -3236,10 +3239,15 @@ function Home() {
                                       noteText.includes("зураг");
 
                                     return (
-                                      <tr
-                                        key={log.id}
-                                        className="hover:bg-zinc-900/30"
-                                      >
+                                      <React.Fragment key={log.id}>
+                                      {showDayHeader && (
+                                        <tr className="bg-zinc-900/70">
+                                          <td colSpan={8} className="py-2 px-2 text-xs font-black text-zinc-300">
+                                            {logDay || "—"}
+                                          </td>
+                                        </tr>
+                                      )}
+                                      <tr className="hover:bg-zinc-900/30">
                                         <td className="py-3 px-2">
                                           <span
                                             className={`px-2 py-1 rounded-lg text-sm font-black uppercase ${
@@ -3277,7 +3285,7 @@ function Home() {
                                         <td className="py-3 px-2 text-right text-zinc-400">
                                           {log.total_cost
                                             ? `${parseFloat(log.total_cost).toLocaleString()}₮`
-                                            : "-"}
+                                            : "—"}
                                         </td>
                                         <td className="py-3 px-2 text-center">
                                           {log.image_url ? (
@@ -3286,7 +3294,7 @@ function Home() {
                                                 setSelectedImageModal({
                                                   url: log.image_url,
                                                   title: `Нотлох баримт: ${name}`,
-                                                  subtitle: `${staffDisplayName(log.worker_name)} • ${new Date(log.date).toLocaleString("mn-MN")}`,
+                                                  subtitle: `${staffDisplayName(log.worker_name)} • ${new Date(log.date).toLocaleString("sv-SE", { timeZone: "Asia/Ulaanbaatar" }).slice(0, 16)}`,
                                                 })
                                               }
                                               className="bg-zinc-800/60 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 px-2.5 py-1 rounded-lg text-sm font-black transition flex items-center gap-1 mx-auto"
@@ -3314,20 +3322,19 @@ function Home() {
                                             : (displaySourceNote(log.notes) || "—")}
                                         </td>
                                         <td className="py-3 px-2 text-zinc-400 text-sm font-mono">
-                                          {new Date(log.date).toLocaleString(
-                                            "mn-MN",
-                                            {
-                                              year: "numeric",
-                                              month: "2-digit",
-                                              day: "2-digit",
-                                              hour: "2-digit",
-                                              minute: "2-digit",
-                                              second: "2-digit",
-                                              timeZone: "Asia/Ulaanbaatar",
-                                            },
-                                          )}
+                                          {log.date
+                                            ? new Date(log.date).toLocaleString("sv-SE", {
+                                                year: "numeric",
+                                                month: "2-digit",
+                                                day: "2-digit",
+                                                hour: "2-digit",
+                                                minute: "2-digit",
+                                                timeZone: "Asia/Ulaanbaatar",
+                                              })
+                                            : "—"}
                                         </td>
                                       </tr>
+                                      </React.Fragment>
                                     );
                                   })
                               )}
