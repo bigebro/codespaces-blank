@@ -1,7 +1,7 @@
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { dashboardTrust, overviewStatusBlock, purchasePctLabel } from "@/lib/honestDashboard";
 import { gradeFactLines } from "@/lib/gradeGuide";
-import { cogsFactLine } from "@/lib/dashboardFactsBlock";
+import { cogsFactLine, profitFactLine } from "@/lib/dashboardFactsBlock";
 import { ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
 import { MN_BUSINESS_SPELLING_NOTE } from "@/ai/runtime/mnSpelling";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
@@ -80,6 +80,7 @@ export async function buildOverviewSnapshot(clientId: string, range: OverviewPer
       `[БОДИТ ТОО, ${label}, Asia/Ulaanbaatar. Самбартай ижил эх сурвалж, ижил хүрээ]`,
       `- Орлого: ${mnt(revenue)}`,
       `- ${cogsFactLine(fin)}`,
+      `- ${profitFactLine(fin)}`,
       `- Баталгаажсан барааны цэвэр зөрүү: ${mnt(fin.verified_gap)}`,
       `- Баталгаажсан барааны хаягдлын алдагдал (шар болон дутуу мөр ороогүй, төгрөг): ${mnt(waste)}`,
       `- Баталгаажсан барааны тайлбаргүй зөрүү (шар болон дутуу мөр ороогүй, төгрөг): ${mnt(unexplained)}`,

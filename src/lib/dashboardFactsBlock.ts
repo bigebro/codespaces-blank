@@ -106,6 +106,7 @@ export function stripAllItemBoardTotals(modelText: string): string {
       if (/^орлого\s*:/.test(t)) return false;
       if (/өртөг \(баталгаажсан/.test(t)) return false;
       if (/өртөг \(ашгийн тооцоонд/.test(t)) return false;
+      if (/^бохир ашиг\s*:/.test(t)) return false;
       if (/бараа тус бүрийн тоо/.test(t)) return false;
       if (/худалдан авалтын үнийн дүнгийн хувь/.test(t)) return false;
       return true;
@@ -130,6 +131,18 @@ export function cogsFactLine(fin: any): string {
   return `Өртөг (ашгийн тооцоонд ашигладаг): ${mnt(est)}`;
 }
 
+/** Санхүүгийн табтай ижил ашиг (financial_ladder). Баталгаажаагүй бараа орсон бол тооцоо гэж тэмдэглэнэ. */
+export function profitFactLine(fin: any): string {
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  const est = Number(fin?.est_cogs) || 0;
+  const actual = Number(fin?.actual_cogs) || 0;
+  const tag = est - actual > 0.5 ? " (тооцоо, баталгаажаагүй бараа орсон)" : "";
+  const gross = n(fin?.gross_profit);
+  const net = n(fin?.net_profit);
+  if (gross == null || net == null) return "Цэвэр ашиг: —";
+  return `Бохир ашиг: ${mnt(gross)}${tag}; OPEX: ${mnt(fin?.opex)}; Цэвэр ашиг (татварын дараа, санхүүгийн табтай ижил): ${mnt(net)}${tag}`;
+}
+
 /** Хугацааны баталгаажсан нийт дүн + барааны мөр. Шар мөрийг нийт дүнгээс 0 гэж үзэхгүй. */
 export function renderOverviewFactsBlock(data: any, label: string): string {
   const fin = data?.financial_ladder || {};
@@ -143,6 +156,7 @@ export function renderOverviewFactsBlock(data: any, label: string): string {
     `Самбарын тоо (${label}, Asia/Ulaanbaatar)`,
     `Орлого: ${mnt(fin.revenue)}`,
     cogsFactLine(fin),
+    profitFactLine(fin),
     `Баталгаажсан барааны цэвэр зөрүү: ${mnt(fin.verified_gap)}`,
     `Баталгаажсан барааны хаягдлын алдагдал (шар болон дутуу мөр ороогүй, төгрөг): ${Number.isFinite(waste) ? mnt(waste) : "—"}`,
     `Баталгаажсан барааны тайлбаргүй зөрүү (шар болон дутуу мөр ороогүй, төгрөг): ${Number.isFinite(unexplained) ? mnt(unexplained) : "—"}`,
