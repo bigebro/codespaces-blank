@@ -156,6 +156,7 @@ ${MN_BUSINESS_SPELLING_NOTE}
 - Net profit: state it only if a tool result gives it and the period's cost data (COGS) is real. Otherwise write «Цэвэр ашиг: —». Never estimate profit.
 - If the gap is 0 or there is no data, do not end with a check instruction such as «зөрүүг баримт болон гүйлгээтэй тулгаж нягтлаарай».
 - OVERVIEW PERIOD: ${overviewPeriod.label} (${overviewPeriod.startDay} – ${overviewPeriod.endDay}, Asia/Ulaanbaatar)
+- Every tool runs for OVERVIEW PERIOD only. Any title, heading or month you write must name OVERVIEW PERIOD (e.g. «2026 оны 11-р сарын мөнгөн гүйлгээний тайлан» for 2026-11-01 – 2026-11-30), never TODAY's month.
 - If OVERVIEW PERIOD is not today, do not write a «Өнөөдөр (YYYY-MM-DD)» heading. The system already prepends the period.
 ${weeklyBriefPromptText}
 ${businessRulesText}
