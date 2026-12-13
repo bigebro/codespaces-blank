@@ -2,10 +2,12 @@
 
 import React, { useState, useEffect, useRef, startTransition } from "react";
 import { supabase } from "../../lib/supabase";
-import { ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "../../lib/ubDate";
+import { detectRangeMode, ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "../../lib/ubDate";
 import { displayAnalytics, rangeKey, shouldApplyAnalytics } from "../../lib/analyticsRange";
 import { readDashboardRangeStorage, writeDashboardRangeStorage } from "../../lib/dashboardRangeStore";
 import { roleLabel } from "../../lib/roleLabel";
+import ErrorActions from "../../components/ErrorActions";
+import LogEditModal, { LOG_EDIT_FIELD_LABELS, logEditValue } from "../../features/inventory/LogEditModal";
 import { displaySourceNote, logTypeLabel, staffDisplayName, wasteFeedDetail } from "../../lib/shiftCycle";
 import { planLabel } from "../../lib/planLabel";
 import { SignedImg } from "../../components/shared/SignedImg";
@@ -52,6 +54,16 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
 import GettingStarted from "@/features/onboarding/GettingStarted";
+import HelpPanel, { type HelpItem } from "../../components/HelpPanel";
+import ShiftStatusCard from "../../components/ShiftStatusCard";
+
+const DASHBOARD_HELP: HelpItem[] = [
+  { q: "Эхний тохиргоо хэрхэн хийх вэ?", a: "Самбарын дээд талын «Эхлэх алхмууд»-ыг дарааллаар нь дагана: 1) үнэтэй түүхий эд нэмэх, 2) цэс ба жор оруулах, 3) борлуулалт оруулж (ПОС импорт эсвэл Z тайлангаас гараар), нэрсийг цэстэй холбох (борлуулалт орох хүртэл заавал биш), 4) ажилтан нэмэх, 5) таблет холбох, 6) анхны тооллого хийх, 7) хүсвэл тогтмол зардал нэмэх. Алхам бүр дээр «Нээх» дарахад холбогдох хуудас нээгдэнэ. «Дараа нь» дарвал хэсэг нуугдана, заавал хийх алхмууд дуусахад өөрөө алга болно." },
+  { q: "Түүхий эд ба жор", a: "Тохиргоо хэсгийн «Түүхий эд» дээр бараагаа нэмнэ. «Жор» дээр цэс бүрд хэдий хэмжээний түүхий эд орохыг бичнэ. Жор байгаа цэс зарагдахад түүхий эд автоматаар хасагдаж, өртөг тооцогдоно." },
+  { q: "ПОС нэр холбох, шар жагсаалт", a: "ПОС-оос орж ирсэн нэр цэстэй таарахгүй бол «Менюний үнэ» хэсэгт шар жагсаалтаар гарна. «Сольж нэгтгэх» нь бичиг алдсан нэрийг одоо байгаа цэстэй холбоно. «+ Шинэ цэс үүсгэх» нь шинэ цэс болгож жор бичүүлнэ." },
+  { q: "Зөрүү ба өртөг, Санхүү яагаад түгжигдэх вэ?", a: "Зарагдсан цэсэнд жор байхгүй бол өртөг буруу гарна. Тиймээс Санхүү түр түгжигдэж, «Жоргүй цэсийг холбох» товч гарна. Тухайн цэсэнд жор бичих эсвэл нэрийг нь холбоход түгжээ автоматаар арилна. Зөрүү гэдэг нь жороор гарах ёстой хэмжээ болон бодит тооллогын зөрүү юм." },
+  { q: "Төхөөрөмж ба ажилтан", a: "Тохиргоо хэсгийн «Гал тогооны таблет» дээр 6 оронтой код үүсгээд таблет дээр оруулж холбоно. Ажилтныг мөн Тохиргооноос нэмнэ, ажилтан таблет дээр нэр болон PIN кодоор ээлжиндээ орно." },
+];
 import {
   autoCategorizeProduct,
   evaluateSaleItem,
@@ -274,6 +286,47 @@ function ListSkeleton({ rows = 3 }: { rows?: number }) {
   );
 }
 
+function StarterAiLock({ onUpgrade }: { onUpgrade: () => void }) {
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data } = await supabase.auth.getSession();
+      const res = await fetch("/api/kiosk-ai", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${data.session?.access_token || ""}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ action: "owner_chat_gate" }),
+      });
+      const json = await res.json().catch(() => null);
+      if (cancelled) return;
+      if (typeof json?.message === "string" && json.message) setMessage(json.message);
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return (
+    <div className="flex flex-col items-center justify-center h-[75vh] bg-zinc-900/40 rounded-3xl border border-zinc-800 p-6 text-center">
+      <div className="bg-zinc-800/60 p-4 rounded-full mb-4"><Bot className="h-10 w-10 text-zinc-300" /></div>
+      <p className="text-sm text-zinc-100 max-w-md mb-3 font-bold">{loading ? "Ачаалж байна…" : message || "—"}</p>
+      <p className="text-sm text-zinc-200 max-w-md mb-6">
+        Танай бизнесийн бүх датанд суурилсан AI шинжээч. Борлуулалт, орцын өртөг, цэвэр ашгаа гүнзгийрүүлэн шинжлүүлж, шууд асуулт асуух боломжтой
+      </p>
+      <button
+        onClick={onUpgrade}
+        className="bg-white hover:bg-zinc-200 text-zinc-950 px-5 py-2.5 rounded-xl font-bold text-xs transition active:scale-95 cursor-pointer shadow-sm"
+      >
+        Багц ахиулах
+      </button>
+    </div>
+  );
+}
+
 function Home() {
   //  add session checking state
   const router = useRouter();
@@ -323,6 +376,7 @@ function Home() {
   const [isOwner, setIsOwner] = useState(false);
   const [shifts, setShifts] = useState<any[]>([]);
   const [activeClient, setActiveClient] = useState<string>("");
+  const [showHelp, setShowHelp] = useState(false);
   const [tasks, setTasks] = useState<any[]>([]);
 // 1. Сарыг динамикаар эхлүүлэх (Одоогийн сар)
   const [startDate, setStartDate] = useState(() => {
@@ -408,7 +462,7 @@ function Home() {
   // Төлбөрийн цонхны State-үүд:
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
   const [checkoutInitialPlan, setCheckoutInitialPlan] =
-    useState("professional");
+    useState("starter");
   const [checkoutInitialCycle, setCheckoutInitialCycle] = useState("monthly");
   const [userPhone, setUserPhone] = useState("");
   const [showUpgradeSuccess, setShowUpgradeSuccess] = useState(false);
@@ -823,7 +877,7 @@ function Home() {
         `"${targetChange.newName}" амжилттай буцаж "${targetChange.oldName}" (${targetChange.oldPrice.toLocaleString()}₮) боллоо!`,
       );
     } catch (err: any) {
-      alert(`Алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -842,6 +896,12 @@ function Home() {
   }, []);
   const [unlockPassword, setUnlockPassword] = useState("");
   const [unlockError, setUnlockError] = useState("");
+  // Эзний хуучин бичлэгийн засвар ба өөрчлөлтийн түүх.
+  const [logEdits, setLogEdits] = useState<Record<string, any[]>>({});
+  const [editingLog, setEditingLog] = useState<any | null>(null);
+  const [historyLogId, setHistoryLogId] = useState<string | null>(null);
+  // Алдааны мэдэгдэл (alert-ийн оронд): хуулах товч + Messenger.
+  const [errorToast, setErrorToast] = useState<string | null>(null);
   const [isUnlocking, setIsUnlocking] = useState(false);
 
   // ЗӨВХӨН ТУХАЙН ХАРИЛЦАГЧИЙН (activeClient) ЖОРЫГ ТАТАХ
@@ -933,7 +993,7 @@ function Home() {
       try {
         const data = JSON.parse(event.target?.result as string);
         if (!data.recipes || !Array.isArray(data.recipes)) {
-          alert("Алдаа: Энэ файл дотор жорын мэдээлэл олдсонгүй!");
+          setErrorToast("Алдаа: Энэ файл дотор жорын мэдээлэл олдсонгүй!");
           return;
         }
 
@@ -950,7 +1010,7 @@ function Home() {
           recipesByProduct: grouped,
         });
       } catch (err) {
-        alert("JSON файл уншихад алдаа гарлаа!");
+        setErrorToast("JSON файл уншихад алдаа гарлаа!");
       }
     };
     reader.readAsText(file);
@@ -1001,7 +1061,7 @@ function Home() {
       await fetchDatabaseData(activeClient);
       alert(" Бүх жор амжилттай сэргээгдлээ!");
     } catch (err: any) {
-      alert(`Сэргээхэд алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Сэргээхэд алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -1047,7 +1107,7 @@ function Home() {
       await fetchDatabaseData(activeClient);
       alert(` "${productName}" амжилттай сэргээгдлээ!`);
     } catch (err: any) {
-      alert(`Алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -1705,7 +1765,7 @@ function Home() {
           const fromIso = ubDayStartIso(startDay);
           const toIso = ubDayEndIso(endDay);
           const rows: any[] = [];
-          for (let offset = 0; offset < 8000; offset += 1000) {
+          for (let offset = 0; offset < 20000; offset += 1000) {
             const { data, error } = await supabase
               .from("inventory_logs")
               .select("*")
@@ -1720,10 +1780,21 @@ function Home() {
           }
           return { data: rows };
         })(),
-        supabase
-          .from("sales_logs")
-          .select("*")
-          .eq("client_id", targetClient),
+        (async () => {
+          const rows: any[] = [];
+          for (let offset = 0; offset < 50000; offset += 1000) {
+            const { data, error } = await supabase
+              .from("sales_logs")
+              .select("*")
+              .eq("client_id", targetClient)
+              .order("date", { ascending: false })
+              .range(offset, offset + 999);
+            if (error || !data || data.length === 0) break;
+            rows.push(...data);
+            if (data.length < 1000) break;
+          }
+          return { data: rows };
+        })(),
         supabase
           .from("profiles")
           .select("*")
@@ -1885,6 +1956,26 @@ function Home() {
   };
 
   useEffect(() => {
+    if (!activeClient || userRole !== "owner") return;
+    let alive = true;
+    (async () => {
+      const { data } = await supabase
+        .from("inventory_log_edits")
+        .select("*")
+        .eq("client_id", activeClient)
+        .order("edited_at", { ascending: false })
+        .limit(2000);
+      if (!alive || !data) return;
+      const map: Record<string, any[]> = {};
+      for (const row of data) (map[row.log_id] ||= []).push(row);
+      setLogEdits(map);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [activeClient, userRole]);
+
+  useEffect(() => {
     const stored = readDashboardRangeStorage(new Date());
     if (stored) {
       setRangeMode(stored.mode);
@@ -1927,7 +2018,7 @@ function Home() {
       // Аналитикийг шинэчлэн бодох
       await fetchDatabaseData(activeClient, startDate, endDate, true);
     } catch (err: any) {
-      alert("Маржин хадгалахад алдаа гарлаа: " + err.message);
+      setErrorToast("Маржин хадгалахад алдаа гарлаа: " + err.message);
     } finally {
       setLoading(false);
     }
@@ -2044,7 +2135,7 @@ function Home() {
         await fetchDatabaseData(activeClient);
       }
     } catch (err: any) {
-      alert(`Бүртгэл хийхэд алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Бүртгэл хийхэд алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -2245,7 +2336,7 @@ function Home() {
       updatePendingReview(null);
       await fetchDatabaseData(activeClient);
     } catch (err: any) {
-      alert(`Хадгалах үед алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Хадгалах үед алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -2261,6 +2352,23 @@ function Home() {
     const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
     monthsSet.add(currentYm);
 
+
+    // 1б. Одоогийн жилийн 1-р сараас одоогийн сар хүртэл бүх сарыг оруулна (өгөгдөлгүй сар ч сонгож болно).
+    const ubNow = ubDay(now);
+    const nowYear = Number(ubNow.slice(0, 4));
+    const nowMonth = Number(ubNow.slice(5, 7));
+    for (let m = 1; m <= nowMonth; m++) monthsSet.add(String(nowYear) + "-" + String(m).padStart(2, "0"));
+    // Өгөгдөлтэй өмнөх жилүүдийн 12 сарыг бүгдийг оруулна.
+    const dataYears = new Set<number>();
+    [...salesLogs, ...(inventoryLogs || [])]
+      .filter((r: any) => r.client_id === activeClient && r.date)
+      .forEach((r: any) => {
+        const y = Number(ubDay(r.date).slice(0, 4));
+        if (y < nowYear) dataYears.add(y);
+      });
+    dataYears.forEach((y) => {
+      for (let m = 1; m <= 12; m++) monthsSet.add(String(y) + "-" + String(m).padStart(2, "0"));
+    });
 
     // 2. Зөвхөн борлуулалт орсон саруудыг л авна
     salesLogs
@@ -2278,7 +2386,16 @@ function Home() {
     }
 
     return Array.from(monthsSet).sort().reverse();
-  }, [salesLogs, activeClient]);
+  }, [salesLogs, inventoryLogs, activeClient]);
+
+  // Түүхийн «Эхлэх/Дуусах» огноо: сонгосон хүрээний өгөгдлийг шинээр татаж, жагсаалтыг шүүнэ.
+  const applyLogRange = (start: string, end: string) => {
+    if (!start || !end) return;
+    setRangeMode(detectRangeMode(start, end));
+    setStartDate(start);
+    setEndDate(end);
+    void fetchDatabaseData(activeClient, start, end);
+  };
 
   // Сар сонгох үед тухайн сарын эхний ба эцсийн огноог автоматаар бодож датаг дуудах
   const handleMonthChange = (selectedYearMonth: string) => {
@@ -2337,6 +2454,9 @@ function Home() {
           {unlockError && (
             <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-3 rounded-xl mb-4 text-sm font-bold">
               {unlockError}
+              <div className="mt-1">
+                <ErrorActions text={unlockError} />
+              </div>
             </div>
           )}
 
@@ -2670,6 +2790,13 @@ function Home() {
                 <Menu className="h-5 w-5" />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowHelp(true)}
+              className="bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+            >
+              Тусламж
+            </button>
             <select
               value={activeClient}
               onChange={(e) => {
@@ -2701,6 +2828,7 @@ function Home() {
             </button>
           </div>
         </header>
+        {showHelp && <HelpPanel items={DASHBOARD_HELP} onClose={() => setShowHelp(false)} />}
         {/* SCROLLABLE BODY (Tab Contents go here) */}
       <main className={`flex-1 p-4  relative w-full ${activeTab === "ai_cfo" ? "overflow-hidden md:p-2" : "overflow-y-auto overflow-x-hidden md:p-8 "}`}>
           <div className="max-w-7xl mx-auto w-full max-w-full relative">
@@ -2795,8 +2923,13 @@ function Home() {
                             : `Багц ${tenantInfo.daysLeft} хоногийн дараа дуусна. Эрхээ сунгана уу.`}
                         </div>
                       )}
+                    <ShiftStatusCard clientId={activeClient} />
                     <GettingStarted
                       clientId={activeClient}
+                      pos={{
+                        hasSales: salesLogs.some((s: any) => s.client_id === activeClient),
+                        unmapped: unmappedSales.length,
+                      }}
                       onOpenIngredientImport={() => {
                         setImportFocus("ingredients");
                         setActiveTab("import");
@@ -2804,6 +2937,23 @@ function Home() {
                       onOpenStep={(step) => {
                         if (step === "count") {
                           setActiveTab("inventory");
+                          return;
+                        }
+                        if (step === "staff") {
+                          setActiveTab("tasks");
+                          return;
+                        }
+                        if (step === "pos") {
+                          if (salesLogs.some((s: any) => s.client_id === activeClient)) {
+                            setCatalogTab("products");
+                            setActiveTab("settings");
+                          } else {
+                            setActiveTab("import");
+                          }
+                          return;
+                        }
+                        if (step === "opex") {
+                          setActiveTab("settings");
                           return;
                         }
                         if (step === "ingredients") {
@@ -2863,24 +3013,14 @@ function Home() {
 
               {userRole === "owner" && (
                 <div className={activeTab === "ai_cfo" ? "block" : "hidden"}>
-                  {tenantInfo?.plan === "starter" ? (
-                    <div className="flex flex-col items-center justify-center h-[75vh] bg-zinc-900/40 rounded-3xl border border-zinc-800 p-6 text-center">
-                      <div className="bg-zinc-800/60 p-4 rounded-full mb-4"><Bot className="h-10 w-10 text-zinc-300" /></div>
-
-                      <p className="text-sm text-zinc-200 max-w-md mb-6">
-                     Танай бизнесийн бүх датанд суурилсан AI шинжээч. Борлуулалт, орцын өртөг, цэвэр ашгаа гүнзгийрүүлэн шинжлүүлж, шууд асуулт асуух боломжтой
-                      </p>
-                     <button
-                  onClick={() => {
-                    setUpsellFeature("AI CFO Санхүүгийн зөвлөх"); // Шалтгаан
-                    setCheckoutInitialPlan("professional");
-                    setShowCheckoutModal(true);
-                  }}
-                  className="bg-white hover:bg-zinc-200 text-zinc-950 px-5 py-2.5 rounded-xl font-bold text-xs transition active:scale-95 cursor-pointer shadow-sm"
-                >
-                  Багц ахиулах
-                </button>
-                    </div>
+                  {String(tenantInfo?.plan || "").toLowerCase() === "starter" && !tenantInfo?.isTrial ? (
+                    <StarterAiLock
+                      onUpgrade={() => {
+                        setUpsellFeature("AI CFO Санхүүгийн зөвлөх");
+                        setCheckoutInitialPlan("professional");
+                        setShowCheckoutModal(true);
+                      }}
+                    />
                   ) : (
                     <AiCfoChat
                       activeClient={activeClient}
@@ -2960,6 +3100,7 @@ function Home() {
                               {myPinNotice.text}
                             </p>
                           )}
+                          {myPinNotice?.error && <ErrorActions text={myPinNotice.text} className="text-rose-300" />}
                         </div>
                       )}
                     </div>
@@ -3072,7 +3213,7 @@ function Home() {
                               <input
                                 type="date"
                                 value={startDate}
-                                onChange={(e) => setStartDate(e.target.value)}
+                                onChange={(e) => applyLogRange(e.target.value, endDate < e.target.value ? e.target.value : endDate)}
                                 className="bg-transparent text-sm text-white font-bold outline-none cursor-pointer border-0 p-0"
                               />
                             </div>
@@ -3083,7 +3224,7 @@ function Home() {
                               <input
                                 type="date"
                                 value={endDate}
-                                onChange={(e) => setEndDate(e.target.value)}
+                                onChange={(e) => applyLogRange(startDate > e.target.value ? e.target.value : startDate, e.target.value)}
                                 className="bg-transparent text-sm text-white font-bold outline-none cursor-pointer border-0 p-0"
                               />
                             </div>
@@ -3106,6 +3247,7 @@ function Home() {
                                 </th>
                                 <th className="pb-3 px-2">Тайлбар</th>
                                 <th className="pb-3 px-2">Огноо</th>
+                                <th className="pb-3 px-2 text-center">Засвар</th>
                               </tr>
                             </thead>
                             <tbody className="text-sm divide-y divide-slate-800/50">
@@ -3133,7 +3275,7 @@ function Home() {
                               }).length === 0 ? (
                                 <tr>
                                   <td
-                                    colSpan={7}
+                                    colSpan={9}
                                     className="py-8 text-center text-zinc-500 italic"
                                   >
                                     Энэ хугацаанд агуулахын ямар нэгэн хөдөлгөөн
@@ -3167,7 +3309,10 @@ function Home() {
                                       log.client_id === activeClient
                                     );
                                   })
-                                  .map((log) => {
+                                  .map((log, logIdx, logRows) => {
+                                    const logDay = log.date ? ubDay(log.date) : "";
+                                    const prevDay = logIdx > 0 && logRows[logIdx - 1].date ? ubDay(logRows[logIdx - 1].date) : null;
+                                    const showDayHeader = logIdx === 0 || prevDay !== logDay;
                                     const ing = ingredients.find(
                                       (i) => i.id === log.ingredient_id,
                                     );
@@ -3185,10 +3330,15 @@ function Home() {
                                       noteText.includes("зураг");
 
                                     return (
-                                      <tr
-                                        key={log.id}
-                                        className="hover:bg-zinc-900/30"
-                                      >
+                                      <React.Fragment key={log.id}>
+                                      {showDayHeader && (
+                                        <tr className="bg-zinc-900/70">
+                                          <td colSpan={9} className="py-2 px-2 text-xs font-black text-zinc-300">
+                                            {logDay || "—"}
+                                          </td>
+                                        </tr>
+                                      )}
+                                      <tr className="hover:bg-zinc-900/30">
                                         <td className="py-3 px-2">
                                           <span
                                             className={`px-2 py-1 rounded-lg text-sm font-black uppercase ${
@@ -3201,6 +3351,9 @@ function Home() {
                                           >
                                             {log.non_food_item?.includes("Касс") ? "Касс" : logTypeLabel(log.type, log.notes)}
                                           </span>
+                                          {logEdits[log.id]?.length ? (
+                                            <span className="ml-1.5 text-xs font-bold text-zinc-400 border border-zinc-700 rounded-md px-1.5 py-0.5">Засварласан</span>
+                                          ) : null}
                                         </td>
                                         {/* АЖИЛТАН БАГАНА */}
                                         <td className="py-3 px-2 text-zinc-300 font-medium">
@@ -3226,7 +3379,7 @@ function Home() {
                                         <td className="py-3 px-2 text-right text-zinc-400">
                                           {log.total_cost
                                             ? `${parseFloat(log.total_cost).toLocaleString()}₮`
-                                            : "-"}
+                                            : "—"}
                                         </td>
                                         <td className="py-3 px-2 text-center">
                                           {log.image_url ? (
@@ -3235,7 +3388,7 @@ function Home() {
                                                 setSelectedImageModal({
                                                   url: log.image_url,
                                                   title: `Нотлох баримт: ${name}`,
-                                                  subtitle: `${staffDisplayName(log.worker_name)} • ${new Date(log.date).toLocaleString("mn-MN")}`,
+                                                  subtitle: `${staffDisplayName(log.worker_name)} • ${new Date(log.date).toLocaleString("sv-SE", { timeZone: "Asia/Ulaanbaatar" }).slice(0, 16)}`,
                                                 })
                                               }
                                               className="bg-zinc-800/60 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 px-2.5 py-1 rounded-lg text-sm font-black transition flex items-center gap-1 mx-auto"
@@ -3263,20 +3416,56 @@ function Home() {
                                             : (displaySourceNote(log.notes) || "—")}
                                         </td>
                                         <td className="py-3 px-2 text-zinc-400 text-sm font-mono">
-                                          {new Date(log.date).toLocaleString(
-                                            "mn-MN",
-                                            {
-                                              year: "numeric",
-                                              month: "2-digit",
-                                              day: "2-digit",
-                                              hour: "2-digit",
-                                              minute: "2-digit",
-                                              second: "2-digit",
-                                              timeZone: "Asia/Ulaanbaatar",
-                                            },
-                                          )}
+                                          {log.date
+                                            ? new Date(log.date).toLocaleString("sv-SE", {
+                                                year: "numeric",
+                                                month: "2-digit",
+                                                day: "2-digit",
+                                                hour: "2-digit",
+                                                minute: "2-digit",
+                                                timeZone: "Asia/Ulaanbaatar",
+                                              })
+                                            : "—"}
+                                        </td>
+                                        <td className="py-3 px-2 text-center whitespace-nowrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingLog(log)}
+                                            className="text-xs font-bold text-zinc-300 hover:text-white underline underline-offset-2 cursor-pointer"
+                                          >
+                                            Засах
+                                          </button>
+                                          {logEdits[log.id]?.length ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => setHistoryLogId(historyLogId === log.id ? null : log.id)}
+                                              className="ml-2 text-xs font-bold text-zinc-400 hover:text-white underline underline-offset-2 cursor-pointer"
+                                            >
+                                              Өөрчлөлтийн түүх
+                                            </button>
+                                          ) : null}
                                         </td>
                                       </tr>
+                                      {historyLogId === log.id && logEdits[log.id]?.length ? (
+                                        <tr className="bg-zinc-950/60">
+                                          <td colSpan={9} className="px-4 py-2">
+                                            <ul className="space-y-1 text-xs text-zinc-300">
+                                              {logEdits[log.id].map((edit: any) => (
+                                                <li key={edit.id} className="font-mono">
+                                                  {edit.edited_at
+                                                    ? new Date(edit.edited_at).toLocaleString("sv-SE", { timeZone: "Asia/Ulaanbaatar" }).slice(0, 16)
+                                                    : "—"}
+                                                  {" · "}
+                                                  {edit.edited_by_email || "—"}
+                                                  {" · "}
+                                                  {LOG_EDIT_FIELD_LABELS[edit.field] || edit.field}: {logEditValue(edit.field, edit.old_value)} → {logEditValue(edit.field, edit.new_value)}
+                                                </li>
+                                              ))}
+                                            </ul>
+                                          </td>
+                                        </tr>
+                                      ) : null}
+                                      </React.Fragment>
                                     );
                                   })
                               )}
@@ -3437,10 +3626,9 @@ function Home() {
                               Алдагдлын Шинжилгээний Гарын Авлага
                             </h3>
                             <p className="text-sm text-zinc-400 mt-1.5 leading-relaxed">
-                              Систем дээр үүссэн "Тайлбаргүй зөрүү" нь шууд
-                              хулгай гэсэн үг биш юм. Та менежерийн хувиар
-                              дараах 4 нөхцөлийг шалгаж эрсдэлийг удирдах
-                              боломжтой.
+                              Систем дээр үүссэн "Тайлбаргүй зөрүү" ихэвчлэн
+                              тооллого, орц, эсвэл бүртгээгүй худалдан авалт,
+                              борлуулалтаас үүсдэг. Дараах 4 нөхцөлийг шалгаарай.
                             </p>
                           </div>
                           <button
@@ -3457,11 +3645,10 @@ function Home() {
                             AI Зөвлөхөөс хэрхэн асуух вэ? (Хамгийн хурдан арга)
                           </h4>
                           <p className="text-sm text-zinc-300 mb-3 leading-relaxed">
-                            Та дээрх алдагдал хулгай мөн эсэхийг өөрөө таах
-                            шаардлагагүй. <strong>"AI Зөвлөх"</strong> таб
-                            руу ороод доорх асуултуудаас хуулж асуугаарай. AI
-                            өөрөө датаг шинжлээд хулгай юу, эсвэл алдаа юу
-                            гэдгийг магадлалаар нь гаргаж өгнө.
+                            Зөрүүний шалтгааныг өөрөө таах шаардлагагүй.{" "}
+                            <strong>"AI Зөвлөх"</strong> таб руу ороод доорх
+                            асуултуудаас хуулж асуугаарай. AI датаг шинжлээд
+                            дахин тоолох, орц шалгах зэрэг дараагийн алхмыг санал болгоно.
                           </p>
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3470,8 +3657,8 @@ function Home() {
                                 Жишээ асуулт 1:
                               </p>
                               <p className="text-sm text-white font-mono">
-                                "Өнөөдрийн 15,000₮-ийн сүүний алдагдал хулгай
-                                юу, эсвэл орц хэтрүүлэлт үү? Шинжилж өг."
+                                "Өнөөдрийн 15,000₮-ийн сүүний зөрүү юунаас болсон
+                                байж болох вэ? Орц, бүртгэлийг шалгаж өг."
                               </p>
                             </div>
                             <div className="bg-zinc-950 border border-zinc-800 p-3 rounded-xl">
@@ -3479,9 +3666,9 @@ function Home() {
                                 Жишээ асуулт 2:
                               </p>
                               <p className="text-sm text-white font-mono">
-                                "Сүү, Кофе хоёр зэрэгцээд дутсан байна. ПОС дээр
-                                бэлэн мөнгөөр зараагүй нуусан хулгай байх
-                                магадлалтай юу?"
+                                "Сүү, Кофе хоёр зэрэгцээд дутсан байна. Бүртгээгүй
+                                борлуулалт эсвэл худалдан авалт байна уу? Z тайлантай
+                                тулгаж шалгая."
                               </p>
                             </div>
                           </div>
@@ -3549,16 +3736,14 @@ function Home() {
                             </p>
                             <div className="bg-rose-500/5 border-l-2 border-rose-500 p-2.5 text-sm text-rose-300/90 rounded-r-lg flex flex-col gap-1.5">
                               <span>
-                                <strong>Авах арга хэмжээ:</strong> Энэ бол
-                                бариста үйлчлүүлэгчээс бэлэн мөнгө аваад ПОС-д
-                                шивэлгүй кофе хийж өгсөн хамгийн ноцтой үйлдэл
-                                юм.
+                                <strong>Авах арга хэмжээ:</strong> Бүртгээгүй
+                                борлуулалт байж болзошгүй. Өдрийн Z тайлан болон ПОС-ын
+                                борлуулалтыг системийн борлуулалттай тулгаж шалгана уу.
                               </span>
                               <span>
                                 Агуулахын Тооллого цэсний "Үйл ажиллагааны
-                                Хяналтын Лог" хэсгээс тооллого дутсан яг тэр цаг
-                                мөчийг шүүж, хяналтын камертай тулгаж
-                                шалгана уу.
+                                Хяналтын Лог" хэсгээс зөрүү гарсан цагийг шүүж,
+                                дараагийн хаалтад дахин тоолно уу.
                               </span>
                             </div>
                           </div>
@@ -3570,7 +3755,7 @@ function Home() {
                                 <AlertTriangle className="h-5 w-5 text-amber-400" />
                               </div>
                               <h4 className="font-bold text-amber-400 text-sm">
-                                4. Физик хулгай эсвэл Том асгаралт
+                                4. Том асгаралт эсвэл бүртгээгүй хэрэглээ
                               </h4>
                             </div>
                             <p className="text-sm text-zinc-400 mb-2">
@@ -3578,10 +3763,10 @@ function Home() {
                               (12л), эсвэл 1 бүтэн уут кофе гэнэт алга болох.
                             </p>
                             <div className="bg-amber-500/5 border-l-2 border-amber-500 p-2.5 text-sm text-amber-300/90 rounded-r-lg">
-                              <strong>Авах арга хэмжээ:</strong> Хэрэв Kiosk
-                              дээр зурагтай "Хаягдал" бүртгэгдээгүй байвал
-                              тухайн ээлжийн ажилтнаас шууд тайлбар нэхэж,
-                              хариуцлага тооцох шаардлагатай.
+                              <strong>Авах арга хэмжээ:</strong> Kiosk дээр
+                              "Хаягдал" бүртгэгдээгүй бол дараагийн хаалтад дахин
+                              тоолж, асгарсан эсвэл бүртгээгүй худалдан авалт байвал
+                              Kiosk дээр нөхөж бүртгэнэ үү.
                             </div>
                           </div>
                         </div>
@@ -3692,7 +3877,7 @@ function Home() {
               }}
               clientId={activeClient}
               userPhone={userPhone}
-              initialPlan={checkoutInitialPlan}
+              initialPlan={upsellFeature ? "professional" : checkoutInitialPlan}
               initialCycle={checkoutInitialCycle}
               currentPlan={tenantInfo?.plan || "trial"}
               upsellFeature={upsellFeature}
@@ -3759,6 +3944,31 @@ function Home() {
           </div>
         </main>
       </div>
+      {editingLog && (
+        <LogEditModal
+          log={editingLog}
+          name={ingredients.find((i) => i.id === editingLog.ingredient_id)?.name || editingLog.non_food_item || "—"}
+          unit={ingredients.find((i) => i.id === editingLog.ingredient_id)?.unit || "ш"}
+          onClose={() => setEditingLog(null)}
+          onSaved={(saved, edits) => {
+            setInventoryLogs((prev) => prev.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)));
+            if (edits.length) {
+              setLogEdits((prev) => ({ ...prev, [saved.id]: [...edits, ...(prev[saved.id] || [])] }));
+            }
+          }}
+        />
+      )}
+      {errorToast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] w-[92%] max-w-md bg-zinc-900 border border-rose-500/30 text-rose-300 rounded-2xl p-3 shadow-2xl">
+          <p className="text-sm font-bold">{errorToast}</p>
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <ErrorActions text={errorToast} />
+            <button type="button" onClick={() => setErrorToast(null)} className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer">
+              Хаах
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

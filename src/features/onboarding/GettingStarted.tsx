@@ -4,13 +4,24 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import TabletSoloSetup from "@/features/onboarding/TabletSoloSetup";
 
-export type StartStep = "ingredients" | "recipe" | "count" | "tablet";
+export type StartStep = "ingredients" | "recipe" | "pos" | "staff" | "tablet" | "count" | "opex";
+
+type Flags = {
+  pricedIngredient: boolean | null;
+  hasProduct: boolean | null;
+  hasRecipe: boolean | null;
+  hasStaff: boolean | null;
+  tablet: boolean | null;
+  firstCount: boolean | null;
+  fixedCosts: boolean | null;
+};
 
 type Step = {
   key: StartStep;
   title: string;
   detail: string;
   done: boolean | null;
+  optional?: boolean;
 };
 
 async function exists(table: string, filter: (q: any) => any) {
@@ -24,14 +35,17 @@ async function exists(table: string, filter: (q: any) => any) {
 // Шинэ эзэнд эхний алхмуудыг харуулна. Зөвхөн уншина, юу ч бичихгүй.
 export default function GettingStarted({
   clientId,
+  pos,
   onOpenStep,
   onOpenIngredientImport,
 }: {
   clientId: string;
+  /** ПОС нэр холбох алхам: борлуулалт орсон эсэх, цэстэй холбогдоогүй нэрийн тоо (самбарын шар жагсаалттай ижил). */
+  pos: { hasSales: boolean; unmapped: number };
   onOpenStep: (step: StartStep) => void;
   onOpenIngredientImport: () => void;
 }) {
-  const [steps, setSteps] = useState<Step[] | null>(null);
+  const [flags, setFlags] = useState<Flags | null>(null);
   const [hidden, setHidden] = useState(false);
   const hideKey = `operlink_getting_started_hidden_${clientId}`;
 
@@ -43,59 +57,99 @@ export default function GettingStarted({
     }
     let cancelled = false;
     (async () => {
-      const [catalog, firstRecipe, firstCount, tablet] = await Promise.all([
-        exists("ingredients", (q) => q.eq("client_id", clientId)),
+      const [pricedIngredient, hasProduct, hasRecipe, hasStaff, tablet, firstCount, fixedCosts] = await Promise.all([
+        exists("ingredients", (q) => q.eq("client_id", clientId).gt("unit_price", 0)),
+        exists("products", (q) => q.eq("client_id", clientId)),
         exists("recipes", (q) => q.eq("client_id", clientId)),
-        exists("inventory_logs", (q) => q.eq("client_id", clientId).eq("type", "count")),
+        exists("profiles", (q) => q.eq("client_id", clientId).neq("role", "owner")),
         exists("kiosk_devices", (q) =>
           q.eq("client_id", clientId).eq("is_active", true).is("pairing_code", null),
         ),
+        exists("inventory_logs", (q) => q.eq("client_id", clientId).eq("type", "count")),
+        exists("fixed_opex", (q) => q.eq("client_id", clientId).eq("is_active", true)),
       ]);
       if (cancelled) return;
-      setSteps([
-        {
-          key: "ingredients",
-          title: "Түүхий эд нэмэх",
-          detail: "Нэр, нэгж, 1 нэгжийн үнээ оруулна. Дараагийн алхам үүн дээр тулна.",
-          done: catalog,
-        },
-        {
-          key: "recipe",
-          title: "Анхны жор",
-          detail: "Нэг цэсний орцыг тухайн нэгжээр нь бичнэ. Жишээ: сүү 200 мл.",
-          done: firstRecipe,
-        },
-        {
-          key: "count",
-          title: "Агуулахын тооллого",
-          detail: "Бодит үлдэгдлээ Агуулахын тооллого дээр бичнэ. Үүнгүйгээр зөрүү гарахгүй.",
-          done: firstCount,
-        },
-        {
-          key: "tablet",
-          title: "Таблет холбох",
-          detail: "Эхлээд өөрийн 4 оронтой PIN-ээ тавина. Дараа нь кодыг таблет дээр оруулна.",
-          done: tablet,
-        },
-      ]);
+      setFlags({ pricedIngredient, hasProduct, hasRecipe, hasStaff, tablet, firstCount, fixedCosts });
     })();
     return () => {
       cancelled = true;
     };
   }, [clientId, hideKey]);
 
-  if (hidden || !steps) return null;
-  if (steps.every((s) => s.done === true)) return null;
+  if (hidden || !flags) return null;
 
-  const next = steps.find((s) => s.done !== true);
+  const menuDone =
+    flags.hasProduct === null || flags.hasRecipe === null ? null : flags.hasProduct && flags.hasRecipe;
+  // Борлуулалт (ПОС импорт эсвэл Z тайлангаас гараар оруулсан) sales_logs-д хадгалагдана.
+  const noSales = !pos.hasSales;
+  const posDone = noSales ? false : pos.unmapped === 0;
+
+  const steps: Step[] = [
+    {
+      key: "ingredients",
+      title: "Түүхий эд нэмэх, үнэтэй нь",
+      detail: "Нэр, нэгж, 1 нэгжийн үнээ оруулна. Дараагийн алхам үүн дээр тулна.",
+      done: flags.pricedIngredient,
+    },
+    {
+      key: "recipe",
+      title: "Цэс ба жор",
+      detail: "Цэсээ нэмээд цэс бүрийн орцыг тухайн нэгжээр нь бичнэ. Жишээ: сүү 200 мл.",
+      done: menuDone,
+    },
+    {
+      key: "pos",
+      title: noSales ? "Борлуулалт оруулах, ПОС нэр холбох (заавал биш)" : "Борлуулалт оруулах, ПОС нэр холбох",
+      detail: noSales
+        ? "Одоогоор борлуулалт алга. Борлуулалтаа ПОС-оос импортлох эсвэл Z тайлангаас гараар оруулсны дараа нэрс цэстэй холбогдсон эсэхийг шалгана. Борлуулалт орох хүртэл энэ алхам заавал биш."
+        : pos.unmapped > 0
+          ? `${pos.unmapped} нэр цэстэй холбогдоогүй байна. «Менюний үнэ» хэсгийн шар жагсаалтаас холбоно.`
+          : "Борлуулалт орсон, бүх нэр цэстэй холбогдсон.",
+      done: posDone,
+      optional: noSales,
+    },
+    {
+      key: "staff",
+      title: "Ажилтан нэмэх",
+      detail: "Ажилтнаа нэр, үүрэг, PIN-тэй нь нэмнэ. Тэд таблет дээр өөрийн PIN-ээр ээлжиндээ орно.",
+      done: flags.hasStaff,
+    },
+    {
+      key: "tablet",
+      title: "Таблет холбох",
+      detail: "Эхлээд өөрийн 4 оронтой PIN-ээ тавина. Дараа нь кодыг таблет дээр оруулна.",
+      done: flags.tablet,
+    },
+    {
+      key: "count",
+      title: "Анхны тооллого",
+      detail: "Бодит үлдэгдлээ Агуулахын тооллого дээр бичнэ. Үүнгүйгээр зөрүү гарахгүй.",
+      done: flags.firstCount,
+    },
+    {
+      key: "opex",
+      title: "Тогтмол зардал (заавал биш)",
+      detail: "Түрээс, цалин зэрэг сар бүрийн тогтмол зардлаа Тохиргоо хэсэгт нэмнэ.",
+      done: flags.fixedCosts,
+      optional: true,
+    },
+  ];
+
+  const required = steps.filter((s) => !s.optional);
+  if (required.every((s) => s.done === true)) return null;
+
+  const doneCount = steps.filter((s) => s.done === true).length;
+  const next = steps.find((s) => !s.optional && s.done !== true);
 
   return (
     <div className="mb-4 rounded-2xl border border-zinc-800 bg-zinc-900 p-4 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-sm font-black text-white">Эхлэх алхмууд</p>
+          <p className="text-sm font-black text-white">
+            Эхлэх алхмууд <span className="ml-1 text-zinc-300 font-mono">{doneCount} / {steps.length}</span>
+          </p>
           <p className="text-xs text-zinc-400 mt-0.5">
-            Эхлээд түүхий эд, дараа нь жор, дараа нь тооллого. Дараа нь самбар бодит тоо харуулна.
+            Дарааллаар нь хийвэл самбар бодит тоо харуулна. Заавал хийх алхмууд дуусмагц энэ хэсэг өөрөө алга болно.
           </p>
         </div>
         <button
@@ -106,7 +160,7 @@ export default function GettingStarted({
           }}
           className="text-xs font-bold text-zinc-400 hover:text-white shrink-0"
         >
-          Нуух
+          Дараа нь
         </button>
       </div>
       <ol className="space-y-2">

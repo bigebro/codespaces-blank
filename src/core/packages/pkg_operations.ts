@@ -1,6 +1,9 @@
 // src/core/packages/pkg_operations.ts
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateStaffPayroll, compileWorkerFraudMatrix } from "@/core/synapses/workforce.synapse";
+import { applyCountPick, gradeIngredient } from "@/lib/analytics";
+import { ubDay } from "@/lib/ubDate";
+import { addWasteLog, emptyWasteBuckets, wasteLoggedTotal } from "@/lib/shiftCycle";
 
 export async function getFraudAndLeakagePackage(
   clientId: string,
@@ -70,57 +73,114 @@ export async function getFraudAndLeakagePackage(
     });
   });
 
-  // 4. Далд хулгай (Unexplained Waste) болон Татварын актыг (Waste Act Items) бодитоор бодох
+  // 4. Тайлбаргүй зөрүүг зөвхөн бодит эхлэл ба төгсгөлийн тооллоготой үед гаргана.
+  // Самбарын selectCountBounds / gradeIngredient-той адил. Тооллого дутуу бол current_stock-оор бүү нөх.
+  const startDay = ubDay(start);
+  const endDay = ubDay(end);
+  const historyFrom = new Date(new Date(start).getTime() - 180 * 86400000).toISOString();
+  const afterLimit = new Date(new Date(end).getTime() + 45 * 86400000).toISOString();
+  const { data: countHistory } = await supabaseAdmin
+    .from("inventory_logs")
+    .select("id, date, ingredient_id, quantity, count_method")
+    .eq("client_id", clientId)
+    .eq("type", "count")
+    .gte("date", historyFrom)
+    .lte("date", afterLimit);
+
+  const countsByIngredient = new Map<string, Array<{ date: string; qty: number; id?: string; method?: string | null }>>();
+  for (const row of countHistory || []) {
+    if (!row.ingredient_id || !row.date) continue;
+    const list = countsByIngredient.get(row.ingredient_id) || [];
+    list.push({
+      date: row.date,
+      qty: Number(row.quantity) || 0,
+      id: row.id,
+      method: row.count_method || null,
+    });
+    countsByIngredient.set(row.ingredient_id, list);
+  }
+
   let totalUnexplainedWasteMNT = 0;
   const wasteAuditItems: any[] = [];
+  const missingItems: Array<{ ingredient_id: string; name: string; unit: string; status: string; reason: string }> = [];
 
   (ingredients || []).forEach((ing) => {
     const theoUsage = theoUsageMap.get(ing.id) || 0;
     const unitPrice = Number(ing.unit_price) || 0;
-
-    // Тухайн барааны бүртгэгдсэн бүх хаягдал (spoilage, staff_meal, testing, other)
     const ingLogs = (logs || []).filter((l) => l.ingredient_id === ing.id);
-    const knownWasteQty = ingLogs
-      .filter((l) => ["spoilage", "staff_meal", "testing", "other"].includes(l.type))
-      .reduce((sum, l) => sum + Math.abs(Number(l.quantity) || 0), 0);
 
-    // Татан авалт
-    const purchasedQty = ingLogs
+    const buckets = emptyWasteBuckets();
+    for (const log of ingLogs) addWasteLog(buckets, log, ing.id);
+    const knownWasteQty = wasteLoggedTotal(buckets);
+
+    const purchaseRows = ingLogs
       .filter((l) => l.type === "purchase")
-      .reduce((sum, l) => sum + Math.abs(Number(l.quantity) || 0), 0);
+      .map((l) => ({
+        id: l.id,
+        qty: Math.abs(Number(l.quantity) || 0),
+        cost: Math.abs(Number(l.total_cost) || 0),
+        date: l.date,
+        notes: l.notes || "",
+      }));
+    const purchasedQty = purchaseRows.reduce((sum, row) => sum + row.qty, 0);
+    const history = countsByIngredient.get(ing.id) || [];
+    const inPlay = theoUsage > 0 || purchasedQty > 0 || knownWasteQty > 0 || history.some((row) => ubDay(row.date) <= endDay);
 
-    // Тооллогын түүх (Start ба End тооллого)
-    const countLogs = ingLogs
-      .filter((l) => l.type === "count")
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    const item: any = {
+      id: ing.id,
+      name: ing.name,
+      unit: ing.unit,
+      purchased: purchasedQty,
+      theoretical: theoUsage,
+      purchase_value: purchaseRows.reduce((sum, row) => sum + row.cost, 0),
+      purchases: purchaseRows,
+      purchases_after: [],
+      in_period_log: ingLogs.length > 0 || theoUsage > 0,
+      future_log_id: ingLogs.find((l) => l.date && new Date(l.date).getTime() > Date.now() + 5 * 60 * 1000)?.id || null,
+      no_price: purchaseRows.some((row) => row.qty > 0 && !(row.cost > 0)),
+      has_start: false,
+      has_end: false,
+      partial: false,
+    };
+    applyCountPick(item, history, startDay, endDay, afterLimit);
+    const grade = gradeIngredient(item, startDay, endDay, unitPrice);
+    const realBounds = Boolean(item.has_start && item.has_end && !item.partial);
 
-    const startStock = countLogs.length > 0 ? Number(countLogs[0].quantity) : Number(ing.current_stock) || 0;
-    const endStock = countLogs.length > 1 ? Number(countLogs[countLogs.length - 1].quantity) : (countLogs.length === 1 ? Number(countLogs[0].quantity) : Number(ing.current_stock) || 0);
+    if (!realBounds) {
+      if (inPlay || grade) {
+        missingItems.push({
+          ingredient_id: ing.id,
+          name: ing.name,
+          unit: ing.unit || "",
+          status: "Мэдээлэл дутуу",
+          reason: (grade?.reasons || []).filter(Boolean).join(". ") || "Эхлэх ба төгсгөлийн тооллого алга",
+        });
+      }
+      return;
+    }
 
-    const actualUsage = Math.max(0, startStock + purchasedQty - endStock);
-    const rawGap = actualUsage - theoUsage;
+    const actual = Number(item.start) + purchasedQty - Number(item.end);
+    const rawGap = actual - theoUsage;
     const unexplainedGap = Math.max(0, rawGap - knownWasteQty);
     const unexplainedCost = Math.round(unexplainedGap * unitPrice);
-
-    if (unexplainedCost > 0) {
+    // Самбар тайлбаргүй мөнгийг зөвхөн баталгаажсан мөрөөс авна.
+    if (grade?.status === "Verified" && unexplainedCost > 0) {
       totalUnexplainedWasteMNT += unexplainedCost;
     }
 
-    // Ил хаягдал болон далд хорогдлыг Татварын актад оруулах (ТЕХ 14-р зүйл)
-    if (knownWasteQty > 0 || unexplainedGap > 0) {
+    if (knownWasteQty > 0 || (grade?.status === "Verified" && unexplainedGap > 0.05 && unexplainedCost > 10)) {
       wasteAuditItems.push({
         name: ing.name,
         unit: ing.unit,
         theo_usage: Math.round(theoUsage * 10) / 10,
-        actual_usage: Math.round(actualUsage * 10) / 10,
+        actual_usage: Math.round(actual * 10) / 10,
         logged_waste_qty: Math.round(knownWasteQty * 10) / 10,
         logged_waste_amount: Math.round(knownWasteQty * unitPrice),
-        unexplained_qty: Math.round(unexplainedGap * 10) / 10,
-        unexplained_amount: Math.round(unexplainedGap * unitPrice),
-        // Бүртгэгдсэн хаягдал, тайлбаргүй зөрүүг нэг тоо болгон үл нэмнэ.
-        gap_qty: Math.round(unexplainedGap * 10) / 10,
-        loss_amount: Math.round(unexplainedGap * unitPrice),
-        cause: knownWasteQty > 0 && unexplainedGap > 0
+        unexplained_qty: grade?.status === "Verified" ? Math.round(unexplainedGap * 10) / 10 : null,
+        unexplained_amount: grade?.status === "Verified" ? unexplainedCost : null,
+        gap_qty: grade?.status === "Verified" ? Math.round(unexplainedGap * 10) / 10 : null,
+        loss_amount: grade?.status === "Verified" ? unexplainedCost : null,
+        cause: knownWasteQty > 0 && unexplainedGap > 0 && grade?.status === "Verified"
           ? "Бүртгэгдсэн хаягдал болон тайлбаргүй зөрүү тусдаа"
           : knownWasteQty > 0
             ? "Бүртгэгдсэн хаягдал"
@@ -136,11 +196,16 @@ export async function getFraudAndLeakagePackage(
 
   return {
     totalLoggedWaste,
-    totalUnexplainedWaste: totalUnexplainedWasteMNT, // 100% бодитоор бодогдож гарна
+    totalUnexplainedWaste: totalUnexplainedWasteMNT,
     topWasters,
     crossShiftIncidents: fraudMatrix,
     logged_spoilage_items,
-    waste_act_items: wasteAuditItems, // 100% татварын акт үүснэ
+    waste_act_items: wasteAuditItems,
+    missing_items: missingItems,
+    data_missing: missingItems.length > 0,
+    missing_note: missingItems.length
+      ? "Мэдээлэл дутуу бараанд тайлбаргүй мөнгө байхгүй. Тооллого дутуу тул зөрүүг бүү тооц."
+      : null,
     abc_summary: {
       total_items: (ingredients || []).length,
       counted_in_last_30_days: countedItems,
@@ -346,4 +411,40 @@ export async function getOpeningCounts(clientId: string, asOfDate?: string) {
     openingDate: latest.get(i.id)?.date ?? null,
     currentStock: Number(i.current_stock) || 0,
   }));
+}
+/** Хугацааны татан авалтын мөрүүд (Import табын «татан авалт»-тай ижил: inventory_logs type=purchase). */
+export async function getPurchases(clientId: string, startIso?: string, endIso?: string) {
+  const id = clientId.trim();
+  let q = supabaseAdmin
+    .from("inventory_logs")
+    .select("ingredient_id, non_food_item, quantity, total_cost, date, payment_method")
+    .eq("client_id", id)
+    .eq("type", "purchase")
+    .order("date", { ascending: true })
+    .limit(200);
+  if (startIso) q = q.gte("date", startIso);
+  if (endIso) q = q.lte("date", endIso);
+  const { data: rows, error } = await q;
+  if (error) throw new Error(error.message);
+  const ids = Array.from(new Set((rows || []).map((r) => r.ingredient_id).filter(Boolean)));
+  const names = new Map<string, { name: string; unit: string }>();
+  if (ids.length > 0) {
+    const { data: ings, error: ingError } = await supabaseAdmin.from("ingredients").select("id, name, unit").in("id", ids);
+    if (ingError) throw new Error(ingError.message);
+    for (const i of ings || []) names.set(i.id, { name: i.name, unit: i.unit });
+  }
+  const lines = (rows || []).map((r) => {
+    const ing = r.ingredient_id ? names.get(r.ingredient_id) : undefined;
+    return {
+      item: ing?.name || r.non_food_item || "—",
+      unit: ing?.unit || null,
+      quantity: Number(r.quantity) || 0,
+      totalCost: Number(r.total_cost) || 0,
+      date: r.date,
+      paymentMethod: r.payment_method || null,
+      nonFood: !r.ingredient_id,
+    };
+  });
+  const totalCost = lines.reduce((sum, l) => sum + l.totalCost, 0);
+  return { count: lines.length, totalCost, lines };
 }

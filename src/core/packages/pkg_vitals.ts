@@ -3,7 +3,6 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
 export interface BusinessVitals {
   monthToDateRevenue: number;
-  estimatedNetProfit: number;
   totalLoggedWasteMNT: number;
   currentCashBalance: number;
   currentBankBalance: number;
@@ -60,12 +59,8 @@ export async function getVitals(clientId: string): Promise<BusinessVitals> {
     0
   );
 
-  // High-speed deterministic baseline estimate (average healthy F&B net margin: ~15%)
-  const estNetProfit = Math.round(mtdRevenue * 0.15);
-
   return {
     monthToDateRevenue: Math.round(mtdRevenue),
-    estimatedNetProfit: estNetProfit,
     totalLoggedWasteMNT: Math.round(mtdWaste),
     currentCashBalance: Number(settings?.initial_cash) || 0,
     currentBankBalance: Number(settings?.initial_bank) || 0,

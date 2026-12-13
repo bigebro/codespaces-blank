@@ -35,6 +35,14 @@ function cleanString(str: string) {
     .trim();
 }
 
+async function ownerAuthHeaders() {
+  const { data } = await supabase.auth.getSession();
+  return {
+    Authorization: `Bearer ${data.session?.access_token || ""}`,
+    "Content-Type": "application/json",
+  };
+}
+
 
 // 4. ОРОХ ӨГӨГДЛИЙН ГЭРЭЭ (PROPS):
 interface FinanceTabProps {
@@ -112,6 +120,20 @@ export default function FinanceTab({
     // Одоогийн долоо хоногийн төгсгөл өнөөдрөөр хязгаарлагдана.
     const end = sunday > todayUb ? todayUb : sunday;
     setRangeMode("week");
+    setStartDate(start);
+    setEndDate(end);
+    fetchDatabaseData(activeClient, start, end);
+  };
+
+  // Жил: 01-01 – 12-31 бүтэн он. Одоогийн жилийг үргэлж оруулна.
+  const availableYears = Array.from(
+    new Set([todayUb.slice(0, 4), ...availableMonths.map((ym) => ym.slice(0, 4))]),
+  ).sort().reverse();
+
+  const goYear = (year: string) => {
+    const start = `${year}-01-01`;
+    const end = `${year}-12-31`;
+    setRangeMode("year");
     setStartDate(start);
     setEndDate(end);
     fetchDatabaseData(activeClient, start, end);
@@ -489,7 +511,7 @@ export default function FinanceTab({
             >
               {rangeMode !== "month" && (
                 <option value="" disabled className="bg-zinc-950 text-zinc-500">
-                  Сар
+                  —
                 </option>
               )}
               {availableMonths.map((ym) => {
@@ -506,16 +528,52 @@ export default function FinanceTab({
               })}
             </select>
 
+            <select
+              value={rangeMode === "year" ? startDate.substring(0, 4) : ""}
+              onChange={(e) => goYear(e.target.value)}
+              aria-label="Жил"
+              className="bg-zinc-950 border border-zinc-800 text-zinc-200 font-black text-sm rounded-xl px-3 py-2 outline-none cursor-pointer"
+            >
+              {rangeMode !== "year" && (
+                <option value="" disabled className="bg-zinc-950 text-zinc-500">
+                  —
+                </option>
+              )}
+              {availableYears.map((y) => (
+                <option key={y} value={y} className="bg-zinc-950 text-white font-bold">
+                  {y} он
+                </option>
+              ))}
+            </select>
+
+            <span className="text-xs font-bold text-zinc-300 font-mono whitespace-nowrap px-1" aria-live="polite">
+              Хугацаа: {startDate || "—"} – {endDate || "—"}
+            </span>
+
             <button
-                      onClick={() => {
-            if (tenantInfo?.plan === "starter") {
-               setUpsellFeature?.("E-Tax СТ-2 татварын тайлан экспортлох");
-              setShowCheckoutModal?.(true);
-              return;
-            }
-              exportAuditExcel(liveAnalytics, activeClient, startDate, endDate);
-              setEtaxNotice("E-Tax файл татагдлаа");
-              setTimeout(() => setEtaxNotice(null), 4000);
+                      onClick={async () => {
+              try {
+                const res = await fetch("/api/finance/etax", {
+                  method: "POST",
+                  headers: await ownerAuthHeaders(),
+                });
+                const json = await res.json().catch(() => ({}));
+                if (json?.code === "starter_upgrade") {
+                  setEtaxNotice(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                  setUpsellFeature?.("E-Tax СТ-2 татварын тайлан экспортлох");
+                  setShowCheckoutModal?.(true);
+                  return;
+                }
+                if (!res.ok || json.ok === false) {
+                  setEtaxNotice(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                  return;
+                }
+                exportAuditExcel(liveAnalytics, activeClient, startDate, endDate);
+                setEtaxNotice("E-Tax файл татагдлаа");
+                setTimeout(() => setEtaxNotice(null), 4000);
+              } catch {
+                setEtaxNotice("Мэдээлэл дутуу");
+              }
             }}
               className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-4 py-2 rounded-xl text-xs transition flex items-center gap-1.5 shadow-md active:scale-95 shrink-0"
             >
@@ -623,10 +681,15 @@ export default function FinanceTab({
               ) : (
                 <p className="text-2xl sm:text-3xl font-black text-white font-mono animate-in fade-in duration-150">
                   {Math.round(
-                    liveAnalytics.financial_ladder?.actual_cogs || 0,
+                    liveAnalytics.financial_ladder?.est_cogs || 0,
                   ).toLocaleString()}{" "}
                   ₮
                 </p>
+              )}
+              {showMoney && unverifiedTheo > 0 && (
+                <span className="text-[11px] text-amber-200 block font-semibold">
+                  Баталгаажаагүй, жороор тооцсон
+                </span>
               )}
               <span className="text-xs text-zinc-400 mt-2 block">
                 Онолын өртөг, зөвхөн баталгаажсан бараа:{" "}
@@ -805,12 +868,14 @@ export default function FinanceTab({
                   </span>
                   <span className="text-xs text-zinc-500">
                     Түрээс, Цалин, Хүнсний бус, Ажилчдын хоол, Туршилт
+                    {liveAnalytics?.financial_ladder?.fixed_cost_label
+                      ? ` · Тогтмол зардал, элэгдэл (${liveAnalytics.financial_ladder.fixed_cost_label})`
+                      : ""}
                   </span>
                 </div>
                 <span className="font-bold text-zinc-300 font-mono">
-                  -
                   {liveAnalytics
-                    ? `${Math.round(liveAnalytics.financial_ladder?.opex || 0).toLocaleString()} ₮`
+                    ? `${Math.round(liveAnalytics.financial_ladder?.opex || 0) > 0 ? "-" : ""}${Math.round(liveAnalytics.financial_ladder?.opex || 0).toLocaleString()} ₮`
                     : ""}
                 </span>
               </div>
@@ -822,6 +887,17 @@ export default function FinanceTab({
                 <span className="font-bold text-white font-mono">
                   {liveAnalytics
                     ? `${Math.round(liveAnalytics.financial_ladder?.ebit || 0).toLocaleString()} ₮`
+                    : ""}
+                </span>
+              </div>
+
+              <div className="flex justify-between pt-3">
+                <span className="text-zinc-400">
+                  Татвар ({liveAnalytics?.tax_summary?.active_tax_pct ?? 1}%)
+                </span>
+                <span className="font-bold text-zinc-300 font-mono">
+                  {liveAnalytics
+                    ? `${Math.round(liveAnalytics.tax_summary?.active_tax_amount || 0) > 0 ? "-" : ""}${Math.round(liveAnalytics.tax_summary?.active_tax_amount || 0).toLocaleString()} ₮`
                     : ""}
                 </span>
               </div>
@@ -1138,11 +1214,6 @@ export default function FinanceTab({
                                     currentEditingPrice <= marginItem.cost_price || loading
                                   }
                                   onClick={async () => {
-                                      if (tenantInfo?.plan === "starter") {
-                                         setUpsellFeature?.("Маржин хамгаалагч (Үнэ автоматаар тохируулах)");
-                                        setShowCheckoutModal?.(true);
-                                        return;
-                                }
                                     const targetProd = productsList.find(
                                       (p) =>
                                         cleanString(p.name).toLowerCase() ===
@@ -1160,24 +1231,30 @@ export default function FinanceTab({
                                       return;
 
                                     setLoading(true);
-                                    const { error } = await supabase
-                                      .from("products")
-                                      .update({
-                                        selling_price: currentEditingPrice,
-                                      })
-                                      .eq("id", targetProd.id);
-
-                                    if (error) {
-                                      alert(
-                                        "Үнэ шинэчлэхэд алдаа: " +
-                                          error.message,
-                                      );
-                                    } else {
+                                    try {
+                                      const res = await fetch("/api/finance/margin-price", {
+                                        method: "POST",
+                                        headers: await ownerAuthHeaders(),
+                                        body: JSON.stringify({
+                                          productId: targetProd.id,
+                                          sellingPrice: currentEditingPrice,
+                                        }),
+                                      });
+                                      const json = await res.json().catch(() => ({}));
+                                      if (json?.code === "starter_upgrade") {
+                                        alert(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                                        setUpsellFeature?.("Маржин хамгаалагч (Үнэ автоматаар тохируулах)");
+                                        setShowCheckoutModal?.(true);
+                                        return;
+                                      }
+                                      if (!res.ok || json.ok === false) {
+                                        alert(typeof json.message === "string" ? json.message : "Мэдээлэл дутуу");
+                                        return;
+                                      }
                                       alert(
                                         ` "${targetProd.name}"-ийн зарах үнэ ${currentEditingPrice.toLocaleString()} ₮ болж шинэчлэгдлээ!`,
                                       );
 
-                                      // Санах ойноос устгах
                                       setCustomMarginPrices((prev) => {
                                         const newObj = { ...prev };
                                         delete newObj[marginItem.product_name];
@@ -1190,8 +1267,11 @@ export default function FinanceTab({
                                         endDate,
                                         true,
                                       );
+                                    } catch {
+                                      alert("Мэдээлэл дутуу");
+                                    } finally {
+                                      setLoading(false);
                                     }
-                                    setLoading(false);
                                   }}
                                   className="bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black px-3 py-1.5 rounded-lg text-xs transition shadow shrink-0"
                                 >

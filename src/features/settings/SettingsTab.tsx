@@ -383,6 +383,7 @@ export default function SettingsTab({
                       recipes={recipes}
                       activeClient={activeClient}
                       ingredients={ingredients}
+                      setIngredients={setIngredients}
                       productsList={productsList}
                       initialDraft={targetRecipeDraft}
                       onDraftCleared={() => setTargetRecipeDraft(null)}

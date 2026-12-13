@@ -15,6 +15,7 @@ import {
   Clock,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { ubDay } from "@/lib/ubDate";
 import Phase4Settings from "./Phase4Settings";
 import { ContactLinks } from "@/components/shared/ContactLinks";
 
@@ -89,7 +90,7 @@ export default function GeneralSettings({
   const [newAssetName, setNewAssetName] = useState("");
   const [newAssetCost, setNewAssetCost] = useState("");
   const [newAssetMonths, setNewAssetMonths] = useState("60");
-  const newAssetDate = new Date().toISOString().split("T")[0];
+  const [newAssetDate, setNewAssetDate] = useState(() => ubDay(new Date()));
   // KIOSK ТӨХӨӨРӨМЖ УДИРДАХ
   const [kioskDevices, setKioskDevices] = useState<any[]>([]);
   const [activePairingCode, setActivePairingCode] = useState<string | null>(null);
@@ -696,15 +697,16 @@ export default function GeneralSettings({
                 name: newAssetName.trim(),
                 initial_cost: parseFloat(newAssetCost) || 0,
                 useful_months: parseInt(newAssetMonths) || 60,
-                purchase_date: newAssetDate,
+                purchase_date: newAssetDate || ubDay(new Date()),
               },
             ]);
             setNewAssetName("");
+            setNewAssetDate(ubDay(new Date()));
             setNewAssetCost("");
             fetchData();
             setLoading(false);
           }}
-          className="grid grid-cols-1 sm:grid-cols-5 gap-2 mb-6"
+          className="grid grid-cols-1 sm:grid-cols-6 gap-2 mb-6"
         >
           <input
             type="text"
@@ -729,6 +731,17 @@ export default function GeneralSettings({
             placeholder="Ашиглах сар (Жнь: 60)"
             className="bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-sm text-white font-bold"
           />
+          <label className="flex flex-col gap-1 text-xs text-zinc-400">
+            Худалдаж авсан огноо
+            <input
+              type="date"
+              required
+              value={newAssetDate}
+              max={ubDay(new Date())}
+              onChange={(e) => setNewAssetDate(e.target.value)}
+              className="bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-sm text-white font-bold"
+            />
+          </label>
           <button
             type="submit"
             className="bg-white hover:bg-zinc-200 text-zinc-950 font-bold py-2 rounded-xl text-sm"
@@ -743,6 +756,7 @@ export default function GeneralSettings({
               <tr className="text-zinc-400 border-b border-zinc-800">
                 <th className="pb-2">Хөрөнгийн нэр</th>
                 <th className="pb-2 text-right">Анхны өртөг</th>
+                <th className="pb-2 text-center">Худалдаж авсан огноо</th>
                 <th className="pb-2 text-center">Ашиглах сар</th>
                 <th className="pb-2 text-right">Сарын элэгдэл</th>
                 <th className="pb-2 text-right">Үйлдэл</th>
@@ -752,7 +766,7 @@ export default function GeneralSettings({
               {fixedAssets.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={6}
                     className="py-6 text-center text-zinc-500 italic"
                   >
                     Бүртгэлтэй үндсэн хөрөнгө байхгүй байна.
@@ -770,6 +784,9 @@ export default function GeneralSettings({
                       </td>
                       <td className="py-2.5 text-right text-zinc-300">
                         {cost.toLocaleString()} ₮
+                      </td>
+                      <td className="py-2.5 text-center text-zinc-400 font-mono">
+                        {fa.purchase_date ? String(fa.purchase_date).slice(0, 10) : "—"}
                       </td>
                       <td className="py-2.5 text-center text-zinc-400">
                         {months} сар ({(months / 12).toFixed(1)} жил)

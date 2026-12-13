@@ -105,6 +105,8 @@ export function stripAllItemBoardTotals(modelText: string): string {
       if (/баталгаажсан барааны/.test(t)) return false;
       if (/^орлого\s*:/.test(t)) return false;
       if (/өртөг \(баталгаажсан/.test(t)) return false;
+      if (/өртөг \(ашгийн тооцоонд/.test(t)) return false;
+      if (/^бохир ашиг\s*:/.test(t)) return false;
       if (/бараа тус бүрийн тоо/.test(t)) return false;
       if (/худалдан авалтын үнийн дүнгийн хувь/.test(t)) return false;
       return true;
@@ -119,6 +121,34 @@ function mnt(value: unknown) {
   return Number.isFinite(n) ? `${Math.round(n).toLocaleString("en-US")} ₮` : "—";
 }
 
+/** Ашгийн картуудтай ижил өртөг (est_cogs). Зөвхөн баталгаажсан 0 ₮-ийг өртөг гэж харуулахгүй. */
+export function cogsFactLine(fin: any): string {
+  const est = Number(fin?.est_cogs) || 0;
+  const actual = Number(fin?.actual_cogs) || 0;
+  if (est - actual > 0.5) {
+    return `Өртөг (ашгийн тооцоонд ашигладаг, баталгаажаагүй, жороор тооцсон): ${mnt(est)}`;
+  }
+  return `Өртөг (ашгийн тооцоонд ашигладаг): ${mnt(est)}`;
+}
+
+/** Санхүүгийн табтай ижил ашиг (financial_ladder). Баталгаажаагүй бараа орсон бол тооцоо гэж тэмдэглэнэ. */
+export function profitFactLine(fin: any): string {
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : null);
+  const est = Number(fin?.est_cogs) || 0;
+  const actual = Number(fin?.actual_cogs) || 0;
+  const tag = est - actual > 0.5 ? " (тооцоо, баталгаажаагүй бараа орсон)" : "";
+  const gross = n(fin?.gross_profit);
+  const net = n(fin?.net_profit);
+  if (gross == null || net == null) return "Цэвэр ашиг: —";
+  const scaleTag = fin?.fixed_cost_label ? ` (тогтмол зардал, элэгдэл: ${fin.fixed_cost_label})` : "";
+  const ebit = n(fin?.ebit);
+  const tax = n(fin?.tax);
+  const taxPct = n(fin?.tax_pct);
+  const ebitPart = ebit != null ? `; Татварын өмнөх ашиг: ${mnt(ebit)}` : "";
+  const taxPart = tax != null ? `; Татвар${taxPct != null ? ` (${taxPct}%)` : ""}: ${mnt(tax)}` : "";
+  return `Бохир ашиг: ${mnt(gross)}${tag}; OPEX: ${mnt(fin?.opex)}${scaleTag}${ebitPart}${taxPart}; Цэвэр ашиг (татварын дараа, санхүүгийн табтай ижил): ${mnt(net)}${tag}`;
+}
+
 /** Хугацааны баталгаажсан нийт дүн + барааны мөр. Шар мөрийг нийт дүнгээс 0 гэж үзэхгүй. */
 export function renderOverviewFactsBlock(data: any, label: string): string {
   const fin = data?.financial_ladder || {};
@@ -131,7 +161,8 @@ export function renderOverviewFactsBlock(data: any, label: string): string {
   const lines = [
     `Самбарын тоо (${label}, Asia/Ulaanbaatar)`,
     `Орлого: ${mnt(fin.revenue)}`,
-    `Өртөг (баталгаажсан барааны бодит): ${mnt(fin.actual_cogs)}; онолын өртөг: ${mnt(fin.theo_cogs)}`,
+    cogsFactLine(fin),
+    profitFactLine(fin),
     `Баталгаажсан барааны цэвэр зөрүү: ${mnt(fin.verified_gap)}`,
     `Баталгаажсан барааны хаягдлын алдагдал (шар болон дутуу мөр ороогүй, төгрөг): ${Number.isFinite(waste) ? mnt(waste) : "—"}`,
     `Баталгаажсан барааны тайлбаргүй зөрүү (шар болон дутуу мөр ороогүй, төгрөг): ${Number.isFinite(unexplained) ? mnt(unexplained) : "—"}`,
@@ -239,4 +270,32 @@ export function stripContradictingNumberLines(
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+const INTERNAL_MARKERS = [
+  "Самбарын тоо",
+  "Энэ жагсаалтаас тоол",
+  "Статусыг битгий өөрчил",
+  "INTERNAL DASHBOARD CONTEXT",
+  "самбарын картай ижил",
+];
+
+function leakKey(line: string) {
+  return line.replace(/^\s*(?:[-*•]|\d+[\\]?\.)\s*/, "").replace(/\s+/g, " ").trim();
+}
+
+/** Загвар дотоод контекстийн блокыг хуулж бичвэл тэр мөрүүдийг хасна. Хоосон болвол богино орлох өгүүлбэр. */
+export function stripInternalContextLeak(modelText: string, officialText: string): string {
+  const officialLines = new Set(
+    String(officialText || "").split("\n").map(leakKey).filter((line) => line.length >= 12),
+  );
+  const kept = String(modelText || "")
+    .split("\n")
+    .filter((line) => {
+      if (INTERNAL_MARKERS.some((marker) => line.includes(marker))) return false;
+      const key = leakKey(line);
+      return !(key.length >= 12 && officialLines.has(key));
+    });
+  const out = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return out || "Энэ хугацааны хариултыг одоогоор бэлдэж чадсангүй. Асуултаа дахин илгээнэ үү.";
 }

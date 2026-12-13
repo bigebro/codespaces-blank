@@ -10,6 +10,7 @@ import {
   getRecipes,
   getMenu,
   getOpeningCounts,
+  getPurchases,
 } from "@/core/packages/pkg_operations";
 import { searchBusinessMemory } from "@/ai/memory/memory.service";
 import { createAlert } from "@/lib/alerts";
@@ -202,6 +203,10 @@ export async function executeAiTool(
         return { success: true, data: await getMenu(context.clientId) };
       }
 
+      case "action_get_purchases": {
+        return { success: true, data: await getPurchases(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate)) };
+      }
+
       case "action_get_opening_counts": {
         return { success: true, data: await getOpeningCounts(context.clientId, safe.asOfDate) };
       }
@@ -219,9 +224,9 @@ export async function executeAiTool(
         const alertRow = await createAlert({
           clientId: context.clientId,
           kind: "shift_plan",
-          title: "Дараа долоо хоногийн ээлж",
-          body: `Хөдөлмөрийн зардал ${plan.estimatedLaborCost.toLocaleString()}₮ / төсөв ${plan.laborBudget.toLocaleString()}₮`,
-          payload: { ...plan, taskName: "Батлагдсан ээлжийн хуваарь", role: "Бүх ажилтан" },
+          title: "Дараа долоо хоногийн ээлжийн ноорог санал",
+          body: `Энэ бол ноорог санал, бодит хуваарь биш. Батлахад ээлж үүсэхгүй, зөвхөн «Ээлжийн хуваарийн ноорог шалгах» даалгавар нэмэгдэнэ. Хөдөлмөрийн зардал ${plan.estimatedLaborCost.toLocaleString()}₮ / төсөв ${plan.laborBudget.toLocaleString()}₮`,
+          payload: { ...plan, taskName: "Ээлжийн хуваарийн ноорог шалгах (ээлж үүсээгүй)", role: "Бүх ажилтан" },
         });
         return {
           success: true,

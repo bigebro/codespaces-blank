@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import ErrorActions from "../../components/ErrorActions";
 
 export default function Phase4Settings({ activeClient }: { activeClient: string }) {
   const [limit, setLimit] = useState("");
@@ -76,7 +77,7 @@ export default function Phase4Settings({ activeClient }: { activeClient: string 
         Хадгалах
       </button>
       {notice ? <p className="text-sm text-zinc-200">{notice}</p> : null}
-      {error ? <p className="text-sm text-rose-300">{error}</p> : null}
+      {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
     </section>
   );
 }

@@ -6,7 +6,7 @@ import { GoogleGenerativeAI } from "@/lib/ai/genai";
 import { createClient } from "@supabase/supabase-js";
 import { saveBusinessRule } from "@/ai/memory/memory.service";
 import { routeAiRequest } from "@/ai/agents/router.agent";
-import { subscriptionBlockMessage } from "@/lib/subscription";
+import { starterUpgradeBlock, subscriptionBlockMessage } from "@/lib/subscription";
 import { AgentContext } from "@/types/agent.types";
 import { requireKioskWorker } from "@/lib/kioskAuth";
 import { convertToIngredientUnit } from "@/lib/units";
@@ -145,6 +145,17 @@ export async function POST(request: Request) {
 
     if (blocked && action !== "undo") {
       return NextResponse.json({ success: false, message: blocked }, { status: 402 });
+    }
+
+    if (action === "owner_chat_gate") {
+      const upgrade = await starterUpgradeBlock(clientId, "AI зөвлөх");
+      if (upgrade) {
+        return NextResponse.json(
+          { success: false, ok: false, code: "starter_upgrade", message: upgrade },
+          { status: 402 },
+        );
+      }
+      return NextResponse.json({ success: true, ok: true });
     }
 
     // src/app/api/kiosk-ai/route.ts доторх categorize хэсэг:
@@ -737,6 +748,13 @@ ${JSON.stringify(unmatched)}`;
 
 
    if (isOwner) {
+        const upgrade = await starterUpgradeBlock(clientId, "AI зөвлөх");
+        if (upgrade) {
+          return NextResponse.json(
+            { success: false, ok: false, code: "starter_upgrade", message: upgrade },
+            { status: 402 },
+          );
+        }
         // ХУРДАН ТАЙЛАНГИЙН ТУШААЛ (0.03 секундэд шууд хариулах, 0 токен зарцуулна)
         const isReportCommand =
           lower === "report" ||
@@ -757,6 +775,7 @@ ${JSON.stringify(unmatched)}`;
             `• **Бохир ашиг:** ${fin.gross_margin || "0%"}\n` +
             `• **OPEX зардал:** ${Math.round(fin.opex || 0).toLocaleString()} ₮\n` +
             `• **EBIT (Татварын өмнөх):** ${Math.round(fin.ebit || 0).toLocaleString()} ₮\n` +
+            `• **Татвар (${fin.tax_pct ?? 1}%):** ${Math.round(fin.tax || 0).toLocaleString()} ₮\n` +
             `• **ЦЭВЭР АШИГ:** ${Math.round(fin.net_profit || 0).toLocaleString()} ₮ *(${fin.net_margin || "0%"})*\n\n` +
             `**Бодит алдагдал (Waste):** ${Math.round(analyticsData.total_waste_loss || 0).toLocaleString()} ₮\n` +
             `**Бүтээмж:** ${analyticsData.efficiency || "0%"}\n\n` +

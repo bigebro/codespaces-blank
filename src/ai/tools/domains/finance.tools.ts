@@ -26,7 +26,7 @@ export const financeDefs: FunctionDeclaration[] = [
   {
     name: "skill_reconcile_cashflow",
     description:
-      "TRIGGER THIS WHEN the user asks about: 'бэлэн мөнгө' (cash), 'касс' (cash drawer), 'данс' (bank balance), 'таталт' (owner draws), or physical cash outflow/inflow reconciliation.",
+      "TRIGGER THIS WHEN the user asks about: 'мөнгөн гүйлгээ' / 'мөнгөний урсгал' (cash flow), 'бэлэн мөнгө' (cash), 'касс' (cash drawer), 'данс' (bank balance), 'таталт' (owner draws), or physical cash outflow/inflow reconciliation. estimate_notes are estimates. Say тооцоо for those lines. Never present them as recorded cash or bank.",
     parameters: {
       type: SchemaType.OBJECT,
       properties: {
@@ -66,6 +66,18 @@ export const financeDefs: FunctionDeclaration[] = [
     name: "action_get_menu",
     description: "CALL THIS for the menu: product name, category, and selling price. Never guess menu prices.",
     parameters: { type: SchemaType.OBJECT, properties: {} },
+  },
+  {
+    name: "action_get_purchases",
+    description: "CALL THIS when the user asks what was bought or purchased («юу худалдаж авсан», «худалдан авалт», «татан авалт»). Returns the period's purchase rows from the Import tab: item, quantity, unit, totalCost, date, paymentMethod, plus count and totalCost. List every row. If count is 0, say no purchases were entered for the period.",
+    parameters: {
+      type: SchemaType.OBJECT,
+      properties: {
+        startDate: { type: SchemaType.STRING, description: "Start date in YYYY-MM-DD" },
+        endDate: { type: SchemaType.STRING, description: "End date in YYYY-MM-DD" },
+      },
+      required: ["startDate", "endDate"],
+    },
   },
   {
     name: "action_get_opening_counts",

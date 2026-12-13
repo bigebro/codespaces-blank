@@ -210,7 +210,8 @@ export function gradeGuide(row: GradeGuideInput): GradeGuide {
   if (row.status === "Check" && gap != null && Math.abs(gap) > 0.05) {
     facts.push("Шар мөр тул энэ зөрүү Алдагдал, Илүүдэл, Тайлбаргүй зөрүүгийн нийт дүнд ороогүй.");
   }
-  if (v.unexplainedQty == null && v.eventUnexplainedQty != null && v.eventUnexplainedQty > 0.05) {
+  // Эхлэх ба эцсийн тоо хоёулаа байхгүй бол барааны тайлбаргүй зөрүүг харуулахгүй.
+  if (hasStart && hasEnd && v.unexplainedQty == null && v.eventUnexplainedQty != null && v.eventUnexplainedQty > 0.05) {
     const moneyBit = v.eventUnexplainedMoney != null
       ? ` / ${Math.round(v.eventUnexplainedMoney).toLocaleString("en-US")}₮`
       : "";

@@ -1,7 +1,9 @@
 // src/core/packages/pkg_finance.ts
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateDepreciation, calculatePnlLadder } from "@/core/synapses/pnl.synapse";
+import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { reconcileCashflow } from "@/core/synapses/cashflow.synapse";
+import { analyticsPeriod, rangeCostMultiplier } from "@/lib/ubDate";
 
 export async function getProfitabilityPackage(
   clientId: string,
@@ -45,7 +47,9 @@ export async function getProfitabilityPackage(
   ]);
 
   const totalRevenue = (sales || []).reduce((acc, s) => acc + (Number(s.total_revenue) || 0), 0);
-  const fixedOpexTotal = (fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0);
+  const costPeriod = analyticsPeriod(startDate, endDate);
+  const costMultiplier = rangeCostMultiplier(costPeriod.startDay, costPeriod.endDay).multiplier;
+  const fixedOpexTotal = Math.round((fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0) * costMultiplier);
 
   // Theoretical recipe cost
   let totalTheoCogs = 0;
@@ -85,7 +89,7 @@ export async function getProfitabilityPackage(
 
   const rawActualCogs = totalTheoCogs + totalLoggedSpoilage;
 
-  const pnl = calculatePnlLadder({
+  let pnl = calculatePnlLadder({
     totalRevenue,
     rawActualCogs,
     totalTheoCogs,
@@ -94,9 +98,41 @@ export async function getProfitabilityPackage(
     totalLoggedStaffMeal,
     totalLoggedOther,
     fixedOpexTotal,
-    depreciationTotal: totalMonthlyDepreciation,
+    depreciationTotal: Math.round(totalMonthlyDepreciation * costMultiplier),
     taxMode: settings?.tax_mode || "auto",
   });
+
+  // Самбарын санхүүгийн шатлалтай (financial_ladder) ижил тоо: AI болон Санхүү таб зөрөхгүй.
+  try {
+    const dash: any = await getCachedAnalytics(clientId, start, end);
+    const fin = dash?.financial_ladder;
+    const tax = dash?.tax_summary;
+    if (fin && tax) {
+      pnl = {
+        ...pnl,
+        revenue: Number(fin.revenue) || 0,
+        netRevenue: Number(fin.net_revenue) || 0,
+        actualCogs: Math.round(Number(fin.est_cogs) || 0),
+        theoCogs: Math.round((Number(fin.theo_cogs) || 0) + (Number(fin.unverified_theo) || 0)),
+        grossProfit: Number(fin.gross_profit) || 0,
+        grossMarginPct: parseFloat(String(fin.gross_margin)) || 0,
+        opex: Number(fin.opex) || 0,
+        depreciation: Number(fin.depreciation) || 0,
+        ebit: Number(fin.ebit) || 0,
+        netProfit: Number(fin.net_profit) || 0,
+        netMarginPct: parseFloat(String(fin.net_margin)) || 0,
+        taxSummary: {
+          ...pnl.taxSummary,
+          simplifiedTax1Pct: Number(tax.simplified_1pct) || 0,
+          standardTax10Pct: Number(tax.standard_10pct) || 0,
+          activeTaxAmount: Number(tax.active_tax_amount) || 0,
+          estimatedVat10Pct: Number(tax.estimated_vat_10pct) || 0,
+        },
+      };
+    }
+  } catch (err) {
+    console.error("[profitability ladder]", err);
+  }
 
 
   // ШИНЭ: 1. E-Barimt-ийн харьцааг бодох (purchases_summary)
@@ -176,28 +212,47 @@ export async function getCashflowPackage(
 
   let cashRevenue = 0;
   let bankRevenue = 0;
+  let salesMissingMethod = 0;
   (sales || []).forEach((s) => {
     const rev = Number(s.total_revenue) || 0;
     if (s.payment_method === "cash") cashRevenue += rev;
-    else bankRevenue += rev;
+    else {
+      bankRevenue += rev;
+      if (s.payment_method !== "bank") salesMissingMethod += rev;
+    }
   });
 
   let purchasesCashPaid = 0;
   let purchasesBankPaid = 0;
   let ownerDraws = 0;
+  let recordedDrawCash = 0;
+  let recordedDrawBank = 0;
+  let unrecordedDraws = 0;
+  let purchasesMissingMethod = 0;
 
   (logs || []).forEach((l) => {
     const cost = Math.abs(Number(l.total_cost) || 0);
     const note = (l.notes || "").toLowerCase();
     if (note.includes("draw") || note.includes("эзний")) {
       ownerDraws += cost;
+      const method = String(l.payment_method || "").toLowerCase();
+      if (method === "cash") recordedDrawCash += cost;
+      else if (method === "bank") recordedDrawBank += cost;
+      else unrecordedDraws += cost;
     } else if (l.type === "purchase") {
       if (l.payment_method === "cash") purchasesCashPaid += cost;
-      else purchasesBankPaid += cost;
+      else {
+        purchasesBankPaid += cost;
+        if (l.payment_method !== "bank") purchasesMissingMethod += cost;
+      }
     }
   });
 
-  const fixedOpexTotal = (fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0);
+  const cashPeriod = analyticsPeriod(startDate, endDate);
+  const fixedOpexTotal = Math.round(
+    (fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0) *
+      rangeCostMultiplier(cashPeriod.startDay, cashPeriod.endDay).multiplier
+  );
   const fixedAssetsPaidBank = (fixedAssets || []).reduce((acc, fa) => {
     const pDate = new Date(fa.purchase_date || "");
     if (pDate >= new Date(start) && pDate <= new Date(end)) {
@@ -216,7 +271,18 @@ export async function getCashflowPackage(
     adjustedOpex: fixedOpexTotal,
     ownerDraws,
     fixedAssetsPaidBank,
+    recordedDrawCash,
+    recordedDrawBank,
+    unrecordedDraws,
   });
 
-  return cashflow;
+  const estimate_notes = [...(cashflow.estimate_notes || [])];
+  if (salesMissingMethod > 0) {
+    estimate_notes.push("Төлбөрийн хэлбэргүй борлуулалтыг банкаар тооцсон. Энэ хэсэг нь тооцоо.");
+  }
+  if (purchasesMissingMethod > 0) {
+    estimate_notes.push("Төлбөрийн хэлбэргүй худалдан авалтыг банкаар тооцсон. Энэ хэсэг нь тооцоо.");
+  }
+
+  return { ...cashflow, estimate_notes };
 }

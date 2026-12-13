@@ -213,7 +213,7 @@ export default function ImportTab({
     });
   }, [recipePreview.missingIngredients]);
 
-  const existingKitchenCount = inventoryLogs.filter((l) => {
+  const existingKitchenLogs = inventoryLogs.filter((l) => {
     if (
       !l.date ||
       l.client_id !== activeClient ||
@@ -222,7 +222,51 @@ export default function ImportTab({
       return false;
     const d = l.date.split("T")[0];
     return d >= startDate && d <= endDate;
-  }).length;
+  });
+  const existingKitchenCount = existingKitchenLogs.length;
+  const [openDetail, setOpenDetail] = useState<"sales" | "purchases" | "waste" | null>(null);
+  const toggleDetail = (k: "sales" | "purchases" | "waste") =>
+    setOpenDetail((cur) => (cur === k ? null : k));
+  const ingredientName = (id: string | null | undefined) =>
+    (id && ingredients.find((i: any) => i.id === id)?.name) || null;
+  const WASTE_TYPE_LABEL: Record<string, string> = {
+    spoilage: "Хаягдал",
+    staff_meal: "Ажилтны хоол",
+    testing: "Туршилт",
+    other: "Бусад",
+  };
+  const wasteSource = (l: any) => {
+    const w = String(l.worker_name || "");
+    if (/\(Хаягдал\)\s*$/.test(w)) return { source: "Бөөнөөр импорт", staff: "—" };
+    if (w) return { source: "Киоск", staff: w };
+    return { source: "—", staff: "—" };
+  };
+  const fmtNum = (v: unknown) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(n * 100) / 100 : "—";
+  };
+  const renderDetailTable = (headers: string[], rows: (string | number)[][]) => (
+    <div className="mt-2 max-h-72 overflow-auto rounded-lg border border-zinc-800 bg-zinc-950">
+      <table className="w-full text-[11px] text-zinc-300">
+        <thead className="sticky top-0 bg-zinc-900 text-zinc-500">
+          <tr>
+            {headers.map((h) => (
+              <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} className="border-t border-zinc-800/70">
+              {r.map((c, j) => (
+                <td key={j} className="px-2 py-1.5 font-mono whitespace-nowrap">{c}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
   const existingPurchases = inventoryLogs.filter((l) => {
     if (!l.date || l.client_id !== activeClient || l.type !== "purchase")
       return false;
@@ -1709,7 +1753,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         <p className="text-zinc-400 leading-relaxed">
           <span className="font-mono text-zinc-300 font-medium">{startDate} ~ {endDate}</span>
           <span> хооронд нийт </span>
-          <strong className="text-zinc-100 font-medium">{existingSales.length.toLocaleString()} ширхэг</strong>
+          <button type="button" onClick={() => toggleDetail("sales")} className="font-medium text-zinc-100 underline decoration-zinc-600 underline-offset-2 hover:decoration-zinc-300">{existingSales.length.toLocaleString()} ширхэг</button>
           <span> борлуулалт </span>
           <span className="font-mono font-medium text-zinc-100">
             ({Math.round(existingSalesRevenue).toLocaleString()} ₮)
@@ -1720,6 +1764,19 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
         Борлуулалт
       </span>
+      {openDetail === "sales" && (
+        <div className="w-full">
+          {renderDetailTable(
+            ["Огноо", "Бүтээгдэхүүн", "Тоо", "Орлого"],
+            existingSales.map((r: any) => [
+              String(r.date || "").split("T")[0] || "—",
+              r.product_name || "—",
+              fmtNum(r.quantity_sold),
+              `${Math.round(Number(r.total_revenue) || 0).toLocaleString()} ₮`,
+            ]),
+          )}
+        </div>
+      )}
     </>
   ) : (
     <div className="flex items-center gap-2 text-zinc-500">
@@ -1809,7 +1866,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         <p className="text-zinc-400 leading-relaxed">
           <span className="font-mono text-zinc-300 font-medium">{startDate} ~ {endDate}</span>
           <span> хооронд нийт </span>
-          <strong className="text-zinc-100 font-medium">{existingPurchases.length.toLocaleString()} ширхэг</strong>
+          <button type="button" onClick={() => toggleDetail("purchases")} className="font-medium text-zinc-100 underline decoration-zinc-600 underline-offset-2 hover:decoration-zinc-300">{existingPurchases.length.toLocaleString()} ширхэг</button>
           <span> татан авалт </span>
           <span className="font-mono font-medium text-zinc-100">
             ({Math.round(existingPurchasesCost).toLocaleString()} ₮)
@@ -1820,6 +1877,19 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 shrink-0">
         Татан авалт
       </span>
+      {openDetail === "purchases" && (
+        <div className="w-full">
+          {renderDetailTable(
+            ["Огноо", "Бараа", "Тоо", "Нийт өртөг"],
+            existingPurchases.map((r: any) => [
+              String(r.date || "").split("T")[0] || "—",
+              ingredientName(r.ingredient_id) || r.non_food_item || "—",
+              fmtNum(r.quantity),
+              `${Math.round(Number(r.total_cost) || 0).toLocaleString()} ₮`,
+            ]),
+          )}
+        </div>
+      )}
     </>
   ) : (
     <div className="flex items-center gap-2 text-zinc-500">
@@ -2019,7 +2089,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           )}
 
           {/* STATUS BADGE */}
-          <div className="mb-3 p-3 rounded-xl border text-sm font-semibold flex items-center gap-2 bg-zinc-950 border-zinc-800">
+          <div className="mb-3 p-3 rounded-xl border text-sm font-semibold flex flex-wrap items-center gap-2 bg-zinc-950 border-zinc-800">
             {existingKitchenCount > 0 ? (
               <span className="text-rose-400 flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-rose-400 " />
@@ -2028,7 +2098,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                   {startDate} - {endDate}
                 </strong>{" "}
                 хооронд нийт{" "}
-                <strong>{existingKitchenCount} удаагийн зардал</strong>{" "}
+                <button type="button" onClick={() => toggleDetail("waste")} className="font-bold underline decoration-rose-400/50 underline-offset-2 hover:decoration-rose-300">{existingKitchenCount} удаагийн зардал</button>{" "}
                 бүртгэгдсэн байна.
               </span>
             ) : (
@@ -2036,6 +2106,41 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                 <span className="h-2 w-2 rounded-full bg-zinc-600" />{" "}
                 {startDate} - {endDate} хооронд хаягдал бүртгэгдээгүй байна.
               </span>
+            )}
+            {openDetail === "waste" && existingKitchenCount > 0 && (
+              <div className="w-full font-normal">
+                <div className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                  {["spoilage", "staff_meal", "testing", "other"].map((t) => {
+                    const rows = existingKitchenLogs.filter((r: any) => r.type === t);
+                    const value = rows.reduce((sum: number, r: any) => {
+                      const stored = Math.abs(Number(r.total_cost) || 0);
+                      if (stored > 0) return sum + stored;
+                      const price = Number(ingredients.find((i: any) => i.id === r.ingredient_id)?.unit_price) || 0;
+                      return sum + Math.abs(Number(r.quantity) || 0) * price;
+                    }, 0);
+                    return (
+                      <span key={t} className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono">
+                        {WASTE_TYPE_LABEL[t]}: {rows.length} удаа · {value > 0 ? `${Math.round(value).toLocaleString()} ₮` : "—"}
+                      </span>
+                    );
+                  })}
+                </div>
+                {renderDetailTable(
+                  ["Огноо", "Төрөл", "Бараа", "Хэмжээ", "Тайлбар", "Эх сурвалж", "Ажилтан"],
+                  existingKitchenLogs.map((r: any) => {
+                    const src = wasteSource(r);
+                    return [
+                      String(r.date || "").split("T")[0] || "—",
+                      WASTE_TYPE_LABEL[r.type] || r.type || "—",
+                      ingredientName(r.ingredient_id) || r.non_food_item || "—",
+                      fmtNum(Math.abs(Number(r.quantity) || 0)),
+                      r.notes || "—",
+                      src.source,
+                      src.staff,
+                    ];
+                  }),
+                )}
+              </div>
             )}
           </div>
 
@@ -2615,8 +2720,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                       •{" "}
                       <code className="text-rose-400 font-bold">spoilage</code>{" "}
                       (эсвэл <code className="text-rose-400">муудсан</code>
-                      ): Хоолны хаягдал $\rightarrow$ COGS-д үлдэж, Татварын
-                      хорогдлын албан актад орно (ТЕХ 14-р зүйл).
+                      ): Хоолны хаягдал → COGS-д үлдэнэ.
                     </p>
                     <p>
                       •{" "}
@@ -2624,20 +2728,17 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                         staff_meal
                       </code>{" "}
                       (эсвэл <code className="text-zinc-300">хоол</code>):
-                      Ажилтны хоол $\rightarrow$ COGS-оос хасагдаж, OPEX
-                      (Ажилчдын хоолны зардал) руу шилжинэ.
+                      Ажилтны хоол.
                     </p>
                     <p>
                       • <code className="text-zinc-300 font-bold">testing</code>{" "}
                       (эсвэл <code className="text-zinc-300">туршилт</code>):
-                      Туршилт, шинэ цэс $\rightarrow$ COGS-оос хасагдаж, OPEX
-                      (Туршилт, судалгааны зардал) руу шилжинэ.
+                      Туршилт, шинэ цэс.
                     </p>
                     <p>
                       • <code className="text-zinc-300 font-bold">other</code>{" "}
                       (эсвэл <code className="text-zinc-300">бусад</code>):
-                      Дотоод хэрэгцээ (үзүүлэн, сургалт г.м) $\rightarrow$
-                      COGS-оос хасагдаж, OPEX руу шилжинэ.
+                      Дотоод хэрэгцээ (үзүүлэн, сургалт г.м).
                     </p>
                     <p className="text-xs text-zinc-500 pt-1">
                       *(Хэрэв Огноо баганыг бичилгүй 4 баганаар хуулбал систем

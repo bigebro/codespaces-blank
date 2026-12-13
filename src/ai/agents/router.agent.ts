@@ -9,6 +9,11 @@ import { subscriptionBlockMessage } from "@/lib/subscription";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { recordChatMessage } from "@/ai/memory/thread.manager";
 import { isOverviewQuestion } from "./overview";
+import { isPeriodOnlyMessage, resolveOverviewPeriod } from "@/lib/overviewPeriod";
+import { buildOpexAnswer, isOpexAnswer, isOpexDetailRequest, isOpexQuestion, periodFromOpexAnswer } from "@/lib/opexAnswer";
+import { buildGapAnswer, isUnexplainedGapQuestion } from "@/lib/gapAnswer";
+import { buildFinanceSummaryAnswer, isFinanceSummaryAnswer, isFinanceSummaryQuestion } from "@/lib/financeSummaryAnswer";
+import type { OverviewPeriod } from "@/lib/overviewPeriod";
 import { isGradeStatusQuestion } from "@/lib/dashboardFactsBlock";
 import { MN_BUSINESS_SPELLING_NOTE, createSpellingFixer } from "@/ai/runtime/mnSpelling";
 
@@ -29,7 +34,7 @@ Return STRICTLY a JSON object:
 { "route": "CFO" | "COO" | "HR" | "GENERAL" }
 `.trim();
 
-const CFO_WORDS = ["орлого", "ашиг", "үнийн", "үнэ", "касс", "банк", "татвар", "маржин", "мөнгө", "санхүү", "revenue", "profit", "cash", "price", "pricing", "борлуулалт"];
+const CFO_WORDS = ["орлого", "ашиг", "үнийн", "үнэ", "касс", "банк", "татвар", "маржин", "мөнгө", "санхүү", "revenue", "profit", "cash", "price", "pricing", "борлуулалт", "худалдан авалт", "худалдаж ав", "татан авалт"];
 const COO_WORDS = ["хаягдал", "нөөц", "жор", "цэс", "захиалга", "бэлтгэл", "хулгай", "stock", "inventory", "waste", "recipe", "menu", "орц", "тооллого", "тоолсон", "count", "үлдэгдэл"];
 const HR_WORDS = ["цалин", "ээлж", "ндш", "ажилтан", "payroll", "shift", "staff", "цагийн"];
 
@@ -193,6 +198,50 @@ ${MN_BUSINESS_SPELLING_NOTE}
   });
 }
 
+
+/** OPEX асуулт, OPEX хариултын дараах дэлгэрэнгүй асуулт, эсвэл зөвхөн хугацааны залруулга («үгүй, 11 сар»). */
+async function opexTurn(
+  clientId: string,
+  text: string,
+): Promise<{ detail: boolean; prevPeriod: OverviewPeriod | null } | null> {
+  const explicit = isOpexQuestion(text);
+  const periodOnly = isPeriodOnlyMessage(text);
+  const detailAsk = isOpexDetailRequest(text);
+  if (!explicit && !periodOnly && !detailAsk) return null;
+  if (explicit && !detailAsk) return { detail: false, prevPeriod: null };
+  const { data } = await supabaseAdmin
+    .from("ai_chat_messages")
+    .select("role, content")
+    .eq("client_id", clientId)
+    .order("created_at", { ascending: false })
+    .limit(8);
+  const rows = (data || []).map((row) => ({ role: String(row.role), content: String(row.content || "").trim() }));
+  const lastAi = rows.find((row) => row.role === "ai")?.content || "";
+  if (explicit || (detailAsk && isOpexAnswer(lastAi))) {
+    return { detail: detailAsk, prevPeriod: explicit ? null : periodFromOpexAnswer(lastAi) };
+  }
+  if (!periodOnly) return null;
+  const previous = rows.find((row) => row.role === "owner" && row.content && !isPeriodOnlyMessage(row.content));
+  return previous && isOpexQuestion(previous.content) ? { detail: false, prevPeriod: null } : null;
+}
+
+/** Санхүүгийн хураангуй асуулт, эсвэл түүний дараах зөвхөн хугацааны залруулга («үгүй, 12 сар»). */
+async function isFinanceSummaryTurn(clientId: string, text: string): Promise<boolean> {
+  if (isFinanceSummaryQuestion(text)) return true;
+  if (!isPeriodOnlyMessage(text)) return false;
+  const { data } = await supabaseAdmin
+    .from("ai_chat_messages")
+    .select("role, content")
+    .eq("client_id", clientId)
+    .order("created_at", { ascending: false })
+    .limit(8);
+  const rows = (data || []).map((row) => ({ role: String(row.role), content: String(row.content || "").trim() }));
+  const lastAi = rows.find((row) => row.role === "ai")?.content || "";
+  if (isFinanceSummaryAnswer(lastAi)) return true;
+  const previous = rows.find((row) => row.role === "owner" && row.content && !isPeriodOnlyMessage(row.content));
+  return previous ? isFinanceSummaryQuestion(previous.content) : false;
+}
+
 export async function routeAiRequest(
   context: AgentContext,
   payload: { text: string }
@@ -208,7 +257,36 @@ export async function routeAiRequest(
     after(() => recordChatMessage(context.clientId, "owner", payload.text).catch(console.error));
   }
 
-  let route: RouterDecision["route"] | null = fastRoute(payload.text);
+  // OPEX асуулт ба түүний дэлгэрэнгүй асуулт: самбарын бодит мөрүүдээс шууд хариулна (LLM-д тоо зохиолгохгүй).
+  const opex = await opexTurn(context.clientId, payload.text);
+  if (opex) {
+    const named = resolveOverviewPeriod(payload.text, context.activeStartDate, context.activeEndDate, new Date());
+    const period = opex.prevPeriod && named.source !== "named" ? opex.prevPeriod : named;
+    const answer = await buildOpexAnswer(context.clientId, period, opex.detail);
+    after(() => recordChatMessage(context.clientId, "ai", answer).catch(console.error));
+    return textStream(answer);
+  }
+
+  // «Тайлбаргүй зөрүү» ерөнхий асуулт: самбарын хоёр эх сурвалжаас шууд хариулна (0 ₮ гэж таамаглахгүй).
+  if (isUnexplainedGapQuestion(payload.text)) {
+    const period = resolveOverviewPeriod(payload.text, context.activeStartDate, context.activeEndDate, new Date());
+    const answer = await buildGapAnswer(context.clientId, period, payload.text);
+    if (answer) {
+      after(() => recordChatMessage(context.clientId, "ai", answer).catch(console.error));
+      return textStream(answer);
+    }
+  }
+
+  // Санхүүгийн хураангуй: самбарын financial_ladder-аас шууд хариулна (тоймын замаар «Цэвэр ашиг: —» гэж бичихгүй).
+  if (await isFinanceSummaryTurn(context.clientId, payload.text)) {
+    const period = resolveOverviewPeriod(payload.text, context.activeStartDate, context.activeEndDate, new Date());
+    const answer = await buildFinanceSummaryAnswer(context.clientId, period);
+    after(() => recordChatMessage(context.clientId, "ai", answer).catch(console.error));
+    return textStream(answer);
+  }
+
+  // Зөвхөн хугацаа залруулсан мессеж («үгүй, 11 сар»): санхүүгийн өмнөх сэдвийг үргэлжлүүлэх CFO руу.
+  let route: RouterDecision["route"] | null = isPeriodOnlyMessage(payload.text) ? "CFO" : fastRoute(payload.text);
   if (!route) {
     try {
       route = await classifyIntent(payload.text);

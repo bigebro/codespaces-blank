@@ -32,7 +32,7 @@ export const hrDefs: FunctionDeclaration[] = [
   {
     name: "skill_propose_shift_plan",
     description:
-      "CALL THIS to propose next week's staff schedule from hourly sales and hourly rates, staying inside a labor-cost target. The owner approves it on the alerts panel.",
+      "CALL THIS to draft a rough suggestion for next week's staff schedule from hourly sales and hourly rates, inside a labor-cost target. It is a draft only: it ignores staff availability, and approving it on the alerts panel does NOT create shifts.",
     parameters: {
       type: SchemaType.OBJECT,
       properties: {

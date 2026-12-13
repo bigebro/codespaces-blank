@@ -227,6 +227,14 @@ const fetchChatHistory = useCallback(async () => {
       }
 
       if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        if (errBody?.code === "starter_upgrade" && typeof errBody.message === "string") {
+          setCfoChatHistory((prev) => [
+            ...prev,
+            { id: `err-${msgId}`, sender: "ai", text: errBody.message },
+          ]);
+          return;
+        }
         throw new Error(`HTTP ${res.status}`);
       }
 

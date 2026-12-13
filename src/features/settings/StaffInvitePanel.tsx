@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { mapAuthError } from "@/lib/authErrors";
+import ErrorActions from "../../components/ErrorActions";
 
 type Supplier = {
   id: string;
@@ -147,7 +148,7 @@ export default function StaffInvitePanel({ clientId }: { clientId: string }) {
       </form>
       <div className="md:col-span-2 rounded-3xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-3">
         <h3 className="font-black text-white">Нийлүүлэгчийн жагсаалт</h3>
-        {listError && <p className="text-sm text-rose-300">{listError}</p>}
+        {listError && <div className="text-rose-300"><p className="text-sm">{listError}</p><ErrorActions text={listError} /></div>}
         {suppliers.length === 0 && !listError ? (
           <p className="text-sm text-zinc-400">Нийлүүлэгч бүртгэгдээгүй байна.</p>
         ) : (

@@ -253,6 +253,8 @@ export type CycleCandidate = {
   gapRecountRemaining?: number;
   /** Ойролцоогоор тоолдог бараа 30 хоногийн худалдан авалтын үнийн нэмэгдэл авахгүй. */
   allowRoughCount?: boolean;
+  /** Эзний сонгосон «Гол бараа»: ээлж хаах бүрд заавал тоологдоно. */
+  key?: boolean;
 };
 
 /**
@@ -372,10 +374,22 @@ export function gapRecountRemaining(
   return followUpsLeft;
 }
 
-export function pickCloseItems(items: CycleCandidate[], previousIds: string[]) {
+export function pickCloseItems(items: CycleCandidate[], previousIds: string[], quotaOverride?: number): string[] {
   const active = items.filter((item) => item.active !== false && item.id);
   if (active.length === 0) return [];
-  const quota = cycleCountQuota(active.length);
+  if (quotaOverride === undefined) {
+    // Эзний сонгосон гол бараа бүгд орно. Үлдсэн суудлыг ердийн эргэлтээр дүүргэнэ. Сонгоогүй бол өмнөх шигээ.
+    const keyItems = active.filter((item) => item.key === true);
+    if (keyItems.length > 0) {
+      const keyIds = keyItems.map((item) => item.id).sort();
+      const keySet = new Set(keyIds);
+      const rest = active.filter((item) => !keySet.has(item.id));
+      const restQuota = Math.max(0, cycleCountQuota(active.length) - keyIds.length);
+      const restIds = restQuota > 0 && rest.length > 0 ? pickCloseItems(rest, previousIds.filter((id) => !keySet.has(id)), restQuota) : [];
+      return [...keyIds, ...restIds];
+    }
+  }
+  const quota = quotaOverride ?? cycleCountQuota(active.length);
   if (active.length <= quota) return active.map((item) => item.id).sort();
 
   const maxValue = Math.max(...active.map((item) => Number(item.purchaseValue30d) || 0), 0);
@@ -484,6 +498,8 @@ export type CycleItem = {
   allowRoughCount?: boolean;
   parLevel?: number | null;
   lastPurchaseQty?: number | null;
+  /** Эзний сонгосон «Гол бараа». */
+  isKey?: boolean;
 };
 
 export function reviewEnteredCount(item: CycleItem, qty: number, alreadyRecounted: boolean) {
