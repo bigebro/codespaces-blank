@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, startTransition } from "react";
 import { supabase } from "../../lib/supabase";
-import { ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "../../lib/ubDate";
+import { detectRangeMode, ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "../../lib/ubDate";
 import { displayAnalytics, rangeKey, shouldApplyAnalytics } from "../../lib/analyticsRange";
 import { readDashboardRangeStorage, writeDashboardRangeStorage } from "../../lib/dashboardRangeStore";
 import { roleLabel } from "../../lib/roleLabel";
@@ -2335,6 +2335,15 @@ function Home() {
     return Array.from(monthsSet).sort().reverse();
   }, [salesLogs, activeClient]);
 
+  // Түүхийн «Эхлэх/Дуусах» огноо: сонгосон хүрээний өгөгдлийг шинээр татаж, жагсаалтыг шүүнэ.
+  const applyLogRange = (start: string, end: string) => {
+    if (!start || !end) return;
+    setRangeMode(detectRangeMode(start, end));
+    setStartDate(start);
+    setEndDate(end);
+    void fetchDatabaseData(activeClient, start, end);
+  };
+
   // Сар сонгох үед тухайн сарын эхний ба эцсийн огноог автоматаар бодож датаг дуудах
   const handleMonthChange = (selectedYearMonth: string) => {
     const [year, month] = selectedYearMonth.split("-").map(Number);
@@ -3130,7 +3139,7 @@ function Home() {
                               <input
                                 type="date"
                                 value={startDate}
-                                onChange={(e) => setStartDate(e.target.value)}
+                                onChange={(e) => applyLogRange(e.target.value, endDate < e.target.value ? e.target.value : endDate)}
                                 className="bg-transparent text-sm text-white font-bold outline-none cursor-pointer border-0 p-0"
                               />
                             </div>
@@ -3141,7 +3150,7 @@ function Home() {
                               <input
                                 type="date"
                                 value={endDate}
-                                onChange={(e) => setEndDate(e.target.value)}
+                                onChange={(e) => applyLogRange(startDate > e.target.value ? e.target.value : startDate, e.target.value)}
                                 className="bg-transparent text-sm text-white font-bold outline-none cursor-pointer border-0 p-0"
                               />
                             </div>
