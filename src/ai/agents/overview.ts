@@ -1,6 +1,7 @@
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { dashboardTrust, overviewStatusBlock, purchasePctLabel } from "@/lib/honestDashboard";
 import { gradeFactLines } from "@/lib/gradeGuide";
+import { cogsFactLine } from "@/lib/dashboardFactsBlock";
 import { ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
 import { MN_BUSINESS_SPELLING_NOTE } from "@/ai/runtime/mnSpelling";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
@@ -26,6 +27,13 @@ const OVERVIEW_PATTERNS = [
   "overview",
   "summary",
 ];
+
+// Мөнгөн гүйлгээний асуулт тойм биш: мөнгөн гүйлгээний хэрэгсэл рүү явна.
+const CASHFLOW_PATTERN = /мөнгөн гүйлгээ|мөнгөний урсгал|мөнгөн урсгал|бэлэн мөнгө|касс|данс|cash ?flow/;
+
+export function isCashflowQuestion(text: string) {
+  return CASHFLOW_PATTERN.test(String(text || "").toLowerCase());
+}
 
 export function isOverviewQuestion(text: string) {
   const t = String(text || "").toLowerCase();
@@ -71,7 +79,7 @@ export async function buildOverviewSnapshot(clientId: string, range: OverviewPer
     return [
       `[БОДИТ ТОО, ${label}, Asia/Ulaanbaatar. Самбартай ижил эх сурвалж, ижил хүрээ]`,
       `- Орлого: ${mnt(revenue)}`,
-      `- Өртөг (баталгаажсан барааны бодит): ${mnt(fin.actual_cogs)}; онолын өртөг: ${mnt(fin.theo_cogs)}`,
+      `- ${cogsFactLine(fin)}`,
       `- Баталгаажсан барааны цэвэр зөрүү: ${mnt(fin.verified_gap)}`,
       `- Баталгаажсан барааны хаягдлын алдагдал (шар болон дутуу мөр ороогүй, төгрөг): ${mnt(waste)}`,
       `- Баталгаажсан барааны тайлбаргүй зөрүү (шар болон дутуу мөр ороогүй, төгрөг): ${mnt(unexplained)}`,

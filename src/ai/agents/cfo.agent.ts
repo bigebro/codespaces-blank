@@ -4,7 +4,7 @@ import { getVitals } from "@/core/packages/pkg_vitals";
 import { AgentContext } from "@/types/agent.types";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { runToolAgent } from "@/ai/runtime/agentLoop";
-import { isOverviewQuestion, overviewDateLine, resolveOverviewPeriod } from "@/ai/agents/overview";
+import { isCashflowQuestion, isOverviewQuestion, overviewDateLine, resolveOverviewPeriod } from "@/ai/agents/overview";
 import { isPeriodOnlyMessage } from "@/lib/overviewPeriod";
 import { MN_BUSINESS_SPELLING_NOTE } from "@/ai/runtime/mnSpelling";
 import { getCachedAnalytics } from "@/lib/analyticsCache";
@@ -55,6 +55,7 @@ export async function runCfoAgent(context: AgentContext, userMessage: string): P
   const periodOnly = isPeriodOnlyMessage(userMessage);
   const factsFirst =
     !periodOnly &&
+    !isCashflowQuestion(userMessage) &&
     (isOverviewQuestion(userMessage) || isGradeStatusQuestion(userMessage) || looksLikeItemFacts || Boolean(namedUp));
   const periodLine = overviewDateLine(overviewPeriod);
 
