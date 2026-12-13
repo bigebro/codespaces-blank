@@ -67,3 +67,21 @@ export async function markPastDueTenants(): Promise<number> {
   if (error) throw error;
   return data?.length || 0;
 }
+
+
+/** Z уншигч: зөвхөн Professional багц ба туршилт. Starter зөвхөн зураг. Хугацаа дууссан бол AI дуудахгүй. */
+export async function zReaderGate(clientId: string): Promise<{ ok: true } | { ok: false; status: string; message: string }> {
+  const billing = await getTenantBilling(clientId);
+  if (!billing) return { ok: false, status: "photo_only", message: "" };
+  if (billing.pastDue) {
+    return {
+      ok: false,
+      status: "blocked",
+      message: "Таны багцын хугацаа дууссан байна. Z тайлан автоматаар уншихгүй, зураг хадгалагдсан.",
+    };
+  }
+  const plan = String(billing.plan || "").toLowerCase();
+  const status = String(billing.status || "").toLowerCase();
+  if (status === "trial" || plan === "trial" || plan === "professional" || plan === "pro") return { ok: true };
+  return { ok: false, status: "photo_only", message: "" };
+}
