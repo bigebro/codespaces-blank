@@ -80,7 +80,9 @@ export default function GettingStarted({
 
   const menuDone =
     flags.hasProduct === null || flags.hasRecipe === null ? null : flags.hasProduct && flags.hasRecipe;
-  const posDone = !pos.hasSales ? false : pos.unmapped === 0;
+  // Борлуулалт (ПОС импорт эсвэл Z тайлангаас гараар оруулсан) sales_logs-д хадгалагдана.
+  const noSales = !pos.hasSales;
+  const posDone = noSales ? false : pos.unmapped === 0;
 
   const steps: Step[] = [
     {
@@ -97,13 +99,14 @@ export default function GettingStarted({
     },
     {
       key: "pos",
-      title: "ПОС нэр холбох",
-      detail: !pos.hasSales
-        ? "Эхлээд ПОС-оос борлуулалтаа Импорт хэсгээр оруулна. Дараа нь нэрсийг цэстэй холбоно."
+      title: noSales ? "Борлуулалт оруулах, ПОС нэр холбох (заавал биш)" : "Борлуулалт оруулах, ПОС нэр холбох",
+      detail: noSales
+        ? "Одоогоор борлуулалт алга. Борлуулалтаа ПОС-оос импортлох эсвэл Z тайлангаас гараар оруулсны дараа нэрс цэстэй холбогдсон эсэхийг шалгана. Борлуулалт орох хүртэл энэ алхам заавал биш."
         : pos.unmapped > 0
           ? `${pos.unmapped} нэр цэстэй холбогдоогүй байна. «Менюний үнэ» хэсгийн шар жагсаалтаас холбоно.`
-          : "Борлуулалтын бүх нэр цэстэй холбогдсон.",
+          : "Борлуулалт орсон, бүх нэр цэстэй холбогдсон.",
       done: posDone,
+      optional: noSales,
     },
     {
       key: "staff",
