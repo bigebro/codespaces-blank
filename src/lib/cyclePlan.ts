@@ -50,7 +50,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         return await fetchRows((from, to) =>
           supabaseAdmin
             .from("ingredients")
-            .select("id, name, unit, unit_price, bottle_count_enabled, density_g_per_ml, par_level, allow_rough_count")
+            .select("id, name, unit, unit_price, bottle_count_enabled, density_g_per_ml, par_level, allow_rough_count, is_critical")
             .eq("client_id", clientId)
             .order("name", { ascending: true })
             .range(from, to),
@@ -231,6 +231,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         movedSinceCount: moved.has(row.id) && index !== 0,
         neverCounted: !lastCountAt.has(row.id),
         allowRoughCount: Boolean(row.allow_rough_count),
+        key: Boolean(row.is_critical),
         gapRecountRemaining: gapRecountRemaining(
           (closeRowsByIngredient.get(row.id) || []).map((item) => ({
             qty: Number(item.quantity) || 0,
@@ -413,10 +414,14 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       allowRoughCount: Boolean(ing.allow_rough_count),
       parLevel: Number(ing.par_level) || 0,
       lastPurchaseQty: lastPurchaseQty.get(id) ?? null,
+      isKey: Boolean(ing.is_critical),
     };
   }
 
-  const closeItems = pickedIds.map((id) => toItem(id)).filter((row): row is CycleItem => Boolean(row));
+  const closeItems = pickedIds
+    .map((id) => toItem(id))
+    .filter((row): row is CycleItem => Boolean(row))
+    .sort((a, b) => Number(Boolean(b.isKey)) - Number(Boolean(a.isKey)));
   const openingItems = alreadyOpened || !lastCloseId
     ? []
     : openingIds.map((id) => toItem(id, lastCloseRows.find((row) => row.ingredient_id === id))).filter((row): row is CycleItem => Boolean(row));

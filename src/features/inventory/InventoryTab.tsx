@@ -406,6 +406,9 @@ export default function InventoryTab({
           </div>
         </div>
 
+        <p className="text-xs text-zinc-400 px-1 pb-2">
+          Барааны нэрний өмнөх одыг дарвал «Гол бараа» болно. Гол бараа таблетын ээлж хаах тооллогод бүгд заавал орно.
+        </p>
         {!loading && ingredients.length === 0 ? (
           <div className="py-12 text-center">
             <p className="text-sm font-bold text-zinc-200">Тоолох түүхий эд алга.</p>
@@ -516,8 +519,8 @@ export default function InventoryTab({
                               }}
                               title={
                                 ing.is_critical
-                                  ? "Өдөр бүр заавал тоолох чухал бараа (Идэвхтэй)"
-                                  : "Өдөр бүр тоолох чухал бараа болгох"
+                                  ? "Гол бараа: ээлж хаах бүрд заавал тоолно (дарвал болиулна)"
+                                  : "Гол бараа болгох: ээлж хаах бүрд заавал тоолно"
                               }
                               className="p-1 rounded-lg transition active:scale-75 shrink-0 cursor-pointer"
                             >

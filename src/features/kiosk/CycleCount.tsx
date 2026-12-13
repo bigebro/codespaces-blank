@@ -211,7 +211,10 @@ export default function CycleCount({
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-white">{title}</h2>
-          <p className="text-xs text-zinc-400">{phase === "night" ? "Хаалт ба нээлт" : `${index + 1} / ${items.length}`}</p>
+          <p className="text-xs text-zinc-400">
+            {phase === "night" ? "Хаалт ба нээлт" : `${index + 1} / ${items.length}`}
+            {phase !== "night" && item.isKey ? <span className="ml-2 bg-white text-zinc-950 font-black px-2 py-0.5 rounded-lg">Гол бараа</span> : null}
+          </p>
         </div>
         {allowCancel ? (
           <button type="button" onClick={onCancel} className="text-sm font-bold text-zinc-300 px-3 py-2">Буцах</button>
