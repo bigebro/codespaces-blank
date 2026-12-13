@@ -7,6 +7,7 @@ import { displayAnalytics, rangeKey, shouldApplyAnalytics } from "../../lib/anal
 import { readDashboardRangeStorage, writeDashboardRangeStorage } from "../../lib/dashboardRangeStore";
 import { roleLabel } from "../../lib/roleLabel";
 import ErrorActions from "../../components/ErrorActions";
+import LogEditModal, { LOG_EDIT_FIELD_LABELS, logEditValue } from "../../features/inventory/LogEditModal";
 import { displaySourceNote, logTypeLabel, staffDisplayName, wasteFeedDetail } from "../../lib/shiftCycle";
 import { planLabel } from "../../lib/planLabel";
 import { SignedImg } from "../../components/shared/SignedImg";
@@ -895,6 +896,10 @@ function Home() {
   }, []);
   const [unlockPassword, setUnlockPassword] = useState("");
   const [unlockError, setUnlockError] = useState("");
+  // Эзний хуучин бичлэгийн засвар ба өөрчлөлтийн түүх.
+  const [logEdits, setLogEdits] = useState<Record<string, any[]>>({});
+  const [editingLog, setEditingLog] = useState<any | null>(null);
+  const [historyLogId, setHistoryLogId] = useState<string | null>(null);
   // Алдааны мэдэгдэл (alert-ийн оронд): хуулах товч + Messenger.
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [isUnlocking, setIsUnlocking] = useState(false);
@@ -1938,6 +1943,26 @@ function Home() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!activeClient || userRole !== "owner") return;
+    let alive = true;
+    (async () => {
+      const { data } = await supabase
+        .from("inventory_log_edits")
+        .select("*")
+        .eq("client_id", activeClient)
+        .order("edited_at", { ascending: false })
+        .limit(2000);
+      if (!alive || !data) return;
+      const map: Record<string, any[]> = {};
+      for (const row of data) (map[row.log_id] ||= []).push(row);
+      setLogEdits(map);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [activeClient, userRole]);
 
   useEffect(() => {
     const stored = readDashboardRangeStorage(new Date());
@@ -3173,6 +3198,7 @@ function Home() {
                                 </th>
                                 <th className="pb-3 px-2">Тайлбар</th>
                                 <th className="pb-3 px-2">Огноо</th>
+                                <th className="pb-3 px-2 text-center">Засвар</th>
                               </tr>
                             </thead>
                             <tbody className="text-sm divide-y divide-slate-800/50">
@@ -3200,7 +3226,7 @@ function Home() {
                               }).length === 0 ? (
                                 <tr>
                                   <td
-                                    colSpan={8}
+                                    colSpan={9}
                                     className="py-8 text-center text-zinc-500 italic"
                                   >
                                     Энэ хугацаанд агуулахын ямар нэгэн хөдөлгөөн
@@ -3258,7 +3284,7 @@ function Home() {
                                       <React.Fragment key={log.id}>
                                       {showDayHeader && (
                                         <tr className="bg-zinc-900/70">
-                                          <td colSpan={8} className="py-2 px-2 text-xs font-black text-zinc-300">
+                                          <td colSpan={9} className="py-2 px-2 text-xs font-black text-zinc-300">
                                             {logDay || "—"}
                                           </td>
                                         </tr>
@@ -3276,6 +3302,9 @@ function Home() {
                                           >
                                             {log.non_food_item?.includes("Касс") ? "Касс" : logTypeLabel(log.type, log.notes)}
                                           </span>
+                                          {logEdits[log.id]?.length ? (
+                                            <span className="ml-1.5 text-xs font-bold text-zinc-400 border border-zinc-700 rounded-md px-1.5 py-0.5">Засварласан</span>
+                                          ) : null}
                                         </td>
                                         {/* АЖИЛТАН БАГАНА */}
                                         <td className="py-3 px-2 text-zinc-300 font-medium">
@@ -3349,7 +3378,44 @@ function Home() {
                                               })
                                             : "—"}
                                         </td>
+                                        <td className="py-3 px-2 text-center whitespace-nowrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingLog(log)}
+                                            className="text-xs font-bold text-zinc-300 hover:text-white underline underline-offset-2 cursor-pointer"
+                                          >
+                                            Засах
+                                          </button>
+                                          {logEdits[log.id]?.length ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => setHistoryLogId(historyLogId === log.id ? null : log.id)}
+                                              className="ml-2 text-xs font-bold text-zinc-400 hover:text-white underline underline-offset-2 cursor-pointer"
+                                            >
+                                              Өөрчлөлтийн түүх
+                                            </button>
+                                          ) : null}
+                                        </td>
                                       </tr>
+                                      {historyLogId === log.id && logEdits[log.id]?.length ? (
+                                        <tr className="bg-zinc-950/60">
+                                          <td colSpan={9} className="px-4 py-2">
+                                            <ul className="space-y-1 text-xs text-zinc-300">
+                                              {logEdits[log.id].map((edit: any) => (
+                                                <li key={edit.id} className="font-mono">
+                                                  {edit.edited_at
+                                                    ? new Date(edit.edited_at).toLocaleString("sv-SE", { timeZone: "Asia/Ulaanbaatar" }).slice(0, 16)
+                                                    : "—"}
+                                                  {" · "}
+                                                  {edit.edited_by_email || "—"}
+                                                  {" · "}
+                                                  {LOG_EDIT_FIELD_LABELS[edit.field] || edit.field}: {logEditValue(edit.field, edit.old_value)} → {logEditValue(edit.field, edit.new_value)}
+                                                </li>
+                                              ))}
+                                            </ul>
+                                          </td>
+                                        </tr>
+                                      ) : null}
                                       </React.Fragment>
                                     );
                                   })
@@ -3829,6 +3895,20 @@ function Home() {
           </div>
         </main>
       </div>
+      {editingLog && (
+        <LogEditModal
+          log={editingLog}
+          name={ingredients.find((i) => i.id === editingLog.ingredient_id)?.name || editingLog.non_food_item || "—"}
+          unit={ingredients.find((i) => i.id === editingLog.ingredient_id)?.unit || "ш"}
+          onClose={() => setEditingLog(null)}
+          onSaved={(saved, edits) => {
+            setInventoryLogs((prev) => prev.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)));
+            if (edits.length) {
+              setLogEdits((prev) => ({ ...prev, [saved.id]: [...edits, ...(prev[saved.id] || [])] }));
+            }
+          }}
+        />
+      )}
       {errorToast && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] w-[92%] max-w-md bg-zinc-900 border border-rose-500/30 text-rose-300 rounded-2xl p-3 shadow-2xl">
           <p className="text-sm font-bold">{errorToast}</p>
