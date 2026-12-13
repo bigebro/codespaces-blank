@@ -98,3 +98,27 @@ export function detectRangeMode(start: string, end: string): RangeMode {
   if (start === mondayOf(start) && end > start && end <= addDaysStr(start, 6)) return "week";
   return "month";
 }
+
+
+/**
+ * Тогтмол зардал (түрээс, цалин г.м.) болон элэгдлийн сарын дүнг сонгосон хугацаанд тааруулах үржигч.
+ * Бүтэн календарийн сар(ууд) яг хамрагдсан бол үржигч = сарын тоо (1 сар ×1, улирал ×3, жил ×12).
+ * Бусад үед үржигч = хоногийн тоо (эхлэх, дуусах өдрийг оруулаад) / 30.
+ */
+export function rangeCostMultiplier(startDay: string, endDay: string): {
+  multiplier: number;
+  months: number | null;
+  days: number;
+  label: string;
+} {
+  const s = ubDay(startDay);
+  const e = ubDay(endDay);
+  const days = Math.max(1, Math.round((Date.parse(`${e}T00:00:00Z`) - Date.parse(`${s}T00:00:00Z`)) / 86400000) + 1);
+  const [sy, sm, sd] = s.split("-").map(Number);
+  const [ey, em] = e.split("-").map(Number);
+  const months = (ey - sy) * 12 + (em - sm) + 1;
+  if (sd === 1 && e === monthEndDay(e) && months >= 1) {
+    return { multiplier: months, months, days, label: months === 1 ? "" : `${months} сар` };
+  }
+  return { multiplier: days / 30, months: null, days, label: `${days} хоног` };
+}

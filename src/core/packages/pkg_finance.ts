@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateDepreciation, calculatePnlLadder } from "@/core/synapses/pnl.synapse";
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { reconcileCashflow } from "@/core/synapses/cashflow.synapse";
+import { analyticsPeriod, rangeCostMultiplier } from "@/lib/ubDate";
 
 export async function getProfitabilityPackage(
   clientId: string,
@@ -46,7 +47,9 @@ export async function getProfitabilityPackage(
   ]);
 
   const totalRevenue = (sales || []).reduce((acc, s) => acc + (Number(s.total_revenue) || 0), 0);
-  const fixedOpexTotal = (fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0);
+  const costPeriod = analyticsPeriod(startDate, endDate);
+  const costMultiplier = rangeCostMultiplier(costPeriod.startDay, costPeriod.endDay).multiplier;
+  const fixedOpexTotal = Math.round((fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0) * costMultiplier);
 
   // Theoretical recipe cost
   let totalTheoCogs = 0;
@@ -95,7 +98,7 @@ export async function getProfitabilityPackage(
     totalLoggedStaffMeal,
     totalLoggedOther,
     fixedOpexTotal,
-    depreciationTotal: totalMonthlyDepreciation,
+    depreciationTotal: Math.round(totalMonthlyDepreciation * costMultiplier),
     taxMode: settings?.tax_mode || "auto",
   });
 
@@ -245,7 +248,11 @@ export async function getCashflowPackage(
     }
   });
 
-  const fixedOpexTotal = (fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0);
+  const cashPeriod = analyticsPeriod(startDate, endDate);
+  const fixedOpexTotal = Math.round(
+    (fixedOpex || []).reduce((acc, o) => acc + (Number(o.monthly_cost) || 0), 0) *
+      rangeCostMultiplier(cashPeriod.startDay, cashPeriod.endDay).multiplier
+  );
   const fixedAssetsPaidBank = (fixedAssets || []).reduce((acc, fa) => {
     const pDate = new Date(fa.purchase_date || "");
     if (pDate >= new Date(start) && pDate <= new Date(end)) {

@@ -54,7 +54,7 @@ export async function buildFinanceSummaryAnswer(clientId: string, period: Overvi
       `- Орлого: ${mnt(fin.revenue)}`,
       `- Борлуулсан бүтээгдэхүүний өртөг: ${mnt(fin.est_cogs)}${cogsNote}`,
       `- Бохир ашиг: ${mnt(fin.gross_profit)}`,
-      `- Үйл ажиллагааны зардал (OPEX): ${mnt(fin.opex)}`,
+      `- Үйл ажиллагааны зардал (OPEX): ${mnt(fin.opex)}${fin.fixed_cost_label ? ` (тогтмол зардал, элэгдэл: ${fin.fixed_cost_label})` : ""}`,
       `- Татварын өмнөх ашиг: ${mnt(fin.ebit)}`,
       `- Татвар${taxMode ? ` (${taxMode})` : ""}: ${mnt(tax.active_tax_amount)}`,
       `- Цэвэр ашиг: ${mnt(fin.net_profit)}`,

@@ -140,7 +140,8 @@ export function profitFactLine(fin: any): string {
   const gross = n(fin?.gross_profit);
   const net = n(fin?.net_profit);
   if (gross == null || net == null) return "Цэвэр ашиг: —";
-  return `Бохир ашиг: ${mnt(gross)}${tag}; OPEX: ${mnt(fin?.opex)}; Цэвэр ашиг (татварын дараа, санхүүгийн табтай ижил): ${mnt(net)}${tag}`;
+  const scaleTag = fin?.fixed_cost_label ? ` (тогтмол зардал, элэгдэл: ${fin.fixed_cost_label})` : "";
+  return `Бохир ашиг: ${mnt(gross)}${tag}; OPEX: ${mnt(fin?.opex)}${scaleTag}; Цэвэр ашиг (татварын дараа, санхүүгийн табтай ижил): ${mnt(net)}${tag}`;
 }
 
 /** Хугацааны баталгаажсан нийт дүн + барааны мөр. Шар мөрийг нийт дүнгээс 0 гэж үзэхгүй. */

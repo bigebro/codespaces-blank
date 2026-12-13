@@ -864,6 +864,9 @@ export default function FinanceTab({
                   </span>
                   <span className="text-xs text-zinc-500">
                     Түрээс, Цалин, Хүнсний бус, Ажилчдын хоол, Туршилт
+                    {liveAnalytics?.financial_ladder?.fixed_cost_label
+                      ? ` · Тогтмол зардал, элэгдэл (${liveAnalytics.financial_ladder.fixed_cost_label})`
+                      : ""}
                   </span>
                 </div>
                 <span className="font-bold text-zinc-300 font-mono">

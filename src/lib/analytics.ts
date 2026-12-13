@@ -1,7 +1,7 @@
 import { supabaseAdmin } from './supabaseAdmin';
 import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
 import { calculateMatchScore, transliterate } from './autoReconcile';
-import { analyticsPeriod, ubDay } from './ubDate';
+import { analyticsPeriod, rangeCostMultiplier, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
 import { addWasteLog, cleanLogNotes, cycleCountQuota, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
 import { sortLogsNewestFirst } from './logSort';
@@ -419,12 +419,17 @@ export async function getAnalyticsData(
   const opexDetails: { category: string; item: string; cost: number; date?: string }[] = [];
   let dynamicOpexTotal = 0;
 
+  // Тогтмол зардал ба элэгдэл: сарын дүнг сонгосон хугацааны урттай тааруулна (1 сар = ×1, жил = ×12, бусад = хоног/30).
+  const costScale = rangeCostMultiplier(startDay, endDay);
+  const fixedOpexBase = (rawFixedOpex || []).reduce((sum: number, fo: any) => sum + (parseFloat(fo.monthly_cost) || 0), 0);
+  const fixedOpexScaled = Math.round(fixedOpexBase * costScale.multiplier);
+  dynamicOpexTotal += fixedOpexScaled;
+
   (rawFixedOpex || []).forEach((fo: any) => {
-    const cost = parseFloat(fo.monthly_cost) || 0;
-    dynamicOpexTotal += cost;
+    const cost = Math.round((parseFloat(fo.monthly_cost) || 0) * costScale.multiplier);
     opexDetails.push({
       category: fo.category || 'Тогтмол зардал',
-      item: fo.name,
+      item: costScale.label ? `${fo.name} (${costScale.label})` : fo.name,
       cost: cost
     });
   });
@@ -1094,7 +1099,8 @@ for (const key in master) {
     };
   });
 
-  const isAbove300M = (totalRevenue * 12) > 300000000;
+  const scaledMonthlyDepreciation = Math.round(totalMonthlyDepreciation * costScale.multiplier);
+  const isAbove300M = ((totalRevenue / costScale.multiplier) * 12) > 300000000;
   const netRevenue = Math.round(totalRevenue / 1.1); 
   const estimatedVat10Pct = totalRevenue - netRevenue; 
   
@@ -1110,7 +1116,7 @@ for (const key in master) {
     .sort((a, b) => (b.purchase_value || 0) - (a.purchase_value || 0));
 
   const adjustedCogs = verifiedActual + unverifiedTheo;
-  const adjustedOpex = (dynamicOpexTotal + totalMonthlyDepreciation) || 0;
+  const adjustedOpex = (dynamicOpexTotal + scaledMonthlyDepreciation) || 0;
   
   const finalEbit = (netRevenue - adjustedCogs - adjustedOpex) || 0; 
   const simplifiedTax1Pct = Math.round(netRevenue * 0.01);
@@ -1353,7 +1359,12 @@ for (const key in master) {
       unmapped_recipes_count: Math.max(unmappedCount, unmatchedSalesCount),
       gross_margin: effectiveNetRevenue > 0 ? ((effectiveGrossProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%",
       opex: adjustedOpex,
-      depreciation: totalMonthlyDepreciation,
+      depreciation: scaledMonthlyDepreciation,
+      fixed_opex: fixedOpexScaled,
+      fixed_opex_monthly: fixedOpexBase,
+      depreciation_monthly: totalMonthlyDepreciation,
+      fixed_cost_multiplier: costScale.multiplier,
+      fixed_cost_label: costScale.label,
       ebit: effectiveEbit,
       net_profit: effectiveNetProfit,
       net_margin: effectiveNetRevenue > 0 ? ((effectiveNetProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%"

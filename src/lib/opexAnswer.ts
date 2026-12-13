@@ -59,7 +59,8 @@ export async function buildOpexAnswer(clientId: string, period: OverviewPeriod, 
     const lines: OpexLine[] = details
       .filter((row) => (Number(row?.cost) || 0) !== 0)
       .map((row) => ({ date: String(row.date || "—"), item: String(row.item || "").trim() || "—", cost: Number(row.cost) || 0 }));
-    if (depreciation > 0) lines.push({ date: "—", item: "Үндсэн хөрөнгийн элэгдэл", cost: depreciation });
+    const scaleLabel = fin.fixed_cost_label ? ` (${fin.fixed_cost_label})` : "";
+    if (depreciation > 0) lines.push({ date: "—", item: `Үндсэн хөрөнгийн элэгдэл${scaleLabel}`, cost: depreciation });
 
     if (lines.length === 0 && Math.round(total) === 0) {
       return `${label}\n\nЭнэ хугацаанд хүнсний бус зардал (OPEX) бүртгэгдээгүй байна.`;
