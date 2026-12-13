@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { parseStoredObject } from "@/lib/storagePath";
 
-async function signStored(stored: string, deviceToken?: string | null) {
+export async function signStored(stored: string, deviceToken?: string | null) {
   const parsed = parseStoredObject(stored);
   if (!parsed) return "";
   if ("external" in parsed) return stored;

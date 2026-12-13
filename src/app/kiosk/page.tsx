@@ -62,6 +62,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { EN_TO_MN_DICT, STATIC_DICT } from "../../lib/autoReconcile";
 import { SignedImg } from "../../components/shared/SignedImg";
+import ZReviewPanel, { type ZReviewContext } from "../../features/kiosk/ZReviewPanel";
 import HelpPanel, { MESSENGER_URL, copyErrorText, type HelpItem } from "../../components/HelpPanel";
 import ErrorActions, { looksLikeError } from "../../components/ErrorActions";
 import type { ShiftStatus } from "../../lib/shiftStatus";
@@ -261,6 +262,30 @@ function advancedMongolianVoiceParser(
     type: type,
     notes: tabletSourceNote(type === "purchase" ? "Орлого" : type === "testing" ? "Туршилт" : type === "staff_meal" ? "Хоол" : "Хаягдал", rawText),
   };
+}
+
+// Z тайлан уншихад: урт цаасан тайлан тод харагдахаар илүү том хэмжээгээр base64 болгоно.
+async function zReportBase64(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve("");
+    reader.onload = (event) => {
+      const img = new Image();
+      img.onerror = () => resolve("");
+      img.onload = () => {
+        const MAX = 1800;
+        const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (ctx) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.85).split(",")[1] || "");
+      };
+      img.src = event.target?.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 // Зургийг 10 дахин хөнгөн болгож шахах функц
@@ -1092,8 +1117,10 @@ function KioskPage() {
     | "incident_report"
     | "close_shift"
     | "shift_closed"
+    | "z_review"
     | "opening_recount"
   >("initializing");
+  const [zReview, setZReview] = useState<ZReviewContext | null>(null);
 // ХОЛБОЛТЫН СТЭЙТ (PAIRING)
   const [pairingCodeInput, setPairingCodeInput] = useState("");
   const [isPairing, setIsPairing] = useState(false);
@@ -2234,6 +2261,7 @@ const handleCloseShift = async () => {
         posZUrl = await uploadEvidencePhoto(fileToUpload, "pos_z_reports");
       }
 
+      const zTokens = kioskTokens();
       await kioskOps("shift.close", {
         id: currentShift?.id,
         pos_z_image_url: posZUrl,
@@ -2259,7 +2287,12 @@ const handleCloseShift = async () => {
 
       setMsg("");
       setHideNoShiftBanner(false);
-      setStep("shift_closed");
+      if (posZUrl && currentShift?.id && zTokens.deviceToken && zTokens.workerToken) {
+        setZReview({ ...zTokens, shiftId: currentShift.id, imagePath: posZUrl, file: fileToUpload });
+        setStep("z_review");
+      } else {
+        setStep("shift_closed");
+      }
       setSelectedWorker(null);
       localStorage.removeItem("kiosk_worker_token");
       setActiveShift(null);
@@ -2540,6 +2573,17 @@ const handleCloseShift = async () => {
         )}
 
         {/* ЭЭЛЖ ХААГДСАНЫ ДАРАА */}
+        {step === "z_review" && zReview && (
+          <ZReviewPanel
+            ctx={zReview}
+            toBase64={zReportBase64}
+            uploadPhoto={(file) => uploadEvidencePhoto(file, "pos_z_reports")}
+            onDone={() => {
+              setZReview(null);
+              setStep("shift_closed");
+            }}
+          />
+        )}
         {step === "shift_closed" && (
           <div className="w-full h-full bg-zinc-900 p-6 rounded-3xl border border-zinc-800 shadow-xl flex flex-col items-center justify-center text-center gap-4">
             <ShieldCheck className="text-emerald-400 h-12 w-12" />

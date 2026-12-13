@@ -1,4 +1,5 @@
-import { GoogleGenerativeAI } from "@/lib/ai/genai";
+import { GoogleGenerativeAI, geminiApiKey, getGenAI } from "@/lib/ai/genai";
+import { MODELS } from "@/lib/ai/models";
 import { tabletSourceNote } from "@/lib/shiftCycle";
 
 // =========================================================================
@@ -654,5 +655,82 @@ export async function parseReceiptImage(
       success: false,
       error_message: "Зургийг уншиж чадсангүй. Арай тод дарж дахин илгээнэ үү.",
     };
+  }
+}
+
+
+// =========================================================================
+// Z ТАЙЛАН УНШИХ (бүтэцтэй JSON, temperature 0). Нэг дуудлага = нэг бие даасан уншилт.
+// =========================================================================
+const Z_REPORT_PROMPT = [
+  'You read a photo of a cafe POS "Z report" (end-of-day sales summary). Read ONLY what is printed. Do not guess.',
+  "Return JSON with:",
+  '- "readable": false if the photo is blurry, dark, or not a Z report.',
+  '- "cut_off": true if part of the item list or the total is cut off or hidden.',
+  '- "has_item_lines": true only if the report lists sales per product (name + quantity). False if it shows only totals.',
+  '- "lines": one entry per printed product line: "name" (exact printed name), "qty" (quantity sold), "unit_price" (printed unit price or null), "amount" (printed line amount or null).',
+  '- "report_total": the printed grand total sales amount (number) or null if not visible.',
+  '- "item_count_total": the printed total number of items sold, or null if not printed.',
+  "Numbers must be plain numbers without separators or currency signs. Do not include tax, discount, payment-method or subtotal rows as product lines.",
+].join("\n");
+
+const Z_REPORT_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    readable: { type: "BOOLEAN" },
+    cut_off: { type: "BOOLEAN" },
+    has_item_lines: { type: "BOOLEAN" },
+    lines: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          name: { type: "STRING" },
+          qty: { type: "NUMBER" },
+          unit_price: { type: "NUMBER", nullable: true },
+          amount: { type: "NUMBER", nullable: true },
+        },
+        required: ["name", "qty"],
+      },
+    },
+    report_total: { type: "NUMBER", nullable: true },
+    item_count_total: { type: "NUMBER", nullable: true },
+  },
+  required: ["readable", "cut_off", "has_item_lines", "lines", "report_total"],
+};
+
+export async function readZReportImage(base64Image: string): Promise<unknown | null> {
+  const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, "");
+  if (geminiApiKey()) {
+    try {
+      const response = await getGenAI().models.generateContent({
+        model: MODELS.flash,
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: Z_REPORT_PROMPT },
+              { inlineData: { data: cleanBase64, mimeType: "image/jpeg" } },
+            ],
+          },
+        ],
+        config: {
+          temperature: 0,
+          responseMimeType: "application/json",
+          responseSchema: Z_REPORT_SCHEMA as never,
+          maxOutputTokens: 4096,
+        },
+      });
+      const text = (response.text || "").replace(/^[^{]*/, "").replace(/[^}]*$/, "").trim();
+      if (text) return JSON.parse(text);
+    } catch (e: any) {
+      console.warn("Gemini Z report read failed, falling back to Groq Vision:", e?.message);
+    }
+  }
+  try {
+    return await parseReceiptWithGroqVision(cleanBase64, Z_REPORT_PROMPT);
+  } catch (err: any) {
+    console.error("Z report read failed:", err?.message);
+    return null;
   }
 }

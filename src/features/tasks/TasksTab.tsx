@@ -4,6 +4,7 @@ import React from "react";
 import { CheckSquare, Activity, Camera } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import StaffPinReset from "./StaffPinReset";
+import ZReportCell from "./ZReportCell";
 
 interface TasksTabProps {
   activeClient: string;
@@ -595,17 +596,11 @@ export default function TasksTab({
                                 </button>
                               )}
                               {s.pos_z_image_url && (
-                                <button
-                                  onClick={() =>
-                                    setSelectedImageModal({
-                                      url: s.pos_z_image_url,
-                                      title: `ПОС Z-Тайлан: ${s.character_role}`,
-                                    })
-                                  }
-                                  className="bg-zinc-800/60 hover:bg-zinc-800 text-zinc-200 px-2 py-1 rounded-lg text-sm font-bold border border-zinc-700/20 flex items-center gap-1"
-                                >
-                                  <Camera className="h-3 w-3" /> Z-Тайлан
-                                </button>
+                                <ZReportCell
+                                  stored={s.pos_z_image_url}
+                                  title={`ПОС Z-Тайлан: ${s.character_role}`}
+                                  onOpen={setSelectedImageModal}
+                                />
                               )}
                               <span className="bg-zinc-800 text-zinc-400 px-2.5 py-1 rounded-lg text-sm font-bold uppercase">
                                 Closed
