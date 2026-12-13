@@ -56,3 +56,28 @@ html, body {
   overscroll-behavior-y: none;
   overscroll-behavior-x: none;
 }
+/* Хулганы заагч: дарж болох бүх элемент дээр гар хэлбэртэй байна */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[role="tab"],
+[role="option"],
+a[href],
+select:not(:disabled),
+summary,
+label[for],
+label:has(input[type="checkbox"]),
+label:has(input[type="radio"]),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+input[type="submit"]:not(:disabled),
+input[type="button"]:not(:disabled),
+[onclick] {
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled,
+input:disabled,
+[aria-disabled="true"] {
+  cursor: not-allowed;
+}

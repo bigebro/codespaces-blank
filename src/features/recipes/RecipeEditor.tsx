@@ -1180,23 +1180,23 @@ export default function RecipeEditor({
                   {/* + Орц нэмэх товч */}
                   {inlineAddRecipeProduct === pName ? (
                     <div className="flex flex-wrap items-center gap-1.5 bg-zinc-900 border border-zinc-800/60 p-1 rounded-2xl">
-                      <select
-                        value={inlineRecipeDraft.ingredient_id}
-                        onChange={(e) =>
-                          setInlineRecipeDraft({
-                            ...inlineRecipeDraft,
-                            ingredient_id: e.target.value,
-                          })
-                        }
-                        className="bg-zinc-900 border border-zinc-700 rounded-xl px-2 py-1 text-xs text-white outline-none"
-                      >
-                        <option value="">-- Түүхий эд --</option>
-                        {ingredients.map((i) => (
-                          <option key={i.id} value={i.id}>
-                            {i.name} ({i.unit})
-                          </option>
-                        ))}
-                      </select>
+                      <div className="w-52 min-w-[180px]">
+                        <SearchableSelect
+                          placeholder="-- Түүхий эд --"
+                          value={inlineRecipeDraft.ingredient_id}
+                          allowCustom={false}
+                          options={ingredients.map((i) => ({
+                            value: i.id,
+                            label: `${i.name} (${i.unit})`,
+                          }))}
+                          onChange={(id) =>
+                            setInlineRecipeDraft({
+                              ...inlineRecipeDraft,
+                              ingredient_id: id,
+                            })
+                          }
+                        />
+                      </div>
                       {renderAddIngredient((id) =>
                         setInlineRecipeDraft((d) => ({ ...d, ingredient_id: id })),
                       )}
@@ -1487,25 +1487,25 @@ export default function RecipeEditor({
                   key={idx}
                   className="flex gap-2 items-center bg-zinc-950 p-2 rounded-xl border border-zinc-800"
                 >
-                  <select
-                    value={item.ingredient_id}
-                    onChange={(e) => {
-                      const updated = [...recipeBuilder.items];
-                      updated[idx].ingredient_id = e.target.value;
-                      setRecipeBuilder({
-                        ...recipeBuilder,
-                        items: updated,
-                      });
-                    }}
-                    className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg p-2 text-sm text-white outline-none"
-                  >
-                    <option value="">-- Түүхий эд сонгох --</option>
-                    {ingredients.map((ing) => (
-                      <option key={ing.id} value={ing.id}>
-                        {ing.name} ({ing.unit})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex-1 min-w-0">
+                    <SearchableSelect
+                      placeholder="-- Түүхий эд сонгох --"
+                      value={item.ingredient_id}
+                      allowCustom={false}
+                      options={ingredients.map((ing) => ({
+                        value: ing.id,
+                        label: `${ing.name} (${ing.unit})`,
+                      }))}
+                      onChange={(id) => {
+                        const updated = [...recipeBuilder.items];
+                        updated[idx].ingredient_id = id;
+                        setRecipeBuilder({
+                          ...recipeBuilder,
+                          items: updated,
+                        });
+                      }}
+                    />
+                  </div>
 
                   <input
                     type="number"
@@ -1704,18 +1704,16 @@ export default function RecipeEditor({
               </button>
             </div>
 
-            <select
+            <SearchableSelect
+              placeholder="-- Түүхий эд сонгох --"
               value={quickIngId}
-              onChange={(e) => setQuickIngId(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-sm text-white outline-none"
-            >
-              <option value="">-- Түүхий эд сонгох --</option>
-              {ingredients.map((ing) => (
-                <option key={ing.id} value={ing.id}>
-                  {ing.name} ({ing.unit})
-                </option>
-              ))}
-            </select>
+              allowCustom={false}
+              options={ingredients.map((ing) => ({
+                value: ing.id,
+                label: `${ing.name} (${ing.unit})`,
+              }))}
+              onChange={(id) => setQuickIngId(id)}
+            />
             {renderAddIngredient((id) => setQuickIngId(id))}
 
             <input
