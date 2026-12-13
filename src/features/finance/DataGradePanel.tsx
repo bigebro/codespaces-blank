@@ -6,6 +6,7 @@ import { ubDay } from "@/lib/ubDate";
 import { COMPLETE_PERIOD, INCOMPLETE_PERIOD, STATUS_LABEL, SURPLUS_NOTE, topFixActions, unlockLine, dashboardTrust, trustConfirmedLine } from "@/lib/honestDashboard";
 import { gradeGuide } from "@/lib/gradeGuide";
 import { itemPurchaseLine, itemReasonsLine } from "@/lib/dashboardFactsBlock";
+import ErrorActions from "../../components/ErrorActions";
 
 type Grade = {
   ingredient_id: string;
@@ -279,7 +280,7 @@ export default function DataGradePanel({
             </div>
           ))
         )}
-        {error && <p className="text-sm text-rose-300">{error}</p>}
+        {error && <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
         {notice && <p className="text-sm text-emerald-300">{notice}</p>}
         {dialogs}
       </section>
@@ -319,7 +320,7 @@ export default function DataGradePanel({
           <p className="text-xs text-zinc-400 mt-1">{SURPLUS_NOTE}</p>
         </div>
       </div>
-      {error && <p className="text-sm text-rose-300">{error}</p>}
+      {error && <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
       {notice && <p className="text-sm text-emerald-300">{notice}</p>}
       <div className="space-y-2">
         {rows.length === 0 ? (

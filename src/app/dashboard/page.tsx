@@ -6,6 +6,7 @@ import { ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "../../lib/ubD
 import { displayAnalytics, rangeKey, shouldApplyAnalytics } from "../../lib/analyticsRange";
 import { readDashboardRangeStorage, writeDashboardRangeStorage } from "../../lib/dashboardRangeStore";
 import { roleLabel } from "../../lib/roleLabel";
+import ErrorActions from "../../components/ErrorActions";
 import { displaySourceNote, logTypeLabel, staffDisplayName, wasteFeedDetail } from "../../lib/shiftCycle";
 import { planLabel } from "../../lib/planLabel";
 import { SignedImg } from "../../components/shared/SignedImg";
@@ -875,7 +876,7 @@ function Home() {
         `"${targetChange.newName}" амжилттай буцаж "${targetChange.oldName}" (${targetChange.oldPrice.toLocaleString()}₮) боллоо!`,
       );
     } catch (err: any) {
-      alert(`Алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -894,6 +895,8 @@ function Home() {
   }, []);
   const [unlockPassword, setUnlockPassword] = useState("");
   const [unlockError, setUnlockError] = useState("");
+  // Алдааны мэдэгдэл (alert-ийн оронд): хуулах товч + Messenger.
+  const [errorToast, setErrorToast] = useState<string | null>(null);
   const [isUnlocking, setIsUnlocking] = useState(false);
 
   // ЗӨВХӨН ТУХАЙН ХАРИЛЦАГЧИЙН (activeClient) ЖОРЫГ ТАТАХ
@@ -985,7 +988,7 @@ function Home() {
       try {
         const data = JSON.parse(event.target?.result as string);
         if (!data.recipes || !Array.isArray(data.recipes)) {
-          alert("Алдаа: Энэ файл дотор жорын мэдээлэл олдсонгүй!");
+          setErrorToast("Алдаа: Энэ файл дотор жорын мэдээлэл олдсонгүй!");
           return;
         }
 
@@ -1002,7 +1005,7 @@ function Home() {
           recipesByProduct: grouped,
         });
       } catch (err) {
-        alert("JSON файл уншихад алдаа гарлаа!");
+        setErrorToast("JSON файл уншихад алдаа гарлаа!");
       }
     };
     reader.readAsText(file);
@@ -1053,7 +1056,7 @@ function Home() {
       await fetchDatabaseData(activeClient);
       alert(" Бүх жор амжилттай сэргээгдлээ!");
     } catch (err: any) {
-      alert(`Сэргээхэд алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Сэргээхэд алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -1099,7 +1102,7 @@ function Home() {
       await fetchDatabaseData(activeClient);
       alert(` "${productName}" амжилттай сэргээгдлээ!`);
     } catch (err: any) {
-      alert(`Алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -1979,7 +1982,7 @@ function Home() {
       // Аналитикийг шинэчлэн бодох
       await fetchDatabaseData(activeClient, startDate, endDate, true);
     } catch (err: any) {
-      alert("Маржин хадгалахад алдаа гарлаа: " + err.message);
+      setErrorToast("Маржин хадгалахад алдаа гарлаа: " + err.message);
     } finally {
       setLoading(false);
     }
@@ -2096,7 +2099,7 @@ function Home() {
         await fetchDatabaseData(activeClient);
       }
     } catch (err: any) {
-      alert(`Бүртгэл хийхэд алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Бүртгэл хийхэд алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -2297,7 +2300,7 @@ function Home() {
       updatePendingReview(null);
       await fetchDatabaseData(activeClient);
     } catch (err: any) {
-      alert(`Хадгалах үед алдаа гарлаа: ${err.message}`);
+      setErrorToast(`Хадгалах үед алдаа гарлаа: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -2389,6 +2392,9 @@ function Home() {
           {unlockError && (
             <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-3 rounded-xl mb-4 text-sm font-bold">
               {unlockError}
+              <div className="mt-1">
+                <ErrorActions text={unlockError} />
+              </div>
             </div>
           )}
 
@@ -3011,6 +3017,7 @@ function Home() {
                               {myPinNotice.text}
                             </p>
                           )}
+                          {myPinNotice?.error && <ErrorActions text={myPinNotice.text} className="text-rose-300" />}
                         </div>
                       )}
                     </div>
@@ -3813,6 +3820,17 @@ function Home() {
           </div>
         </main>
       </div>
+      {errorToast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[90] w-[92%] max-w-md bg-zinc-900 border border-rose-500/30 text-rose-300 rounded-2xl p-3 shadow-2xl">
+          <p className="text-sm font-bold">{errorToast}</p>
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <ErrorActions text={errorToast} />
+            <button type="button" onClick={() => setErrorToast(null)} className="bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer">
+              Хаах
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

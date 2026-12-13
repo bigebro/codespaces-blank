@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { useRecipes } from "./useRecipes";
 import RecipeHistoryModal from "./RecipeHistoryModal";
 import InlineIngredientAdd from "../ingredients/InlineIngredientAdd";
+import ErrorActions from "../../components/ErrorActions";
 import * as XLSX from "xlsx";
 import { Trash2 } from "lucide-react";
 interface RecipeEditorProps {
@@ -604,9 +605,12 @@ export default function RecipeEditor({
             </div>
           )}
           {createError && (
-            <p className="text-sm font-bold text-rose-300" role="alert">
-              {createError}
-            </p>
+            <div className="text-rose-300">
+              <p className="text-sm font-bold" role="alert">
+                {createError}
+              </p>
+              <ErrorActions text={createError} />
+            </div>
           )}
 
           {/* 1-Р МӨР: ЖОР ХОЛБОХ ЦЭС + ЗАРАХ ҮНЭ + БАТЛАХ */}
@@ -1420,9 +1424,12 @@ export default function RecipeEditor({
                   <p className="text-xs text-zinc-400">Шинэ цэс үүснэ. Үнэ хоосон бол 0.</p>
                 ))}
               {builderError && (
-                <p className="text-sm font-bold text-rose-300" role="alert">
-                  {builderError}
-                </p>
+                <div className="text-rose-300">
+                  <p className="text-sm font-bold" role="alert">
+                    {builderError}
+                  </p>
+                  <ErrorActions text={builderError} />
+                </div>
               )}
               <div className="grid grid-cols-2 gap-2">
                 <input

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import ErrorActions from "../../components/ErrorActions";
 
 // Эзэн ганцаараа таблетаа холбоно: өөрийн PIN, дараа нь 6 оронтой код.
 export default function TabletSoloSetup({ clientId }: { clientId: string }) {
@@ -119,7 +120,10 @@ export default function TabletSoloSetup({ clientId }: { clientId: string }) {
         </button>
       </form>
       {pinNotice && (
-        <p className={`text-xs font-bold ${pinNotice.error ? "text-rose-300" : "text-emerald-300"}`}>{pinNotice.text}</p>
+        <div>
+          <p className={`text-xs font-bold ${pinNotice.error ? "text-rose-300" : "text-emerald-300"}`}>{pinNotice.text}</p>
+          {pinNotice.error && <ErrorActions text={pinNotice.text} className="text-rose-300" />}
+        </div>
       )}
 
       <p className="text-xs text-zinc-300">
@@ -137,7 +141,7 @@ export default function TabletSoloSetup({ clientId }: { clientId: string }) {
           {busy ? "Гарч байна..." : "Холбох код гаргах"}
         </button>
       )}
-      {codeError && <p className="text-xs font-bold text-rose-300">{codeError}</p>}
+      {codeError && <div className="text-rose-300"><p className="text-xs font-bold">{codeError}</p><ErrorActions text={codeError} /></div>}
       <p className="text-[11px] text-zinc-500">Код 15 минут хүчинтэй.</p>
     </div>
   );

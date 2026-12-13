@@ -6,6 +6,7 @@ import BottleCountFields from "@/features/kiosk/BottleCountFields";
 import RoughCountTaps from "@/features/kiosk/RoughCountTaps";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount } from "@/lib/bottleCount";
 import { showRoughCount } from "@/lib/roughCount";
+import ErrorActions from "../../components/ErrorActions";
 import {
   displayUnit,
   nightDifference,
@@ -257,7 +258,7 @@ export default function CycleCount({
           />
           )}
           {item.unitPrice == null ? <p className="text-sm text-zinc-400">Үнэ алга</p> : null}
-          {error ? <p className="text-sm text-rose-300">{error}</p> : null}
+          {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
           <button type="button" onClick={submitCount} className="h-14 rounded-2xl bg-white text-zinc-950 font-black">
             {index + 1 === items.length ? "Дуусгах" : "Дараах"}
           </button>
@@ -270,7 +271,7 @@ export default function CycleCount({
           <p className="text-lg font-black text-white">{item.name}</p>
           <p className="text-sm text-zinc-200">{IMPLAUSIBLE_COUNT_MESSAGE}</p>
           <p className="text-sm text-zinc-400 font-mono">Оруулсан тоо: {counts[item.id]} {displayUnit(item.unit)}</p>
-          {error ? <p className="text-sm text-rose-300">{error}</p> : null}
+          {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
           <button
             type="button"
             onClick={() => remember(counts[item.id])}
@@ -333,7 +334,7 @@ export default function CycleCount({
             onChange={setValue}
             hint={`${reason.label}. Хаягдлын тоо. Зөрүү: ${Math.round((gapNow.gapQty || 0) * 1000) / 1000} ${displayUnit(item.unit)}`}
           />
-          {error ? <p className="text-sm text-rose-300">{error}</p> : null}
+          {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
           <button
             type="button"
             onClick={() => {

@@ -1,6 +1,7 @@
 "use client";
 import React, { useState } from "react";
 import { insertIngredient } from "./insertIngredient";
+import ErrorActions from "../../components/ErrorActions";
 
 const UNITS = ["гр", "мл", "ш", "кг", "л", "порц"];
 
@@ -112,9 +113,12 @@ export default function InlineIngredientAdd({
       </div>
       <p className="text-xs text-zinc-500">Үнэ заавал биш. Дараа нь «Түүхий эд» хэсгээс засаж болно.</p>
       {error && (
-        <p className="text-xs font-bold text-rose-300" role="alert">
-          {error}
-        </p>
+        <div className="text-rose-300">
+          <p className="text-xs font-bold" role="alert">
+            {error}
+          </p>
+          <ErrorActions text={error} />
+        </div>
       )}
       <div className="flex gap-2">
         <button

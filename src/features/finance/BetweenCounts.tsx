@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { ubDay } from "@/lib/ubDate";
 import { displayUnit } from "@/lib/shiftCycle";
 import { BETWEEN_COUNTS_NOTE, BETWEEN_COUNTS_TITLE, type BetweenRow, type BetweenSummary } from "@/lib/betweenCounts";
+import ErrorActions from "../../components/ErrorActions";
 
 const COLOR: Record<string, string> = {
   Verified: "bg-emerald-500/15 text-emerald-300",
@@ -86,7 +87,7 @@ export default function BetweenCounts({
           {data?.baselineAt ? ` Эхлэлийн тооллого: ${monthDay(data.baselineAt)}. Түүнээс өмнөх тооллогыг харьцуулахгүй.` : ""}
         </p>
       </div>
-      {error && <p className="text-sm text-rose-300">{error}</p>}
+      {error && <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
       {!data && !error && <p className="text-sm text-zinc-400">Ачааллаж байна...</p>}
       {data && summary && (
         <>

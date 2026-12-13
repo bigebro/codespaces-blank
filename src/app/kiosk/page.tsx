@@ -63,6 +63,7 @@ import Link from "next/link";
 import { EN_TO_MN_DICT, STATIC_DICT } from "../../lib/autoReconcile";
 import { SignedImg } from "../../components/shared/SignedImg";
 import HelpPanel, { MESSENGER_URL, copyErrorText, type HelpItem } from "../../components/HelpPanel";
+import ErrorActions, { looksLikeError } from "../../components/ErrorActions";
 import type { ShiftStatus } from "../../lib/shiftStatus";
 
 const KIOSK_HELP: HelpItem[] = [
@@ -5423,6 +5424,7 @@ const handleCloseShift = async () => {
         <div className="fixed inset-0 z-[80] bg-black/80 flex items-end sm:items-center justify-center p-4">
           <div className="bg-zinc-900 border border-zinc-700 rounded-3xl p-5 w-full max-w-md space-y-4">
             <p className="text-sm text-zinc-100 whitespace-pre-wrap">{noteText}</p>
+            {looksLikeError(noteText) && <ErrorActions text={noteText} className="text-rose-300" />}
             <button type="button" onClick={() => setNoteText(null)} className="w-full h-12 rounded-2xl bg-white text-zinc-950 font-black">
               Ойлголоо
             </button>

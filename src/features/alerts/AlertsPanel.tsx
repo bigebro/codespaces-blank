@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import ErrorActions from "../../components/ErrorActions";
 
 type AlertRow = {
   id: string;
@@ -104,7 +105,7 @@ export default function AlertsPanel() {
         <h2 className="text-xl font-black text-white">Мэдэгдэл ба баталгаа</h2>
         <p className="text-sm text-zinc-400">Аудитын олдвор, үнийн санал, захиалга, ээлж, дүрэм энд ирж баталгаажна.</p>
       </div>
-      {error && <p className="text-sm text-red-300">{error}</p>}
+      {error && <div className="text-red-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
       {alerts.length === 0 && <p className="text-sm text-zinc-500">Одоогоор мэдэгдэл алга.</p>}
       <div className="space-y-3">
         {alerts.map((alert) => (
