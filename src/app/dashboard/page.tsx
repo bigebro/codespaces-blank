@@ -58,7 +58,7 @@ import HelpPanel, { type HelpItem } from "../../components/HelpPanel";
 import ShiftStatusCard from "../../components/ShiftStatusCard";
 
 const DASHBOARD_HELP: HelpItem[] = [
-  { q: "Эхний тохиргоо хэрхэн хийх вэ?", a: "Самбарын дээд талын «Эхлэх алхмууд»-ыг дагана: түүхий эд нэмэх, анхны жор оруулах, агуулахаа тоолох, таблетаа холбох. Алхам бүр дээр дарахад холбогдох хуудас нээгдэнэ." },
+  { q: "Эхний тохиргоо хэрхэн хийх вэ?", a: "Самбарын дээд талын «Эхлэх алхмууд»-ыг дарааллаар нь дагана: 1) үнэтэй түүхий эд нэмэх, 2) цэс ба жор оруулах, 3) ПОС нэрээ цэстэй холбох, 4) ажилтан нэмэх, 5) таблет холбох, 6) анхны тооллого хийх, 7) хүсвэл тогтмол зардал нэмэх. Алхам бүр дээр «Нээх» дарахад холбогдох хуудас нээгдэнэ. «Дараа нь» дарвал хэсэг нуугдана, заавал хийх 6 алхам дуусахад өөрөө алга болно." },
   { q: "Түүхий эд ба жор", a: "Тохиргоо хэсгийн «Түүхий эд» дээр бараагаа нэмнэ. «Жор» дээр цэс бүрд хэдий хэмжээний түүхий эд орохыг бичнэ. Жор байгаа цэс зарагдахад түүхий эд автоматаар хасагдаж, өртөг тооцогдоно." },
   { q: "ПОС нэр холбох, шар жагсаалт", a: "ПОС-оос орж ирсэн нэр цэстэй таарахгүй бол «Менюний үнэ» хэсэгт шар жагсаалтаар гарна. «Сольж нэгтгэх» нь бичиг алдсан нэрийг одоо байгаа цэстэй холбоно. «+ Шинэ цэс үүсгэх» нь шинэ цэс болгож жор бичүүлнэ." },
   { q: "Зөрүү ба өртөг, Санхүү яагаад түгжигдэх вэ?", a: "Зарагдсан цэсэнд жор байхгүй бол өртөг буруу гарна. Тиймээс Санхүү түр түгжигдэж, «Жоргүй цэсийг холбох» товч гарна. Тухайн цэсэнд жор бичих эсвэл нэрийг нь холбоход түгжээ автоматаар арилна. Зөрүү гэдэг нь жороор гарах ёстой хэмжээ болон бодит тооллогын зөрүү юм." },
@@ -2898,6 +2898,10 @@ function Home() {
                     <ShiftStatusCard clientId={activeClient} />
                     <GettingStarted
                       clientId={activeClient}
+                      pos={{
+                        hasSales: salesLogs.some((s: any) => s.client_id === activeClient),
+                        unmapped: unmappedSales.length,
+                      }}
                       onOpenIngredientImport={() => {
                         setImportFocus("ingredients");
                         setActiveTab("import");
@@ -2905,6 +2909,23 @@ function Home() {
                       onOpenStep={(step) => {
                         if (step === "count") {
                           setActiveTab("inventory");
+                          return;
+                        }
+                        if (step === "staff") {
+                          setActiveTab("tasks");
+                          return;
+                        }
+                        if (step === "pos") {
+                          if (salesLogs.some((s: any) => s.client_id === activeClient)) {
+                            setCatalogTab("products");
+                            setActiveTab("settings");
+                          } else {
+                            setActiveTab("import");
+                          }
+                          return;
+                        }
+                        if (step === "opex") {
+                          setActiveTab("settings");
                           return;
                         }
                         if (step === "ingredients") {
