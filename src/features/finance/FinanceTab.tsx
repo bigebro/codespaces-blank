@@ -645,10 +645,15 @@ export default function FinanceTab({
               ) : (
                 <p className="text-2xl sm:text-3xl font-black text-white font-mono animate-in fade-in duration-150">
                   {Math.round(
-                    liveAnalytics.financial_ladder?.actual_cogs || 0,
+                    liveAnalytics.financial_ladder?.est_cogs || 0,
                   ).toLocaleString()}{" "}
                   ₮
                 </p>
+              )}
+              {showMoney && unverifiedTheo > 0 && (
+                <span className="text-[11px] text-amber-200 block font-semibold">
+                  Баталгаажаагүй, жороор тооцсон
+                </span>
               )}
               <span className="text-xs text-zinc-400 mt-2 block">
                 Онолын өртөг, зөвхөн баталгаажсан бараа:{" "}
