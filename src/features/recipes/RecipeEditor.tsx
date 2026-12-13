@@ -5,6 +5,7 @@ import SearchableSelect from "@/components/shared/SearchableSelect";
 import { supabase } from "@/lib/supabase";
 import { useRecipes } from "./useRecipes";
 import RecipeHistoryModal from "./RecipeHistoryModal";
+import InlineIngredientAdd from "../ingredients/InlineIngredientAdd";
 import * as XLSX from "xlsx";
 import { Trash2 } from "lucide-react";
 interface RecipeEditorProps {
@@ -12,6 +13,7 @@ interface RecipeEditorProps {
   setRecipes: React.Dispatch<React.SetStateAction<any[]>>;
   activeClient: string;
   ingredients: any[]; // Орцын сонголт харуулахад
+  setIngredients?: React.Dispatch<React.SetStateAction<any[]>>;
   productsList: any[]; // Зарах үнийг олоход
   aliasMap?: Record<string, string>;
   initialDraft?: { name: string; price: string } | null;
@@ -68,6 +70,7 @@ export default function RecipeEditor({
   setRecipes,
   activeClient,
   ingredients,
+  setIngredients,
   productsList,
   aliasMap = {},
   initialDraft,
@@ -368,6 +371,18 @@ export default function RecipeEditor({
       .eq("client_id", activeClient);
     if (data) setRecipes(data);
   };
+  // «+ Шинэ орц нэмэх»: шинэ түүхий эдийг үүсгээд жагсаалтад нэмж, дуудсан газрынх нь сонголт болгоно.
+  const renderAddIngredient = (onPick: (id: string) => void) =>
+    setIngredients ? (
+      <InlineIngredientAdd
+        activeClient={activeClient}
+        existing={ingredients}
+        onCreated={(row) => {
+          setIngredients((prev) => [row, ...prev]);
+          onPick(row.id);
+        }}
+      />
+    ) : null;
   const allRecipeProductNames = Array.from(
     new Set(recipes.map((r: any) => r.product_name)),
   );
@@ -826,6 +841,7 @@ export default function RecipeEditor({
             <p className="w-full text-xs text-zinc-400">
               Энэ орцын нэгжээр бичнэ. Жишээ: сүү 200 мл.
             </p>
+            {renderAddIngredient((id) => setDraftRecipeIngId(id))}
           </div>
 
           {/* 3-Р МӨР: ШИНЭ ЖОРТ НЭМЭГДСЭН ОРЦУУД (ГРАММЫГ НЬ ЗАСАХ БОЛОМЖТОЙ) */}
@@ -1159,7 +1175,7 @@ export default function RecipeEditor({
 
                   {/* + Орц нэмэх товч */}
                   {inlineAddRecipeProduct === pName ? (
-                    <div className="flex items-center gap-1.5 bg-zinc-900 border border-zinc-800/60 p-1 rounded-2xl">
+                    <div className="flex flex-wrap items-center gap-1.5 bg-zinc-900 border border-zinc-800/60 p-1 rounded-2xl">
                       <select
                         value={inlineRecipeDraft.ingredient_id}
                         onChange={(e) =>
@@ -1177,6 +1193,9 @@ export default function RecipeEditor({
                           </option>
                         ))}
                       </select>
+                      {renderAddIngredient((id) =>
+                        setInlineRecipeDraft((d) => ({ ...d, ingredient_id: id })),
+                      )}
                       <input
                         type="number"
                         placeholder="Тоо..."
@@ -1515,6 +1534,14 @@ export default function RecipeEditor({
                   )}
                 </div>
               ))}
+              {renderAddIngredient((id) => {
+                const emptyIdx = recipeBuilder.items.findIndex((it) => !it.ingredient_id);
+                const items =
+                  emptyIdx >= 0
+                    ? recipeBuilder.items.map((it, i) => (i === emptyIdx ? { ...it, ingredient_id: id } : it))
+                    : [...recipeBuilder.items, { ingredient_id: id, amount: "" }];
+                setRecipeBuilder({ ...recipeBuilder, items });
+              })}
             </div>
 
             {/* 3. ШУУД ӨРТӨГ БА МАРЖИНГ ТООЦОЖ ХАРУУЛАХ КАРТ */}
@@ -1682,6 +1709,7 @@ export default function RecipeEditor({
                 </option>
               ))}
             </select>
+            {renderAddIngredient((id) => setQuickIngId(id))}
 
             <input
               type="number"
