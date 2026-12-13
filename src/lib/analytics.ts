@@ -1123,8 +1123,10 @@ for (const key in master) {
   const standardTax10Pct = finalEbit > 0 ? Math.round(finalEbit * 0.10) : 0;
 
   let activeTaxAmount = simplifiedTax1Pct;
+  let activeTaxPct = 1;
   if (rawSettings?.tax_mode === 'standard_10pct' || (rawSettings?.tax_mode === 'auto' && isAbove300M)) {
     activeTaxAmount = standardTax10Pct;
+    activeTaxPct = 10;
   }
 
   const cashInitial = parseFloat(rawSettings?.initial_cash) || 0;
@@ -1366,6 +1368,8 @@ for (const key in master) {
       fixed_cost_multiplier: costScale.multiplier,
       fixed_cost_label: costScale.label,
       ebit: effectiveEbit,
+      tax: activeTaxAmount,
+      tax_pct: activeTaxPct,
       net_profit: effectiveNetProfit,
       net_margin: effectiveNetRevenue > 0 ? ((effectiveNetProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%"
     },
@@ -1375,6 +1379,7 @@ for (const key in master) {
       simplified_1pct: simplifiedTax1Pct,
       standard_10pct: standardTax10Pct,
       active_tax_amount: activeTaxAmount,
+      active_tax_pct: activeTaxPct,
       estimated_vat_10pct: estimatedVat10Pct
     },
     abc_summary: {

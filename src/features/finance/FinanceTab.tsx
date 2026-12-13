@@ -891,6 +891,17 @@ export default function FinanceTab({
                 </span>
               </div>
 
+              <div className="flex justify-between pt-3">
+                <span className="text-zinc-400">
+                  Татвар ({liveAnalytics?.tax_summary?.active_tax_pct ?? 1}%)
+                </span>
+                <span className="font-bold text-zinc-300 font-mono">
+                  {liveAnalytics
+                    ? `${Math.round(liveAnalytics.tax_summary?.active_tax_amount || 0) > 0 ? "-" : ""}${Math.round(liveAnalytics.tax_summary?.active_tax_amount || 0).toLocaleString()} ₮`
+                    : ""}
+                </span>
+              </div>
+
               <div className="flex justify-between pt-3.5 bg-zinc-950/60 p-3 rounded-xl border border-zinc-800">
                 <span className="text-white font-black text-base">
                   6. ЦЭВЭР АШИГ
