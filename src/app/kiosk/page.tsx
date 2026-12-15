@@ -62,7 +62,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { EN_TO_MN_DICT, STATIC_DICT } from "../../lib/autoReconcile";
 import { SignedImg } from "../../components/shared/SignedImg";
-import ZReviewPanel, { type ZReviewContext } from "../../features/kiosk/ZReviewPanel";
+import { Z_MSG } from "../../lib/zReport";
 import HelpPanel, { MESSENGER_URL, copyErrorText, type HelpItem } from "../../components/HelpPanel";
 import ErrorActions, { looksLikeError } from "../../components/ErrorActions";
 import type { ShiftStatus } from "../../lib/shiftStatus";
@@ -1117,10 +1117,10 @@ function KioskPage() {
     | "incident_report"
     | "close_shift"
     | "shift_closed"
-    | "z_review"
     | "opening_recount"
   >("initializing");
-  const [zReview, setZReview] = useState<ZReviewContext | null>(null);
+  const [zRetake, setZRetake] = useState(false);
+  const [zBgNote, setZBgNote] = useState(false);
 // ХОЛБОЛТЫН СТЭЙТ (PAIRING)
   const [pairingCodeInput, setPairingCodeInput] = useState("");
   const [isPairing, setIsPairing] = useState(false);
@@ -2224,7 +2224,7 @@ const initKioskContext = async () => {
 
   // 0 МИЛЛИСЕКУНДЭД ШУУД ХААГДАЖ ГАРДАГ ХАМГИЙН ХУРДАН ХААЛТ
 
-const handleCloseShift = async () => {
+const handleCloseShift = async (skipRead = false) => {
     if (!cycleResult || cycleResult.counts.length === 0) {
       setMsg("Эхлээд тооллогоо дуусгана уу.");
       return;
@@ -2256,12 +2256,44 @@ const handleCloseShift = async () => {
     setMsg("");
 
     try {
+      const zTokens = kioskTokens();
+      // Ээлж хаахаас өмнө нэг хурдан шалгалт: зураг тод биш бол ажилтан дахин авна. Шалгалт алдаа/удвал хаахыг саатуулахгүй.
+      let zBase64 = "";
+      let zReadable = !skipRead && !!currentShift?.id && !!zTokens.deviceToken && !!zTokens.workerToken;
+      if (zReadable) {
+        zBase64 = await zReportBase64(fileToUpload);
+        if (!zBase64) zReadable = false;
+      }
+      if (zReadable) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 8000);
+        try {
+          const res = await fetch("/api/kiosk/z-report", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "check", imageBase64: zBase64 }),
+            signal: ctrl.signal,
+          });
+          const check = await res.json().catch(() => null);
+          if (check?.ok && check.status === "retake") {
+            releaseSaveLock(closeSaveRef);
+            setZRetake(true);
+            return;
+          }
+          if (check?.ok && (check.status === "photo_only" || check.status === "blocked")) zReadable = false;
+        } catch {
+          // шалгалт алдсан бол үргэлжлүүлнэ
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      setZRetake(false);
+
       let posZUrl = null;
       if (fileToUpload) {
         posZUrl = await uploadEvidencePhoto(fileToUpload, "pos_z_reports");
       }
 
-      const zTokens = kioskTokens();
       await kioskOps("shift.close", {
         id: currentShift?.id,
         pos_z_image_url: posZUrl,
@@ -2287,12 +2319,17 @@ const handleCloseShift = async () => {
 
       setMsg("");
       setHideNoShiftBanner(false);
-      if (posZUrl && currentShift?.id && zTokens.deviceToken && zTokens.workerToken) {
-        setZReview({ ...zTokens, shiftId: currentShift.id, imagePath: posZUrl, file: fileToUpload });
-        setStep("z_review");
-      } else {
-        setStep("shift_closed");
+      // Z тайланг дэвсгэрт уншина: ажилтан хүлээхгүй. Эргэлзээтэй мөр, дахин авах үр дүн эзний хуудсанд гарна.
+      const readQueued = zReadable && !!posZUrl && !!zBase64;
+      if (readQueued) {
+        void fetch("/api/kiosk/z-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "read", imageBase64: zBase64, imagePath: posZUrl }),
+        }).catch(() => undefined);
       }
+      setZBgNote(readQueued);
+      setStep("shift_closed");
       setSelectedWorker(null);
       localStorage.removeItem("kiosk_worker_token");
       setActiveShift(null);
@@ -2573,21 +2610,11 @@ const handleCloseShift = async () => {
         )}
 
         {/* ЭЭЛЖ ХААГДСАНЫ ДАРАА */}
-        {step === "z_review" && zReview && (
-          <ZReviewPanel
-            ctx={zReview}
-            toBase64={zReportBase64}
-            uploadPhoto={(file) => uploadEvidencePhoto(file, "pos_z_reports")}
-            onDone={() => {
-              setZReview(null);
-              setStep("shift_closed");
-            }}
-          />
-        )}
         {step === "shift_closed" && (
           <div className="w-full h-full bg-zinc-900 p-6 rounded-3xl border border-zinc-800 shadow-xl flex flex-col items-center justify-center text-center gap-4">
             <ShieldCheck className="text-emerald-400 h-12 w-12" />
             <h2 className="text-2xl font-black text-white">Ээлж хаагдлаа</h2>
+            {zBgNote && <p className="text-sm text-emerald-300 max-w-xs">Z тайланг автоматаар уншиж байна.</p>}
             <p className="text-sm text-zinc-400 max-w-xs">Дараагийн ээлжийг эхлүүлэхийн тулд доорх товчийг дарна уу</p>
             <button
               type="button"
@@ -5112,6 +5139,19 @@ const handleCloseShift = async () => {
                         <p className="text-xs font-bold text-emerald-300">Зураг сонгогдлоо</p>
                       </div>
                     ) : null}
+                    {zRetake && (
+                      <div className="mb-1.5 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2 space-y-1.5">
+                        <p className="text-xs font-bold text-amber-300">{Z_MSG.retake}</p>
+                        <button
+                          type="button"
+                          onClick={() => void handleCloseShift(true)}
+                          disabled={isAiLoading}
+                          className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-2 rounded-lg text-xs disabled:opacity-40 cursor-pointer"
+                        >
+                          Алгасах
+                        </button>
+                      </div>
+                    )}
                     <div className="flex gap-2">
                       <input
                         type="file"
@@ -5120,7 +5160,10 @@ const handleCloseShift = async () => {
                         id="pos-z-camera"
                         className="hidden"
                         onChange={(e) => {
-                          if (e.target.files?.[0]) setPosZFile(e.target.files[0]);
+                          if (e.target.files?.[0]) {
+                            setPosZFile(e.target.files[0]);
+                            setZRetake(false);
+                          }
                         }}
                       />
                       <label
@@ -5136,7 +5179,10 @@ const handleCloseShift = async () => {
                         id="pos-z-gallery"
                         className="hidden"
                         onChange={(e) => {
-                          if (e.target.files?.[0]) setPosZFile(e.target.files[0]);
+                          if (e.target.files?.[0]) {
+                            setPosZFile(e.target.files[0]);
+                            setZRetake(false);
+                          }
                         }}
                       />
                       <label
@@ -5165,7 +5211,7 @@ const handleCloseShift = async () => {
                   </button>
                   <button
                     type="button"
-                    onClick={handleCloseShift}
+                    onClick={() => void handleCloseShift()}
                     disabled={isAiLoading || !posZFile || actualCashDrawer.trim() === ""}
                     className="flex-1 bg-white text-zinc-950 font-black py-3 rounded-xl text-xs disabled:opacity-40 flex items-center justify-center gap-2"
                   >
