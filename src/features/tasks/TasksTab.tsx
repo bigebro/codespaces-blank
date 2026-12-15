@@ -31,6 +31,8 @@ export default function TasksTab({
   fetchDatabaseData,
   setSelectedImageModal,
 }: TasksTabProps) {
+  const [zReview, setZReview] = React.useState<Record<string, boolean>>({});
+  const zReviewCount = Object.values(zReview).filter(Boolean).length;
   return (
     <>
       <div className="space-y-8">
@@ -508,6 +510,9 @@ export default function TasksTab({
               <Activity className="h-5 w-5" /> Хаагдсан ээлжүүдийн түүх (Shift
               History)
             </h3>
+            {zReviewCount > 0 && (
+              <p className="mb-3 text-sm font-bold text-amber-300">Шалгах Z: {zReviewCount} ээлж</p>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
@@ -597,6 +602,8 @@ export default function TasksTab({
                               )}
                               {s.pos_z_image_url && (
                                 <ZReportCell
+                                  shiftId={s.id}
+                                  onReview={(id, needs) => setZReview((prev) => (prev[id] === needs ? prev : { ...prev, [id]: needs }))}
                                   stored={s.pos_z_image_url}
                                   title={`ПОС Z-Тайлан: ${s.character_role}`}
                                   onOpen={setSelectedImageModal}

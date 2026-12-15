@@ -668,7 +668,7 @@ const Z_REPORT_PROMPT = [
   '- "readable": false if the photo is blurry, dark, or not a Z report.',
   '- "cut_off": true if part of the item list or the total is cut off or hidden.',
   '- "has_item_lines": true only if the report lists sales per product (name + quantity). False if it shows only totals.',
-  '- "lines": one entry per printed product line: "name" (exact printed name), "qty" (quantity sold), "unit_price" (printed unit price or null), "amount" (printed line amount or null).',
+  '- "lines": one entry per printed product line: "name" (exact printed name), "qty" (quantity sold), "unit_price" (the printed price per unit, often a column named "Үнэ" or "Price", or null), "amount" (the line\'s total sales for that product, often a column named "Нийт борлуулалт", "Дүн", "Total" or "Amount", usually close to qty × unit_price, or null). Never take unit_price or amount from a discount, tax, refund or other column that is 0 or empty for most lines; if you cannot tell which column is the line total, use null instead of 0.',
   '- "report_total": the printed grand total sales amount (number) or null if not visible.',
   '- "item_count_total": the printed total number of items sold, or null if not printed.',
   "Numbers must be plain numbers without separators or currency signs. Do not include tax, discount, payment-method or subtotal rows as product lines.",
@@ -698,6 +698,54 @@ const Z_REPORT_SCHEMA = {
   },
   required: ["readable", "cut_off", "has_item_lines", "lines", "report_total"],
 };
+
+// Ээлж хаахаас өмнөх хурдан шалгалт: зураг тод, бүтэн, нийт дүн харагдаж байна уу (мөр уншихгүй).
+const Z_CHECK_PROMPT = [
+  'Look at this photo of a cafe POS "Z report" (end-of-day sales summary). Do not read the lines.',
+  "Return JSON with:",
+  '- "readable": false if the photo is blurry, too dark, or not a Z report.',
+  '- "cut_off": true if part of the item list or the bottom total is cut off or hidden.',
+  '- "total_visible": true only if the grand total row is visible and legible.',
+].join("\n");
+
+const Z_CHECK_SCHEMA = {
+  type: "object",
+  properties: {
+    readable: { type: "boolean" },
+    cut_off: { type: "boolean" },
+    total_visible: { type: "boolean" },
+  },
+  required: ["readable", "cut_off", "total_visible"],
+};
+
+/** Нэг хурдан дуудлага. Алдаа гарвал null (дуудагч нь хаахыг хориглохгүй). */
+export async function checkZReportImage(base64Image: string): Promise<unknown | null> {
+  if (!geminiApiKey()) return null;
+  const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, "");
+  try {
+    const response = await getGenAI().models.generateContent({
+      model: MODELS.flash,
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: Z_CHECK_PROMPT }, { inlineData: { data: cleanBase64, mimeType: "image/jpeg" } }],
+        },
+      ],
+      config: {
+        temperature: 0,
+        responseMimeType: "application/json",
+        responseSchema: Z_CHECK_SCHEMA as never,
+        maxOutputTokens: 128,
+        thinkingConfig: { thinkingLevel: "MINIMAL" } as never,
+      },
+    });
+    const text = (response.text || "").replace(/^[^{]*/, "").replace(/[^}]*$/, "").trim();
+    return text ? JSON.parse(text) : null;
+  } catch (e: any) {
+    console.warn("Gemini Z check failed:", e?.message);
+    return null;
+  }
+}
 
 export async function readZReportImage(base64Image: string): Promise<unknown | null> {
   const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, "");
