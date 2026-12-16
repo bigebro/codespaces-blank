@@ -342,6 +342,7 @@ function Home() {
   } | null>(null);
   const [userClient, setUserClient] = useState<string>("");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
   // Navigation State
   const [activeTab, setActiveTab] = useState<
     | "dashboard"
@@ -354,6 +355,11 @@ function Home() {
     | "ai_cfo"
     | "alerts"
   >("dashboard");
+    useEffect(() => {
+if (typeof window !== "undefined" && window.innerWidth < 768) {
+setIsSidebarOpen(false);
+}
+}, [activeTab]);
   const [importFocus, setImportFocus] = useState<null | "ingredients">(null);
   const [tabFromUrlReady, setTabFromUrlReady] = useState(false);
   useEffect(() => {
@@ -2538,7 +2544,7 @@ function Home() {
         className={`
           fixed md:relative inset-y-0 left-0 z-40 h-full
           flex flex-col flex-shrink-0 bg-zinc-950 border-zinc-800/80
-          transition-all duration-300 ease-in-out overflow-hidden whitespace-nowrap
+          transition-transform duration-150 ease-out overflow-hidden whitespace-nowrap
           ${
             isSidebarOpen
               ? "translate-x-0 w-64 border-r"
