@@ -1634,9 +1634,14 @@ if (cols.length === 2 && costIdx > qtyIdx) {
 
       const countsToInsert: any[] = [];
       const unmatched: string[] = [];
-      const defaultDate = auditDate
-        ? ubDayStartIso(auditDate)
-        : ubDayStartIso(startDate);
+    const targetDay = auditDate || startDate;
+      const todayUb = ubDay(new Date());
+      const defaultDate =
+        auditType === "end"
+          ? targetDay >= todayUb
+            ? new Date().toISOString()
+            : ubDayEndIso(targetDay)
+          : ubDayStartIso(targetDay);
       const cleanType = auditType === "start" ? "start" : "end";
       const currentActor =
         user?.user_metadata?.full_name ||
