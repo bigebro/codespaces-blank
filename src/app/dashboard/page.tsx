@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, startTransition } from "react";
 import { supabase } from "../../lib/supabase";
-import { detectRangeMode, ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "../../lib/ubDate";
+import { detectRangeMode, monthEndDay, monthStartDay, ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "../../lib/ubDate";
 import { displayAnalytics, rangeKey, shouldApplyAnalytics } from "../../lib/analyticsRange";
 import { readDashboardRangeStorage, writeDashboardRangeStorage } from "../../lib/dashboardRangeStore";
 import { roleLabel } from "../../lib/roleLabel";
@@ -176,12 +176,9 @@ export function OperlinkLogo({
     </svg>
   );
 }
-// Монголын цагийн бүсээр YYYY-MM-DD огноог 100% зөв гаргах функц:
+
 function getLocalDateStr(d: Date = new Date()): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return ubDay(d);
 }
 function cleanString(str: string) {
   return String(str || "")
@@ -384,21 +381,10 @@ setIsSidebarOpen(false);
   const [activeClient, setActiveClient] = useState<string>("");
   const [showHelp, setShowHelp] = useState(false);
   const [tasks, setTasks] = useState<any[]>([]);
-// 1. Сарыг динамикаар эхлүүлэх (Одоогийн сар)
-  const [startDate, setStartDate] = useState(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    return `${y}-${m}-01`;
-  });
 
-  const [endDate, setEndDate] = useState(() => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth() + 1;
-    const lastDay = new Date(y, m, 0).getDate(); // Тухайн сарын сүүлийн өдрийг автоматаар бодно (28, 30, 31)
-    return `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
-  });
+const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())));
+  const [endDate, setEndDate] = useState(() => monthEndDay(ubDay(new Date())));
+
   const [rangeMode, setRangeMode] = useState<RangeMode>("month");
   // localStorage-ийг effect-д уншина (SSR/hydration зөрөхгүй).
   const [rangeReady, setRangeReady] = useState(false);
@@ -756,14 +742,17 @@ setIsSidebarOpen(false);
     const alerts: any[] = [];
     const seenIngs = new Set<string>();
 
-    const currentPurchases = inventoryLogs.filter(
-      (l: any) =>
-        l.client_id === activeClient &&
-        l.type === "purchase" &&
-        l.ingredient_id &&
-        l.date >= startDate &&
-        l.date <= endDate,
-    );
+ const currentPurchases = inventoryLogs.filter((l: any) => {
+      if (
+        l.client_id !== activeClient ||
+        l.type !== "purchase" ||
+        !l.ingredient_id ||
+        !l.date
+      )
+        return false;
+      const d = ubDay(l.date);
+      return d >= startDate && d <= endDate;
+    });
 
     currentPurchases.forEach((p: any) => {
       const ing = ingredients.find((i: any) => i.id === p.ingredient_id);
@@ -2376,15 +2365,14 @@ setIsSidebarOpen(false);
       for (let m = 1; m <= 12; m++) monthsSet.add(String(y) + "-" + String(m).padStart(2, "0"));
     });
 
-    // 2. Зөвхөн борлуулалт орсон саруудыг л авна
-    salesLogs
+salesLogs
       .filter((s) => s.client_id === activeClient && s.date)
-      .forEach((s) => monthsSet.add(s.date.substring(0, 7)));
+      .forEach((s) => monthsSet.add(ubDay(s.date).substring(0, 7)));
 
         // 3. Тооллого эсвэл зардал орсон саруудыг нэмэх:
     (inventoryLogs || [])
       .filter((l) => l.client_id === activeClient && l.date)
-      .forEach((l) => monthsSet.add(l.date.substring(0, 7)));
+      .forEach((l) => monthsSet.add(ubDay(l.date).substring(0, 7)));
 
     // Хэрэв огт борлуулалт ороогүй шинэ салбар бол одоогийн сарыг харуулна
     if (monthsSet.size === 0) {
