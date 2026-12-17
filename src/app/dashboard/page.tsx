@@ -57,6 +57,27 @@ import GettingStarted from "@/features/onboarding/GettingStarted";
 import HelpPanel, { type HelpItem } from "../../components/HelpPanel";
 import ShiftStatusCard from "../../components/ShiftStatusCard";
 
+// Таб нэг удаа нээгдсэний дараа DOM-д үлдэж, нуугдаж харагдана: өөр таб руу ороод буцахад бичсэн зүйл хэвээр байна.
+// key={activeClient}-ээр кафе солиход шинээр үүснэ, тиймээс бичсэн зүйл өөр кафе руу дамжихгүй.
+function KeepAliveTab({
+  active,
+  className = "",
+  children,
+}: {
+  active: boolean;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const [visited, setVisited] = useState(active);
+  if (active && !visited) setVisited(true);
+  if (!active && !visited) return null;
+  return (
+    <div className={active ? className || undefined : "hidden"} aria-hidden={active ? undefined : true}>
+      {children}
+    </div>
+  );
+}
+
 const DASHBOARD_HELP: HelpItem[] = [
   { q: "Эхний тохиргоо хэрхэн хийх вэ?", a: "Самбарын дээд талын «Эхлэх алхмууд»-ыг дарааллаар нь дагана: 1) үнэтэй түүхий эд нэмэх, 2) цэс ба жор оруулах, 3) борлуулалт оруулж (ПОС импорт эсвэл Z тайлангаас гараар), нэрсийг цэстэй холбох (борлуулалт орох хүртэл заавал биш), 4) ажилтан нэмэх, 5) таблет холбох, 6) анхны тооллого хийх, 7) хүсвэл тогтмол зардал нэмэх. Алхам бүр дээр «Нээх» дарахад холбогдох хуудас нээгдэнэ. «Дараа нь» дарвал хэсэг нуугдана, заавал хийх алхмууд дуусахад өөрөө алга болно." },
   { q: "Түүхий эд ба жор", a: "Тохиргоо хэсгийн «Түүхий эд» дээр бараагаа нэмнэ. «Жор» дээр цэс бүрд хэдий хэмжээний түүхий эд орохыг бичнэ. Жор байгаа цэс зарагдахад түүхий эд автоматаар хасагдаж, өртөг тооцогдоно." },
@@ -2908,7 +2929,8 @@ salesLogs
                   {/* ========================================================================= */}
                   {/* 1. САНХҮҮГИЙН ХЯНАЛТ (COGS ALIGNMENT & LIVE FEED БҮХИЙ ШИНЭ ИНТЕРФЕЙС)      */}
                   {/* ========================================================================= */}
-                  {activeTab === "dashboard" && userRole === "owner" && (
+                  {userRole === "owner" && (
+                  <KeepAliveTab key={activeClient} active={activeTab === "dashboard"}>
                     <>
                       {tenantInfo && tenantInfo.daysLeft <= 3 && (
                         <div className="mb-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
@@ -2999,14 +3021,19 @@ salesLogs
                        setUpsellFeature = {setUpsellFeature}
                     />
                     </>
+                  </KeepAliveTab>
                   )}
 
-                  {activeTab === "alerts" && userRole === "owner" && <AlertsPanel />}
+                  {userRole === "owner" && (
+                    <KeepAliveTab key={activeClient} active={activeTab === "alerts"}>
+                      <AlertsPanel />
+                    </KeepAliveTab>
+                  )}
 
          {/* 2. AI CFO CHAT TAB (OWNER ONLY) */}
 
               {userRole === "owner" && (
-                <div className={activeTab === "ai_cfo" ? "block" : "hidden"}>
+                <div key={activeClient} className={activeTab === "ai_cfo" ? "block" : "hidden"}>
                   {String(tenantInfo?.plan || "").toLowerCase() === "starter" && !tenantInfo?.isTrial ? (
                     <StarterAiLock
                       onUpgrade={() => {
@@ -3026,7 +3053,7 @@ salesLogs
                 </div>
               )}
                   {/* 3.  STAFF PORTAL (INPUTS) */}
-                  {activeTab === "operations" && (
+                  <KeepAliveTab key={activeClient} active={activeTab === "operations"}>
                     <div>
                       {/* ЗӨВХӨН АЖИЛТАНД ХАРАГДАХ PIN ТОХИРУУЛАХ КАРТ */}
                       {userRole !== "owner" && (
@@ -3098,10 +3125,10 @@ salesLogs
                         </div>
                       )}
                     </div>
-                  )}
+                  </KeepAliveTab>
 
                   {/* 5. SPREADSHEET BULK STOCK TAKE TAB */}
-                  {activeTab === "inventory" && (
+                  <KeepAliveTab key={activeClient} active={activeTab === "inventory"}>
                     <InventoryTab
                       onAddIngredients={() => {
                         setCatalogTab("ingredients");
@@ -3119,11 +3146,11 @@ salesLogs
                       editingTranslation={editingTranslation}
                       setEditingTranslation={setEditingTranslation}
                     />
-                  )}
+                  </KeepAliveTab>
 
                   {/* 6. BULK CLIPBOARD PASTE TAB */}
 
-                  {activeTab === "import" && (
+                  <KeepAliveTab key={activeClient} active={activeTab === "import"}>
                     <ImportTab
                       focusSection={importFocus}
                       onFocusConsumed={() => setImportFocus(null)}
@@ -3145,10 +3172,11 @@ salesLogs
                       setAutoPilotActivity={setAutoPilotActivity}
                       updatePendingReview={updatePendingReview}
                     />
-                  )}
+                  </KeepAliveTab>
 
                   {/* 7. TASK & ROLE MANAGEMENT TAB */}
-                  {activeTab === "tasks" && userRole === "owner" && (
+                  {userRole === "owner" && (
+                  <KeepAliveTab key={activeClient} active={activeTab === "tasks"}>
                     <TasksTab
                       activeClient={activeClient}
                       workersList={workersList}
@@ -3160,6 +3188,7 @@ salesLogs
                       fetchDatabaseData={fetchDatabaseData}
                       setSelectedImageModal={setSelectedImageModal}
                     />
+                  </KeepAliveTab>
                   )}
 
                   {/* DYNAMIC DAILY OPERATIONAL AUDIT TIMELINE */}
@@ -3470,7 +3499,8 @@ salesLogs
                     )}
 
                   {/* 8. 100% ДИНАМИК САНХҮҮ, ХӨРӨНГӨ, ТОХИРГООНЫ ТАБ */}
-                  {activeTab === "settings" && userRole === "owner" && (
+                  {userRole === "owner" && (
+                  <KeepAliveTab key={activeClient} active={activeTab === "settings"}>
                     <div className="space-y-6">
                       {/* ХЭРЭГЛЭГЧИЙН ИДЭВХТЭЙ БАГЦЫН МЭДЭЭЛЭЛ (SETTINGS) */}
                       <div className="bg-zinc-900/60 p-5 rounded-2xl border border-zinc-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shadow-xl">
@@ -3544,8 +3574,10 @@ salesLogs
                         pendingCategoryReview={pendingCategoryReview}
                         updatePendingReview={updatePendingReview}
                         commitFinalSales={commitFinalSales}
+                        visible={activeTab === "settings"}
                       />
                     </div>
+                  </KeepAliveTab>
                   )}
 
                   {/* FULL-SCREEN EVIDENCE IMAGE VIEWER MODAL */}

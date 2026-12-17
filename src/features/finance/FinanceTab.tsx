@@ -141,6 +141,9 @@ export default function FinanceTab({
 
   // 5. ДОТООД ХАЙЛТ БА ҮНИЙН ТӨЛӨВҮҮД (Эндээсээ ажиллана):
   const [financeView, setFinanceView] = useState<"report" | "team">("report");
+  // «Баг» нэг удаа нээгдсэний дараа DOM-д үлдэж нуугдана: «Тайлан» руу ороод буцахад бичсэн зүйл хэвээр байна.
+  const [teamVisited, setTeamVisited] = useState(false);
+  if (financeView === "team" && !teamVisited) setTeamVisited(true);
   const [spikeSearch, setSpikeSearch] = useState("");
   const [isSpikesExpanded, setIsSpikesExpanded] = useState(false);
   const [marginSearch, setMarginSearch] = useState("");
@@ -198,9 +201,12 @@ export default function FinanceTab({
             Баг
           </button>
         </div>
-        {financeView === "team" ? (
-          <TeamBoard scorecard={liveAnalytics?.scorecard} team={liveAnalytics?.team_goal} />
-        ) : (
+        {teamVisited && (
+          <div className={financeView === "team" ? undefined : "hidden"}>
+            <TeamBoard scorecard={liveAnalytics?.scorecard} team={liveAnalytics?.team_goal} />
+          </div>
+        )}
+        <div className={financeView === "report" ? undefined : "hidden"}>
         <>
         {/* ТӨЛБӨРИЙН САНУУЛГА / БАНКНЫ ДАНСНЫ БАННЕР */}
         {tenantInfo?.isExpired && (
@@ -1296,7 +1302,7 @@ export default function FinanceTab({
           />
         )}
         </>
-        )}
+        </div>
       </div>
     </>
   );

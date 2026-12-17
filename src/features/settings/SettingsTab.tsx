@@ -82,6 +82,7 @@ interface SettingsTabProps {
   openRecipeNonce?: number;
   focusTablet?: boolean;
   onTabletFocused?: () => void;
+  visible?: boolean;
 }
 
 // Хоосон каталогийг «(0)» биш «хоосон» гэж харуулна.
@@ -127,6 +128,7 @@ export default function SettingsTab({
   openRecipeNonce = 0,
   focusTablet = false,
   onTabletFocused,
+  visible = true,
 }: SettingsTabProps) {
   const [localCatalogTab, setLocalCatalogTab] = useState<
     "ingredients" | "products" | "recipes"
@@ -137,6 +139,13 @@ export default function SettingsTab({
   const ingredientNonce = openAddNonce + localAddNonce;
   const onTabletFocusedRef = useRef(onTabletFocused);
   onTabletFocusedRef.current = onTabletFocused;
+
+  // Дэд таб нэг удаа нээгдсэний дараа DOM-д үлдэж нуугдана: таб солиод буцахад бичсэн зүйл хэвээр байна.
+  const [visitedCatalog, setVisitedCatalog] = useState<string[]>([]);
+  if (!visitedCatalog.includes(catalogTab)) setVisitedCatalog([...visitedCatalog, catalogTab]);
+  // Sidebar таб бүр дата татахдаа loading-ийг асаадаг. Нэг удаа ачаалсны дараа каталогийг spinner-ээр сольж устгахгүй.
+  const [catalogLoaded, setCatalogLoaded] = useState(!loading);
+  if (!loading && !catalogLoaded) setCatalogLoaded(true);
 
   useEffect(() => {
     if (!focusTablet) return;
@@ -156,9 +165,19 @@ export default function SettingsTab({
   }, [openAddNonce, openRecipeNonce]);
   //  Мастер Каталог: Checkbox олноор сонгох & Шинээр нэмэх State-үүд
 
-  const { ingredients, setIngredients } = useIngredients(activeClient);
-  const { productsList, setProductsList } = useProducts(activeClient);
-  const { recipes, setRecipes } = useRecipes(activeClient, ingredients);
+  const { ingredients, setIngredients, fetchIngredients } = useIngredients(activeClient);
+  const { productsList, setProductsList, fetchProducts } = useProducts(activeClient);
+  const { recipes, setRecipes, fetchRecipes } = useRecipes(activeClient, ingredients);
+  // Тохиргоо DOM-д үлддэг тул дахин нээх бүрд каталогийг шинэчилнэ (өмнө нь дахин mount хийхэд татдаг байсан). Бичсэн ноорог хэвээр үлдэнэ.
+  const wasVisibleRef = useRef(visible);
+  useEffect(() => {
+    const becameVisible = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (!becameVisible) return;
+    void fetchIngredients();
+    void fetchProducts();
+    void fetchRecipes();
+  }, [visible, fetchIngredients, fetchProducts, fetchRecipes]);
   const [targetRecipeDraft, setTargetRecipeDraft] = useState<{
     name: string;
     price: string;
@@ -336,7 +355,7 @@ export default function SettingsTab({
           </div>
 
           {/* ТОЛГОЙ БА 3 ТАБ СОЛИГЧ-ийн яг доор */}
-          {loading ? (
+          {loading && !catalogLoaded ? (
             <div className="flex justify-center items-center py-20">
               <div className="h-8 w-8 border-2 border-zinc-700 border-t-transparent rounded-full animate-spin shadow-[0_0_10px_rgba(16,185,129,0.3)]" />
             </div>
@@ -345,19 +364,22 @@ export default function SettingsTab({
               {/* ========================================================================= */}
               {/* 1.  ТҮҮХИЙ ЭД (ХҮСНЭГТ ДОТРОО ШУУД НЭМЭХ & ШУУД ЗАСАХ)                   */}
               {/* ========================================================================= */}
-              {catalogTab === "ingredients" && (
+              {visitedCatalog.includes("ingredients") && (
+                <div className={catalogTab === "ingredients" ? undefined : "hidden"}>
                 <IngredientsPanel
                   activeClient={activeClient}
                   ingredients={ingredients}
                   setIngredients={setIngredients}
                   openAddNonce={ingredientNonce}
                 />
+                </div>
               )}
 
               {/* ========================================================================= */}
               {/* 2.  МЕНЮ & ЗАРАХ ҮНЭ (ХҮСНЭГТ ДОТРОО ШУУД НЭМЭХ & ШУУД ЗАСАХ)            */}
               {/* ========================================================================= */}
-              {catalogTab === "products" && (
+              {visitedCatalog.includes("products") && (
+                <div className={catalogTab === "products" ? undefined : "hidden"}>
                 <ProductsPanel
                   activeClient={activeClient}
                   recipes={recipes}
@@ -370,13 +392,15 @@ export default function SettingsTab({
                   productsList={productsList}
                   setProductsList={setProductsList}
                 />
+                </div>
               )}
 
               {/* ========================================================================= */}
               {/* 3.  ЖОР (САДААГҮЙ, САНАМСАРГҮЙ ЗАСАГДАХААС ХАМГААЛАГДСАН ШУУД ӨӨРЧЛӨЛТ) */}
               {/* ========================================================================= */}
-              {catalogTab === "recipes" &&
-                (() => {
+              {visitedCatalog.includes("recipes") && (
+                <div className={catalogTab === "recipes" ? undefined : "hidden"}>
+                {(() => {
                   return (
                     <RecipeEditor
                       setRecipes={setRecipes}
@@ -397,6 +421,8 @@ export default function SettingsTab({
                     />
                   );
                 })()}
+                </div>
+              )}
             </>
           )}
         </div>
