@@ -220,7 +220,7 @@ export default function ImportTab({
       !["spoilage", "staff_meal", "testing", "other"].includes(l.type)
     )
       return false;
-    const d = l.date.split("T")[0];
+    const d = ubDay(l.date);
     return d >= startDate && d <= endDate;
   });
   const existingKitchenCount = existingKitchenLogs.length;
@@ -270,7 +270,7 @@ export default function ImportTab({
   const existingPurchases = inventoryLogs.filter((l) => {
     if (!l.date || l.client_id !== activeClient || l.type !== "purchase")
       return false;
-    const d = l.date.split("T")[0];
+    const d = ubDay(l.date);
     return d >= startDate && d <= endDate;
   });
   const existingPurchasesCost = existingPurchases.reduce(
@@ -327,7 +327,7 @@ export default function ImportTab({
   // Сонгосон огноон дахь бодит төлөвүүдийг тоолох (Status Badges)
   const existingSales = salesLogs.filter((s) => {
     if (!s.date || s.client_id !== activeClient) return false;
-    const d = s.date.split("T")[0];
+    const d = ubDay(s.date);
     return d >= startDate && d <= endDate;
   });
 
@@ -338,12 +338,10 @@ export default function ImportTab({
 
   const aliasMap: Record<string, string> = {};
   // Монголын цагийн бүсээр YYYY-MM-DD огноог 100% зөв гаргах функц:
-  function getLocalDateStr(d: Date = new Date()): string {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  }
+ function getLocalDateStr(d: Date = new Date()): string {
+  return ubDay(d);
+}
+
   function cleanString(str: string) {
     return String(str || "")
       .replace(/[\u00a0\s]+/g, " ")
@@ -365,7 +363,7 @@ export default function ImportTab({
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
-      hour12: false,
+     hourCycle: "h23",
     }).format(now);
 
     let parsedDay: string | null = null;
@@ -1636,9 +1634,14 @@ if (cols.length === 2 && costIdx > qtyIdx) {
 
       const countsToInsert: any[] = [];
       const unmatched: string[] = [];
-      const defaultDate = auditDate
-        ? ubDayStartIso(auditDate)
-        : ubDayStartIso(startDate);
+    const targetDay = auditDate || startDate;
+      const todayUb = ubDay(new Date());
+      const defaultDate =
+        auditType === "end"
+          ? targetDay >= todayUb
+            ? new Date().toISOString()
+            : ubDayEndIso(targetDay)
+          : ubDayStartIso(targetDay);
       const cleanType = auditType === "start" ? "start" : "end";
       const currentActor =
         user?.user_metadata?.full_name ||
@@ -1769,7 +1772,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           {renderDetailTable(
             ["Огноо", "Бүтээгдэхүүн", "Тоо", "Орлого"],
             existingSales.map((r: any) => [
-              String(r.date || "").split("T")[0] || "—",
+              r.date ? ubDay(r.date) : "—",
               r.product_name || "—",
               fmtNum(r.quantity_sold),
               `${Math.round(Number(r.total_revenue) || 0).toLocaleString()} ₮`,
@@ -1882,7 +1885,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           {renderDetailTable(
             ["Огноо", "Бараа", "Тоо", "Нийт өртөг"],
             existingPurchases.map((r: any) => [
-              String(r.date || "").split("T")[0] || "—",
+              r.date ? ubDay(r.date) : "—",
               ingredientName(r.ingredient_id) || r.non_food_item || "—",
               fmtNum(r.quantity),
               `${Math.round(Number(r.total_cost) || 0).toLocaleString()} ₮`,
@@ -2130,7 +2133,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                   existingKitchenLogs.map((r: any) => {
                     const src = wasteSource(r);
                     return [
-                      String(r.date || "").split("T")[0] || "—",
+                      r.date ? ubDay(r.date) : "—",
                       WASTE_TYPE_LABEL[r.type] || r.type || "—",
                       ingredientName(r.ingredient_id) || r.non_food_item || "—",
                       fmtNum(Math.abs(Number(r.quantity) || 0)),
