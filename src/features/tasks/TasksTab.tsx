@@ -603,6 +603,7 @@ export default function TasksTab({
                               {s.pos_z_image_url && (
                                 <ZReportCell
                                   shiftId={s.id}
+                                  clientId={activeClient}
                                   onReview={(id, needs) => setZReview((prev) => (prev[id] === needs ? prev : { ...prev, [id]: needs }))}
                                   stored={s.pos_z_image_url}
                                   title={`ПОС Z-Тайлан: ${s.character_role}`}

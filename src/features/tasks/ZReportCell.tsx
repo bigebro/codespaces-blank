@@ -16,6 +16,7 @@ type Sidecar = {
   skipped?: string[];
   uncertain?: ZUncertainLine[];
   menu?: { name: string; price: number }[];
+  reason?: string;
 };
 type LinePick = { product: string; qty: string };
 
@@ -40,12 +41,14 @@ const NOTE: Record<string, string> = {
 /** Эзний ээлжийн жагсаалт: Z зураг + уншсан мөрүүд. Төлөв үргэлж серверийн JSON-оос уншигдана (хуудас шинэчилсэн, өөр төхөөрөмжөөс ч хэвээр). */
 export default function ZReportCell({
   shiftId,
+  clientId,
   onReview,
   stored,
   title,
   onOpen,
 }: {
   shiftId: string;
+  clientId?: string;
   onReview?: (shiftId: string, needsReview: boolean) => void;
   stored: string;
   title: string;
@@ -56,6 +59,7 @@ export default function ZReportCell({
   const [picks, setPicks] = useState<Record<string, LinePick>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [liveMenu, setLiveMenu] = useState<{ name: string; price: number }[]>([]);
 
   const load = useCallback(async () => {
     const path = stored.split("?")[0];
@@ -92,6 +96,24 @@ export default function ZReportCell({
   }, [load]);
 
   const needsReview = data?.status === "partial" && (data.uncertain || []).length > 0;
+
+  // Хянах мөр нээгдэхэд одоогийн цэсийг шинээр татна: хуучин JSON-ы цэс хоосон байсан ч сонголт гарна.
+  useEffect(() => {
+    if (!open || !needsReview || !clientId) return;
+    let cancel = false;
+    void (async () => {
+      const { data: rows, error } = await supabase.from("products").select("name, selling_price").eq("client_id", clientId);
+      if (cancel) return;
+      if (error) {
+        setErr("Цэсийг ачаалж чадсангүй. Хуудсаа шинэчилнэ үү.");
+        return;
+      }
+      setLiveMenu((rows || []).map((p: any) => ({ name: String(p.name || ""), price: Number(p.selling_price) || 0 })).filter((p) => p.name));
+    })();
+    return () => {
+      cancel = true;
+    };
+  }, [open, needsReview, clientId]);
   useEffect(() => {
     if (data) onReview?.(shiftId, needsReview);
   }, [data, needsReview, onReview, shiftId]);
@@ -100,7 +122,7 @@ export default function ZReportCell({
   const lines: ZRow[] = [...(data?.saved || []), ...(data?.picked || [])];
   const total = lines.reduce((s, l) => s + (Number(l.revenue) || 0), 0);
   const uncertain = data?.uncertain || [];
-  const menu = data?.menu || [];
+  const menu = [...liveMenu, ...(data?.menu || []).filter((m) => !liveMenu.some((l) => l.name === m.name))];
   const label = data ? STATUS[data.status || ""] || "—" : "";
   const subtitle = data ? label + " · Z нийт " + fmt(data.report_total) + " · Хадгалсан " + fmt(total) : undefined;
 
@@ -164,7 +186,11 @@ export default function ZReportCell({
             Өдөр: {data.business_date || "—"} · Z нийт: {fmt(data.report_total)}
           </p>
           {data.status === "pending" && <p className="text-zinc-300">Z тайланг уншиж байна. Түр хүлээгээд дахин нээнэ үү.</p>}
-          {NOTE[data.status || ""] && <p className="text-amber-300">{NOTE[data.status || ""]}</p>}
+          {data.status === "retake" && data.reason === "no_menu" ? (
+            <p className="text-amber-300">Цэсэнд бүтээгдэхүүн алга байсан тул Z тайланг тулгаж чадсангүй. Эхлээд цэсээ оруулаад борлуулалтыг «Борлуулалт Импортлох» хэсгээр оруулна уу.</p>
+          ) : (
+            NOTE[data.status || ""] && <p className="text-amber-300">{NOTE[data.status || ""]}</p>
+          )}
           {uncertain.length > 0 && (
             <div className="space-y-1.5">
               <p className="text-amber-300">Доорх мөрүүдийг цэснээс сонгож «Батлах» эсвэл «Алгасах» дарна уу.</p>

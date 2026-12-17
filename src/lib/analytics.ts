@@ -87,24 +87,28 @@ export function selectCountBounds(history: CountSnap[], startDay: string, endDay
     .slice()
     .sort((a, b) => at(a.date) - at(b.date));
 
+  // 00:00 тооллого нь тухайн өдрийн эхлэл: эхлэл нь эхний өдрийн 00:00-оос хойш биш, төгсгөл нь сүүлийн өдрийн 00:00-оос хойш байна.
+  const startLimitMs = new Date(`${startDay}T00:00:00+08:00`).getTime();
+  const endOpenMs = new Date(`${endDay}T00:00:00+08:00`).getTime();
+
   const laterEnd = (start: CountSnap) => {
     const startMs = at(start.date);
-    return counts.find((row) => row !== start && at(row.date) > startMs && day(row.date) >= endDay) || null;
+    return counts.find((row) => row !== start && at(row.date) > startMs && at(row.date) > endOpenMs) || null;
   };
 
-  const startPool = counts.filter((row) => day(row.date) <= startDay);
+  const startPool = counts.filter((row) => at(row.date) <= startLimitMs);
   for (let i = startPool.length - 1; i >= 0; i--) {
     const end = laterEnd(startPool[i]);
     if (end) return { mode: "full" as const, start: startPool[i], end };
   }
 
   if (startPool.length === 0) {
-    const inside = counts.filter((row) => day(row.date) > startDay && day(row.date) <= endDay);
+    const inside = counts.filter((row) => at(row.date) > startLimitMs && day(row.date) <= endDay);
     for (const candidate of inside) {
       const end = laterEnd(candidate);
       if (end) return { mode: "partial" as const, start: candidate, end };
     }
-    const closing = counts.find((row) => day(row.date) >= endDay) || null;
+    const closing = counts.find((row) => at(row.date) > endOpenMs) || null;
     return { mode: "missing" as const, start: null, end: closing };
   }
 
@@ -989,7 +993,7 @@ for (const key in master) {
   const dailyCycleQuota = N === 0 ? 0 : Math.min(N, cycleCountQuota(N));
 
   const GLOBAL_CATEGORY_MARGINS: Record<string, number> = {
-    'HOT_BEVERAGE': 82,
+    'HOT_BEVERAGE': 65,
     'COLD_BEVERAGE': 78,
     'FOOD_PREP': 68,
     'BAKERY_DESSERT': 75,

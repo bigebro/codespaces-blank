@@ -26,7 +26,7 @@ export function evaluateMenuItemEconomics(
   targetMargins: Record<string, number>
 ) {
   const defaultMargins: Record<string, number> = {
-    HOT_BEVERAGE: 82,
+    HOT_BEVERAGE: 65,
     COLD_BEVERAGE: 78,
     FOOD_PREP: 68,
     BAKERY_DESSERT: 75,

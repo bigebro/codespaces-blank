@@ -1,6 +1,6 @@
 // src/features/recipes/RecipeEditor.tsx
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import SearchableSelect from "@/components/shared/SearchableSelect";
 import { supabase } from "@/lib/supabase";
 import { useRecipes } from "./useRecipes";
@@ -136,6 +136,80 @@ export default function RecipeEditor({
 
   const [quickIngId, setQuickIngId] = useState("");
   const [quickIngAmount, setQuickIngAmount] = useState("");
+
+  // ХАДГАЛААГҮЙ НООРОГ: таб, цэс солиход алга болохгүй. Кафе тус бүрээр localStorage-д хадгална.
+  const draftKey = `operlink_recipe_draft:${activeClient}`;
+  const skipDraftSaveRef = useRef(true);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const emptyBuilder = { product_name: "", category: "COFFEE", selling_price: "", items: [{ ingredient_id: "", amount: "" }] };
+
+  const buildDraft = () => {
+    const d: Record<string, any> = {};
+    if (
+      isCreatingRecipeCard &&
+      (newRecipeNameDraft.trim() || newRecipePriceDraft.trim() || newRecipeItemsDraft.length || draftRecipeIngId || draftRecipeIngAmt.trim())
+    ) {
+      d.create = { name: newRecipeNameDraft, price: newRecipePriceDraft, items: newRecipeItemsDraft, ingId: draftRecipeIngId, ingAmt: draftRecipeIngAmt };
+    }
+    if (Object.keys(recipeDrafts).length) d.amounts = recipeDrafts;
+    if (inlineAddRecipeProduct && (inlineRecipeDraft.ingredient_id || inlineRecipeDraft.amount.trim())) {
+      d.inline = { product: inlineAddRecipeProduct, ...inlineRecipeDraft };
+    }
+    if (
+      showAddRecipeModal &&
+      (recipeBuilder.product_name.trim() || recipeBuilder.selling_price.trim() || recipeBuilder.items.some((i) => i.ingredient_id || i.amount.trim()))
+    ) {
+      d.builder = recipeBuilder;
+    }
+    return d;
+  };
+
+  const applyDraft = (d: Record<string, any> | null) => {
+    const c = d?.create;
+    setIsCreatingRecipeCard(Boolean(c));
+    setNewRecipeNameDraft(c ? String(c.name || "") : "");
+    setNewRecipePriceDraft(c ? String(c.price || "") : "");
+    setNewRecipeItemsDraft(c && Array.isArray(c.items) ? c.items : []);
+    setDraftRecipeIngId(c ? String(c.ingId || "") : "");
+    setDraftRecipeIngAmt(c ? String(c.ingAmt || "") : "");
+    setRecipeDrafts(d?.amounts && typeof d.amounts === "object" ? d.amounts : {});
+    setInlineAddRecipeProduct(d?.inline?.product ? String(d.inline.product) : null);
+    setInlineRecipeDraft({ ingredient_id: String(d?.inline?.ingredient_id || ""), amount: String(d?.inline?.amount || "") });
+    setShowAddRecipeModal(Boolean(d?.builder));
+    setRecipeBuilder(d?.builder && Array.isArray(d.builder.items) ? d.builder : emptyBuilder);
+  };
+
+  useEffect(() => {
+    let saved: Record<string, any> | null = null;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      const parsed = raw ? JSON.parse(raw) : null;
+      saved = parsed && typeof parsed === "object" && Object.keys(parsed).length ? parsed : null;
+    } catch {
+      saved = null;
+    }
+    skipDraftSaveRef.current = true;
+    applyDraft(saved);
+    setDraftRestored(Boolean(saved));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (skipDraftSaveRef.current) {
+      skipDraftSaveRef.current = false;
+      return;
+    }
+    try {
+      const d = buildDraft();
+      if (Object.keys(d).length) localStorage.setItem(draftKey, JSON.stringify(d));
+      else localStorage.removeItem(draftKey);
+    } catch {
+      // localStorage дүүрсэн эсвэл хаалттай бол ноорог хадгалахгүй.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey, isCreatingRecipeCard, newRecipeNameDraft, newRecipePriceDraft, newRecipeItemsDraft, draftRecipeIngId, draftRecipeIngAmt, recipeDrafts, inlineAddRecipeProduct, inlineRecipeDraft, showAddRecipeModal, recipeBuilder]);
+
+  const hasUnsavedDraft = Object.keys(buildDraft()).length > 0;
 
   useEffect(() => {
     if (initialDraft) {
@@ -389,6 +463,21 @@ export default function RecipeEditor({
   );
   return (
     <div className="pt-4 space-y-3">
+      {draftRestored && hasUnsavedDraft && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-amber-800/60 bg-amber-950/40 p-3">
+          <p className="text-xs text-amber-200">Хадгалаагүй жорын ноорог сэргээгдлээ. «Батлах» эсвэл хадгалах товч дарвал хадгалагдана.</p>
+          <button
+            type="button"
+            onClick={() => {
+              applyDraft(null);
+              setDraftRestored(false);
+            }}
+            className="shrink-0 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold px-3 py-1.5 rounded-xl text-xs cursor-pointer"
+          >
+            Ноорог устгах
+          </button>
+        </div>
+      )}
       {ingredients.length === 0 && (
         <div className="rounded-2xl border border-zinc-700 bg-zinc-950 p-4">
           <p className="text-sm font-bold text-zinc-100">Жор бичихийн өмнө түүхий эд хэрэгтэй.</p>

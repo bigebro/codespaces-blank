@@ -842,6 +842,31 @@ export function autoCategorizeProduct(
 }
 
 
+// Цэс импортод эзний бичсэн ангиллын нэрийг (жишээ нь «ХҮЙТЭН КОФЕ», «Бялуу», «Coffee») системийн 6 ангилалд буулгана.
+// Том жижиг үсэг, зай, тэмдэгт хамаарахгүй. Танихгүй бол null.
+const MENU_CATEGORY_IDS = ['HOT_BEVERAGE', 'COLD_BEVERAGE', 'FOOD_PREP', 'BAKERY_DESSERT', 'RETAIL_FMCG', 'GENERAL'] as const;
+const MENU_CATEGORY_RULES: Array<[(typeof MENU_CATEGORY_IDS)[number], string[]]> = [
+  ['BAKERY_DESSERT', ['мөхөөлдөс', 'зайрмаг', 'icecream', 'gelato']],
+  ['COLD_BEVERAGE', ['хүйтэн', 'мөстэй', 'мөст', 'iced', 'ice', 'cold', 'frappe', 'фраппе', 'smoothie', 'смүүти', 'лимонад', 'lemonade', 'жүүс', 'juice', 'шүүс', 'shake', 'шейк', 'bubble', 'коктейл', 'cocktail', 'ade']],
+  ['HOT_BEVERAGE', ['халуун', 'hot', 'кофе', 'coffee', 'espresso', 'эспрессо', 'цай', 'tea', 'латте', 'latte', 'какао', 'cocoa']],
+  ['FOOD_PREP', ['хоол', 'food', 'сэндвич', 'sandwich', 'салат', 'salad', 'бургер', 'burger', 'пицца', 'pizza', 'паста', 'pasta', 'хуушуур', 'бууз', 'шөл', 'soup', 'зууш', 'snack', 'breakfast', 'brunch', 'wrap', 'ролл', 'хачир', 'meal', 'kitchen']],
+  ['BAKERY_DESSERT', ['бялуу', 'cake', 'амттан', 'dessert', 'desert', 'талх', 'bread', 'bakery', 'боов', 'pastry', 'круассан', 'croissant', 'cookie', 'күүки', 'печень', 'donut', 'пончик', 'маффин', 'muffin', 'waffle', 'вафли', 'sweet', 'чихэр']],
+  ['RETAIL_FMCG', ['ус', 'water', 'soda', 'кола', 'cola', 'energy', 'энерги', 'лааз', 'retail', 'бараа', 'fmcg', 'bottle', 'шил']],
+];
+
+export function mapMenuCategoryName(raw: string): string | null {
+  const text = (raw || '').toLowerCase().replace(/[«»"'()\[\]\/#.,+&_:;|-]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  const compact = text.replace(/\s/g, '');
+  const exact = MENU_CATEGORY_IDS.find((id) => id.toLowerCase().replace(/_/g, '') === compact);
+  if (exact) return exact;
+  const tokens = text.split(' ');
+  for (const [cat, words] of MENU_CATEGORY_RULES) {
+    if (words.some((w) => (w === 'icecream' && compact.includes(w)) || tokens.some((t) => (w.length <= 2 ? t === w : t.startsWith(w))))) return cat;
+  }
+  return null;
+}
+
 // evaluateSaleItem дотор параметрүүдийн дарааллыг зөв тохируулав!
 export function evaluateSaleItem(
   rawPosName: string,

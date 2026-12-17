@@ -511,6 +511,7 @@ export async function parseOperationalText(
 async function parseReceiptWithGroqVision(
   cleanBase64: string,
   systemPrompt: string,
+  mimeType: string = "image/jpeg",
 ) {
   const groqKey = process.env.GROQ_API_KEY;
   if (!groqKey) throw new Error("GROQ_API_KEY is not set.");
@@ -531,7 +532,7 @@ async function parseReceiptWithGroqVision(
             {
               type: "image_url",
               image_url: {
-                url: `data:image/jpeg;base64,${cleanBase64}`,
+                url: `data:${mimeType};base64,${cleanBase64}`,
               },
             },
           ],
@@ -719,7 +720,13 @@ const Z_CHECK_SCHEMA = {
 };
 
 /** Нэг хурдан дуудлага. Алдаа гарвал null (дуудагч нь хаахыг хориглохгүй). */
-export async function checkZReportImage(base64Image: string): Promise<unknown | null> {
+/** Z зургийн бодит төрөл: зөвхөн AI уншдаг төрлүүд, бусад нь jpeg. */
+export function zImageMime(raw: unknown): string {
+  const v = String(raw || "").toLowerCase();
+  return ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"].includes(v) ? v : "image/jpeg";
+}
+
+export async function checkZReportImage(base64Image: string, mimeType: string = "image/jpeg"): Promise<unknown | null> {
   if (!geminiApiKey()) return null;
   const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, "");
   try {
@@ -728,7 +735,7 @@ export async function checkZReportImage(base64Image: string): Promise<unknown | 
       contents: [
         {
           role: "user",
-          parts: [{ text: Z_CHECK_PROMPT }, { inlineData: { data: cleanBase64, mimeType: "image/jpeg" } }],
+          parts: [{ text: Z_CHECK_PROMPT }, { inlineData: { data: cleanBase64, mimeType: zImageMime(mimeType) } }],
         },
       ],
       config: {
@@ -747,7 +754,7 @@ export async function checkZReportImage(base64Image: string): Promise<unknown | 
   }
 }
 
-export async function readZReportImage(base64Image: string): Promise<unknown | null> {
+export async function readZReportImage(base64Image: string, mimeType: string = "image/jpeg"): Promise<unknown | null> {
   const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, "");
   if (geminiApiKey()) {
     try {
@@ -758,7 +765,7 @@ export async function readZReportImage(base64Image: string): Promise<unknown | n
             role: "user",
             parts: [
               { text: Z_REPORT_PROMPT },
-              { inlineData: { data: cleanBase64, mimeType: "image/jpeg" } },
+              { inlineData: { data: cleanBase64, mimeType: zImageMime(mimeType) } },
             ],
           },
         ],
@@ -776,7 +783,7 @@ export async function readZReportImage(base64Image: string): Promise<unknown | n
     }
   }
   try {
-    return await parseReceiptWithGroqVision(cleanBase64, Z_REPORT_PROMPT);
+    return await parseReceiptWithGroqVision(cleanBase64, Z_REPORT_PROMPT, zImageMime(mimeType));
   } catch (err: any) {
     console.error("Z report read failed:", err?.message);
     return null;

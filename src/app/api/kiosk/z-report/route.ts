@@ -2,7 +2,7 @@ import { NextResponse, after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskWorker } from "@/lib/kioskAuth";
 import { zReaderGate } from "@/lib/subscription";
-import { checkZReportImage, readZReportImage } from "@/lib/gemini";
+import { checkZReportImage, readZReportImage, zImageMime } from "@/lib/gemini";
 import { ubDay } from "@/lib/ubDate";
 import { Z_MSG, evaluateZReads, normalizeZRead, type ZLearned, type ZProduct } from "@/lib/zReport";
 import { dayHasSales, insertSales, writeSidecar } from "@/lib/zReportServer";
@@ -21,6 +21,7 @@ type Ctx = {
   shiftImage: string | null;
   usedImage: string | null;
   imageBase64: string;
+  mimeType: string;
   workerName: string;
 };
 
@@ -33,15 +34,22 @@ async function readInBackground(c: Ctx) {
       await writeSidecar(c.shiftImage, c.clientId, { ...base, status: "duplicate" });
       return;
     }
-    const [{ data: productRows }, { data: learnedRows }] = await Promise.all([
+    const [{ data: productRows, error: productErr }, { data: learnedRows, error: learnedErr }] = await Promise.all([
       supabaseAdmin.from("products").select("name, selling_price").eq("client_id", c.clientId),
       supabaseAdmin.from("learned_menus").select("pos_name, official_product_name").eq("client_id", c.clientId),
     ]);
+    // Цэс уншиж чадаагүй бол хоосон цэсээр бүх мөрийг «олдсонгүй» болгохгүй.
+    if (productErr) throw new Error("products query failed: " + productErr.message);
+    if (learnedErr) console.warn("z-report learned_menus query failed:", learnedErr.message);
     const products = (productRows || []) as ZProduct[];
     const learned = (learnedRows || []) as ZLearned[];
+    if (!products.length) {
+      await writeSidecar(c.shiftImage, c.clientId, { ...base, status: "retake", reason: "no_menu" });
+      return;
+    }
 
     // Хоёр бие даасан уншилт зэрэг: хоёул тохирвол л автоматаар хадгална.
-    const [rawA, rawB] = await Promise.all([readZReportImage(c.imageBase64), readZReportImage(c.imageBase64)]);
+    const [rawA, rawB] = await Promise.all([readZReportImage(c.imageBase64, c.mimeType), readZReportImage(c.imageBase64, c.mimeType)]);
     const decision = evaluateZReads(normalizeZRead(rawA), normalizeZRead(rawB), products, learned);
 
     if (decision.kind === "retake") {
@@ -86,11 +94,12 @@ export async function POST(request: Request) {
 
     const action = String(body.action || "read");
     const imageBase64 = String(body.imageBase64 || "");
+    const mimeType = zImageMime(body.mimeType);
 
     // Ээлж хаахаас өмнөх хурдан шалгалт: зураг тод, бүтэн, нийт дүн харагдаж байна уу.
     if (action === "check") {
       if (!imageBase64) return reply({ ok: true, status: "retake", message: Z_MSG.retake });
-      const c = (await checkZReportImage(imageBase64)) as Record<string, unknown> | null;
+      const c = (await checkZReportImage(imageBase64, mimeType)) as Record<string, unknown> | null;
       if (!c) return reply({ ok: true, status: "ok" });
       const bad = c.readable === false || c.cut_off === true || c.total_visible === false;
       return reply(bad ? { ok: true, status: "retake", message: Z_MSG.retake } : { ok: true, status: "ok" });
@@ -125,7 +134,7 @@ export async function POST(request: Request) {
     }
 
     await writeSidecar(shiftImage, clientId, { status: "pending", image_path: usedImage, business_date: day });
-    after(() => readInBackground({ clientId, day, shiftImage, usedImage, imageBase64, workerName: worker.workerName }));
+    after(() => readInBackground({ clientId, day, shiftImage, usedImage, imageBase64, mimeType, workerName: worker.workerName }));
     return reply({ ok: true, status: "pending", businessDate: day });
   } catch (e: any) {
     console.error("z-report route error:", e?.message || e);

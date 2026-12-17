@@ -500,7 +500,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
 
   // 6 АНГИЛЛЫН АНХДАГЧ ГЛОБАЛ МАРЖИН
   const DEFAULT_GLOBAL_MARGINS: Record<string, number> = {
-    HOT_BEVERAGE: 82,
+    HOT_BEVERAGE: 65,
     COLD_BEVERAGE: 78,
     FOOD_PREP: 68,
     BAKERY_DESSERT: 75,

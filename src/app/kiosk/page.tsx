@@ -265,27 +265,61 @@ function advancedMongolianVoiceParser(
 }
 
 // Z тайлан уншихад: урт цаасан тайлан тод харагдахаар илүү том хэмжээгээр base64 болгоно.
-async function zReportBase64(file: File): Promise<string> {
+// Браузер зургийг задалж чадахгүй бол (жишээ нь цомгийн том PNG) эх файлыг бодит төрлөөр нь илгээнэ.
+const Z_RAW_TYPES = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+const Z_RAW_MAX_BYTES = 3 * 1024 * 1024;
+
+function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onerror = () => resolve("");
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onerror = () => resolve("");
-      img.onload = () => {
+    reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
+    reader.readAsDataURL(file);
+  });
+}
+
+function decodeZImage(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    let url = "";
+    try {
+      url = URL.createObjectURL(file);
+    } catch {
+      resolve("");
+      return;
+    }
+    const done = (value: string) => {
+      URL.revokeObjectURL(url);
+      resolve(value);
+    };
+    const img = new Image();
+    img.onerror = () => done("");
+    img.onload = () => {
+      try {
+        if (!img.width || !img.height) return done("");
         const MAX = 1800;
         const scale = Math.min(1, MAX / Math.max(img.width, img.height));
         const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext("2d");
-        if (ctx) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.85).split(",")[1] || "");
-      };
-      img.src = event.target?.result as string;
+        if (!ctx) return done("");
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        done(canvas.toDataURL("image/jpeg", 0.85).split(",")[1] || "");
+      } catch {
+        done("");
+      }
     };
-    reader.readAsDataURL(file);
+    img.src = url;
   });
+}
+
+async function zReportBase64(file: File): Promise<{ data: string; mimeType: string } | null> {
+  const jpeg = await decodeZImage(file);
+  if (jpeg) return { data: jpeg, mimeType: "image/jpeg" };
+  const type = (file.type || "").toLowerCase();
+  if (!Z_RAW_TYPES.includes(type) || file.size > Z_RAW_MAX_BYTES) return null;
+  const raw = await fileToBase64(file);
+  return raw ? { data: raw, mimeType: type } : null;
 }
 
 // Зургийг 10 дахин хөнгөн болгож шахах функц
@@ -2259,10 +2293,19 @@ const handleCloseShift = async (skipRead = false) => {
       const zTokens = kioskTokens();
       // Ээлж хаахаас өмнө нэг хурдан шалгалт: зураг тод биш бол ажилтан дахин авна. Шалгалт алдаа/удвал хаахыг саатуулахгүй.
       let zBase64 = "";
+      let zMime = "image/jpeg";
       let zReadable = !skipRead && !!currentShift?.id && !!zTokens.deviceToken && !!zTokens.workerToken;
       if (zReadable) {
-        zBase64 = await zReportBase64(fileToUpload);
-        if (!zBase64) zReadable = false;
+        const z = await zReportBase64(fileToUpload);
+        if (!z) {
+          // Зургийг уншиж чадаагүй: чимээгүй алгасахгүй, дахин авахыг санал болгоно.
+          releaseSaveLock(closeSaveRef);
+          setZRetake(true);
+          setMsg("Зургийг уншиж чадсангүй. Z тайланг камераар дахин авна уу.");
+          return;
+        }
+        zBase64 = z.data;
+        zMime = z.mimeType;
       }
       if (zReadable) {
         const ctrl = new AbortController();
@@ -2271,7 +2314,7 @@ const handleCloseShift = async (skipRead = false) => {
           const res = await fetch("/api/kiosk/z-report", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "check", imageBase64: zBase64 }),
+            body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "check", imageBase64: zBase64, mimeType: zMime }),
             signal: ctrl.signal,
           });
           const check = await res.json().catch(() => null);
@@ -2325,7 +2368,7 @@ const handleCloseShift = async (skipRead = false) => {
         void fetch("/api/kiosk/z-report", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "read", imageBase64: zBase64, imagePath: posZUrl }),
+          body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "read", imageBase64: zBase64, mimeType: zMime, imagePath: posZUrl }),
         }).catch(() => undefined);
       }
       setZBgNote(readQueued);

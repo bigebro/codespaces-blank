@@ -28,6 +28,7 @@ import { inventoryImportMessage, parseInventoryCountPaste } from "@/lib/inventor
 import {
   autoCategorizeProduct,
   evaluateSaleItem,
+  mapMenuCategoryName,
   sanitizeName,
   transliterate,
 } from "@/lib/autoReconcile";
@@ -1394,9 +1395,11 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         if (cols.length >= 2) {
           let name = "";
           let price = 0;
+          let categoryText = "";
 
           // Хэрэглэгч 2 багана эсвэл 3 багана хуулсан аль ч тохиолдолд нэр ба үнийг зөв олно:
           if (cols.length >= 3 && isNaN(Number(cols[0]))) {
+            categoryText = cols[0]?.trim() || "";
             name = cols[1]?.trim() || "";
             price = parseFloat(cols[2]?.replace(/[^0-9.-]/g, "")) || 0;
           } else {
@@ -1415,7 +1418,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
               (lc: any) => sanitizeName(lc.product_name) === sanitizeName(name),
             );
             const smartCategory =
-              learned?.category || autoCategorizeProduct(name) || "GENERAL";
+              learned?.category || mapMenuCategoryName(categoryText) || autoCategorizeProduct(name) || "GENERAL";
 
             productsToUpsert.push({
               client_id: activeClient,
