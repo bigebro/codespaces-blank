@@ -24,6 +24,35 @@ export function setRememberMe(remember: boolean) {
   }
 }
 
+/** Сүүлд «Намайг сана»-г унтрааж нэвтэрсэн бол false, бусад тохиолдолд true. */
+export function getRememberMe() {
+  if (typeof window === "undefined") return true;
+  return rememberMe();
+}
+
+// «Намайг сана» асаалттай нэвтэрсэн имэйл (нууц үг хэзээ ч хадгалахгүй).
+const REMEMBERED_EMAIL_KEY = "operlink_remembered_email";
+
+export function getRememberedEmail() {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(REMEMBERED_EMAIL_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setRememberedEmail(email: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    const clean = (email || "").trim();
+    if (clean) window.localStorage.setItem(REMEMBERED_EMAIL_KEY, clean);
+    else window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+  } catch {
+    // хадгалах боломжгүй
+  }
+}
+
 function rememberMe() {
   try {
     return window.localStorage.getItem(REMEMBER_KEY) !== "0";

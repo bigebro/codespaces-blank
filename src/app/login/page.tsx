@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { setRememberMe, supabase } from "../../lib/supabase";
+import { getRememberMe, getRememberedEmail, setRememberMe, setRememberedEmail, supabase } from "../../lib/supabase";
 import { mapAuthError } from "@/lib/authErrors";
 import { useRouter } from "next/navigation";
 import { ShieldAlert, CheckCircle2, Eye, EyeOff } from "lucide-react";
@@ -153,6 +153,18 @@ export default function LoginPage() {
         setIsSignUp(true); // Хэрэв нүүрнээс "Төлөх" гэж ирсэн бол шууд бүртгэлийг онгойлгоно
       } else if (params.get("signup") === "1") {
         setIsSignUp(true);
+      }
+
+      // Гарсны дараа эсвэл сесси дууссаны дараа: «Намайг сана»-тай нэвтэрсэн имэйлийг бөглөж, сонголтыг сэргээнэ.
+      // URL-д имэйл ирсэн бол түүнийг дарж бичихгүй.
+      const savedRemember = getRememberMe();
+      setRemember(savedRemember);
+      const urlEmail = (params.get("email") || "").trim();
+      if (urlEmail) {
+        setEmail(urlEmail);
+      } else {
+        const savedEmail = savedRemember ? getRememberedEmail() : "";
+        if (savedEmail) setEmail(savedEmail);
       }
 
       if (params.get("from") === "kiosk") {
@@ -321,6 +333,7 @@ const handleSubmit = async (e: React.FormEvent) => {
           
           if (signInError) throw signInError;
         }
+        setRememberedEmail(remember ? email.trim() : null);
 
         // 4. DASHBOARD РУУ ШУУД ҮСЭРГЭХ (Modal өөрөө нээгдэнэ):
         if (actionIntent === "pay") {
@@ -342,6 +355,7 @@ const handleSubmit = async (e: React.FormEvent) => {
         });
 
         if (error) throw error;
+        setRememberedEmail(remember ? email.trim() : null);
         navigating = true;
         setRedirecting(true);
         router.push("/dashboard");
@@ -415,7 +429,7 @@ const handleSubmit = async (e: React.FormEvent) => {
               id="login-email"
               name="email"
               type="email"
-              autoComplete="username"
+              autoComplete="email"
               inputMode="email"
               autoCapitalize="none"
               spellCheck={false}
