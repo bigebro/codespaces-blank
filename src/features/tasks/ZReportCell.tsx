@@ -5,6 +5,7 @@ import { SignedImg, signStored } from "@/components/shared/SignedImg";
 import { supabase } from "@/lib/supabase";
 import { isExactNameReviewLine, pickRevenue, zSidecarPath, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
 import { sanitizeName } from "@/lib/autoReconcile";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 type ZRow = { zName: string; productName: string; qty: number; revenue: number };
 type Sidecar = {
@@ -210,6 +211,7 @@ export default function ZReportCell({
   const lines: ZRow[] = [...(data?.saved || []), ...(data?.picked || [])];
   const total = lines.reduce((s, l) => s + (Number(l.revenue) || 0), 0);
   const uncertain = data?.uncertain || [];
+  const reviewPager = usePagination(uncertain, 6);
   const menu = [...liveMenu, ...(data?.menu || []).filter((m) => !liveMenu.some((l) => l.name === m.name))];
   const label = data ? STATUS[data.status || ""] || "—" : "";
   const subtitle = data ? label + " · Z нийт " + fmt(data.report_total) + " · Хадгалсан " + fmt(total) : undefined;
@@ -340,10 +342,19 @@ export default function ZReportCell({
         )}
       </div>
       {open && data && (
-        <div className="w-[min(20rem,calc(100vw-6.5rem))] max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-xs text-left space-y-1">
-          <p className="text-zinc-400">
-            Өдөр: {data.business_date || "—"} · Z нийт: {fmt(data.report_total)}
-          </p>
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={() => setOpen(false)}>
+        <div className="w-[calc(100vw-1rem)] max-w-5xl max-h-[92vh] overflow-y-auto bg-zinc-950 border border-zinc-800 rounded-2xl p-4 sm:p-5 text-xs text-left space-y-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
+            <div className="min-w-0">
+              <h3 className="text-base font-black text-white">Z тайлан хянах</h3>
+              <p className="text-zinc-400 mt-0.5">
+                Өдөр: {data.business_date || "—"} · Z нийт: {fmt(data.report_total)}
+              </p>
+            </div>
+            <button type="button" onClick={() => setOpen(false)} className="shrink-0 min-h-[40px] px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold cursor-pointer hover:bg-zinc-800">
+              Хаах
+            </button>
+          </div>
           {data.status === "pending" && <p className="text-zinc-300">Z тайланг уншиж байна. Түр хүлээгээд дахин нээнэ үү.</p>}
           {data.status === "retake" && data.reason === "no_menu" ? (
             <p className="text-amber-300">Цэсэнд бүтээгдэхүүн алга байсан тул Z тайланг тулгаж чадсангүй. Эхлээд цэсээ оруулаад борлуулалтыг «Борлуулалт Импортлох» хэсгээр оруулна уу.</p>
@@ -356,7 +367,7 @@ export default function ZReportCell({
                        {exactCards.length >= 2 && (
                 <div className="border border-zinc-700 rounded-lg p-1.5 space-y-1">
                   <p className="text-zinc-400">Нэр нь цэстэй яг ижил {exactCards.length} мөр байна. Таамагласан болон олдоогүй мөр энд орохгүй.</p>
-                  <div className="space-y-0.5 max-h-32 overflow-y-auto border-y border-zinc-800 py-1">
+                  <div className="space-y-0.5 border-y border-zinc-800 py-1">
                     {exactCards.map((u) => {
                       const chosen = pickOf(u).product;
                       const menuItem = menu.find((m) => m.name === chosen);
@@ -371,11 +382,12 @@ export default function ZReportCell({
                       );
                     })}
                   </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
                   <button
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void bulkApprove(false)}
-                    className="w-full bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                    className="w-full sm:flex-1 min-h-[40px] bg-white text-zinc-950 font-bold py-2 px-3 rounded disabled:opacity-40 cursor-pointer"
                   >
                     {busy === "bulk" ? "Хадгалж байна..." : "Бүгдийг батлах (" + exactCards.length + ")"}
                   </button>
@@ -384,14 +396,16 @@ export default function ZReportCell({
                       type="button"
                       disabled={busy !== null}
                       onClick={() => void bulkApprove(true)}
-                      className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                      className="w-full sm:flex-1 min-h-[40px] bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-2 px-3 rounded disabled:opacity-40 cursor-pointer"
                     >
                       Бүх үнийг шинэчлээд батлах ({exactPriceCards.length})
                     </button>
                   )}
+                  </div>
                 </div>
               )}
-              {uncertain.map((u) => {
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {reviewPager.pageItems.map((u) => {
                 const p = pickOf(u);
                 const unit = zUnitPrice(u);
                 const reasons = u.reasons || [];
@@ -507,12 +521,15 @@ export default function ZReportCell({
                   </div>
                 );
               })}
+              </div>
+              <Pagination page={reviewPager.page} totalPages={reviewPager.totalPages} total={reviewPager.total} onPage={reviewPager.setPage} unit="мөр" />
               {err && <p className="text-rose-400">{err}</p>}
             </div>
           )}
           {aliasMatches.length > 0 && (
-            <div className="border border-zinc-800 rounded-lg p-1.5 space-y-1">
+            <div className="border border-zinc-800 rounded-lg p-2 space-y-2">
               <p className="text-zinc-300 font-bold">Хадгалсан нэрээр тааруулсан</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {aliasMatches.map((a) => (
                 <div key={a.posName} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-zinc-200">
@@ -568,6 +585,7 @@ export default function ZReportCell({
                   )}
                 </div>
               ))}
+              </div>
             </div>
           )}
           {err && uncertain.length === 0 && <p className="text-rose-400">{err}</p>}
@@ -584,6 +602,7 @@ export default function ZReportCell({
           ))}
           {(data.skipped || []).length > 0 && <p className="text-amber-300">Алгассан: {(data.skipped || []).join(", ")}</p>}
           {!lines.length && !uncertain.length && data.status !== "pending" && <p className="text-zinc-500">Хадгалсан мөр алга.</p>}
+        </div>
         </div>
       )}
     </div>

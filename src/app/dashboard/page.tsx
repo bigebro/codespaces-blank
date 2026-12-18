@@ -2818,8 +2818,8 @@ salesLogs
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         {/* TOP HEADER BAR */}
         {/* TOP HEADER BAR */}
-        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex items-center justify-between gap-2 px-3 sm:px-6 shrink-0 z-10">
-          <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 shrink-0 z-10">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4 min-w-0 max-w-full">
             {/* HAMBURGER MENU (Зөвхөн цэс хураагдсан үед л гарч ирнэ) */}
             {!isSidebarOpen && (
               <button
@@ -2844,7 +2844,7 @@ salesLogs
                 setActiveClient(selected);
                 fetchDatabaseData(selected);
               }}
-              className="min-w-0 max-w-[9rem] sm:max-w-none truncate min-h-[40px] bg-zinc-900 border border-zinc-700 text-white font-bold text-sm rounded-lg px-2 sm:px-3 py-2 outline-none cursor-pointer focus:border-zinc-700"
+              className="min-w-[9.5rem] max-w-full sm:max-w-[14rem] truncate min-h-[40px] bg-zinc-900 border border-zinc-700 text-white font-bold text-sm rounded-lg px-2 sm:px-3 py-2 outline-none cursor-pointer focus:border-zinc-700"
             >
               <option value={userClient}>{userClient}</option>
               {/* Хэрэв олон салбартай бол энд map хийж болно */}

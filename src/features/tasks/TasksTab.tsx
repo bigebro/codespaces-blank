@@ -594,29 +594,21 @@ export default function TasksTab({
             {closedShifts.length > 0 && shiftMatchedCount === 0 && (
               <p className="mb-3 text-sm text-zinc-400">Хайлтад тохирох ээлж олдсонгүй.</p>
             )}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead className="sticky top-0 z-10 bg-zinc-900">
-                  <tr className="text-zinc-400 text-sm border-b border-zinc-800 uppercase tracking-wider font-bold">
-                    <th className="py-3 px-2">Ажилтан (Үүрэг)</th>
-                    <th className="py-3 px-2">Эхэлсэн огноо</th>
-                    <th className="py-3 px-2">Хаагдсан огноо</th>
-                    <th className="py-3 px-2">Даалгаврын гүйцэтгэл</th>
-                    <th className="py-3 px-2 text-right">Ээлжийн Статус</th>
-                  </tr>
-                </thead>
-                <tbody className="text-sm divide-y divide-slate-800/50">
+            <div className="w-full min-w-0">
+              <div className="hidden md:grid md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.6fr)] gap-2 py-3 px-2 text-zinc-400 text-sm border-b border-zinc-800 uppercase tracking-wider font-bold">
+                <div>Ажилтан (Үүрэг)</div>
+                <div>Эхэлсэн огноо</div>
+                <div>Хаагдсан огноо</div>
+                <div>Даалгаврын гүйцэтгэл</div>
+                <div className="text-right">Ээлжийн Статус</div>
+              </div>
+              <div className="text-sm divide-y divide-slate-800/50">
                   {shifts.filter(
                     (s) => s.client_id === activeClient && !s.is_active,
                   ).length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        className="py-8 text-center text-zinc-500 italic"
-                      >
-                        Хаагдсан ээлж одоогоор байхгүй байна.
-                      </td>
-                    </tr>
+                    <div className="py-8 text-center text-zinc-500 italic">
+                      Хаагдсан ээлж одоогоор байхгүй байна.
+                    </div>
                   ) : (
                     orderedShifts
                       .map((s) => {
@@ -635,19 +627,25 @@ export default function TasksTab({
 
                         return (
                           // Нуусан мөрийг DOM-д үлдээнэ: ZReportCell уншигдсаар байж шалгаагүй Z-г эхэнд гаргана.
-                          <tr key={s.id} className={shiftVisibleIds.has(String(s.id)) ? "hover:bg-zinc-900/30" : "hidden"}>
-                            <td className="py-3 px-2 font-bold text-zinc-200">
+                          // Нуусан мөрийг DOM-д үлдээнэ: ZReportCell нэг л удаа mount хийгдэж, шалгаагүй Z-г эхэнд гаргана.
+                          <div key={s.id} className={shiftVisibleIds.has(String(s.id)) ? "grid grid-cols-1 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.6fr)] gap-1.5 md:gap-2 md:items-center py-3 px-2 hover:bg-zinc-900/30" : "hidden"}>
+                            <div className="font-bold text-zinc-200 break-words">
                               {s.character_role || "Ерөнхий ажилтан"}
-                            </td>
-                            <td className="py-3 px-2 text-zinc-400">
-                              {new Date(s.start_time).toLocaleString("mn-MN")}
-                            </td>
-                            <td className="py-3 px-2 text-zinc-400">
+                            </div>
+                            <div className="flex justify-between gap-2 md:block text-zinc-400">
+                              <span className="md:hidden text-xs text-zinc-500 font-bold">Эхэлсэн</span>
+                              <span>{new Date(s.start_time).toLocaleString("mn-MN")}</span>
+                            </div>
+                            <div className="flex justify-between gap-2 md:block text-zinc-400">
+                              <span className="md:hidden text-xs text-zinc-500 font-bold">Хаагдсан</span>
+                              <span>
                               {s.end_time
                                 ? new Date(s.end_time).toLocaleString("mn-MN")
                                 : "-"}
-                            </td>
-                            <td className="py-3 px-2 font-semibold">
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-2 md:block font-semibold">
+                              <span className="md:hidden text-xs text-zinc-500 font-bold">Даалгаврын гүйцэтгэл</span>
                               {total > 0 ? (
                                 <span
                                   className={
@@ -663,9 +661,8 @@ export default function TasksTab({
                                   Даалгавар байхгүй
                                 </span>
                               )}
-                            </td>
-                            {/* Replace the Status <td> with this: */}
-                            <td className="py-3 px-2 text-right flex items-center justify-end gap-2">
+                            </div>
+                            <div className="flex flex-wrap items-center justify-start md:justify-end gap-2 pt-1 md:pt-0 min-w-0">
                               {s.start_evidence_image && (
                                 <button
                                   onClick={() =>
@@ -692,13 +689,12 @@ export default function TasksTab({
                               <span className="bg-zinc-800 text-zinc-400 px-2.5 py-1 rounded-lg text-sm font-bold uppercase">
                                 Closed
                               </span>
-                            </td>
-                          </tr>
+                            </div>
+                          </div>
                         );
                       })
                   )}
-                </tbody>
-              </table>
+              </div>
             </div>
             {shiftTotalPages > 1 && (
               <div className="mt-3">
