@@ -4,7 +4,7 @@ import { requireKioskWorker } from "@/lib/kioskAuth";
 import { zReaderGate } from "@/lib/subscription";
 import { checkZReportImage, readZReportImage, zImageMime } from "@/lib/gemini";
 import { ubDay } from "@/lib/ubDate";
-import { Z_MSG, evaluateZReads, normalizeZRead, type ZLearned, type ZProduct } from "@/lib/zReport";
+import { Z_MSG, aliasMatchesOf, evaluateZReads, normalizeZRead, type ZLearned, type ZProduct } from "@/lib/zReport";
 import { dayHasSales, insertSales, writeSidecar } from "@/lib/zReportServer";
 
 // after() ажил энэ хугацааны дотор дуусах ёстой (Vercel).
@@ -73,6 +73,8 @@ async function readInBackground(c: Ctx) {
       saved: decision.confident,
       saved_ids: savedIds,
       uncertain: decision.uncertain,
+      // Хадгалсан нэрээр автоматаар таарсан мөрүүд (эзэн дараа нь «Засах» боломжтой).
+      aliasMatches: aliasMatchesOf(decision.confident),
       menu: products.map((p) => ({ name: p.name, price: Number(p.selling_price) || 0 })),
       saved_by: c.workerName,
     });

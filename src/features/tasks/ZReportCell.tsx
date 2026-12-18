@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { SignedImg, signStored } from "@/components/shared/SignedImg";
 import { supabase } from "@/lib/supabase";
-import { pickRevenue, zSidecarPath, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
+import { isExactNameReviewLine, pickRevenue, zSidecarPath, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
+import { sanitizeName } from "@/lib/autoReconcile";
 
 type ZRow = { zName: string; productName: string; qty: number; revenue: number };
 type Sidecar = {
@@ -17,6 +18,7 @@ type Sidecar = {
   uncertain?: ZUncertainLine[];
   menu?: { name: string; price: number }[];
   reason?: string;
+  aliasMatches?: { posName: string; matchedName: string; qty: number; revenue: number }[];
 };
 type LinePick = { product: string; qty: string };
 type MenuItem = { name: string; price: number };
@@ -143,6 +145,8 @@ export default function ZReportCell({
   const [liveMenu, setLiveMenu] = useState<MenuItem[]>([]);
   const [createFor, setCreateFor] = useState<string | null>(null);
   const [createDraft, setCreateDraft] = useState({ name: "", price: "", category: "GENERAL" });
+  const [aliasEdit, setAliasEdit] = useState<string | null>(null);
+  const [aliasPick, setAliasPick] = useState("");
 
   const load = useCallback(async () => {
     const path = stored.split("?")[0];
@@ -179,10 +183,11 @@ export default function ZReportCell({
   }, [load]);
 
   const needsReview = data?.status === "partial" && (data.uncertain || []).length > 0;
+  const aliasMatches = Array.isArray(data?.aliasMatches) ? data!.aliasMatches! : [];
 
   // Хянах мөр нээгдэхэд одоогийн цэсийг шинээр татна: хуучин JSON-ы цэс хоосон байсан ч сонголт гарна.
   useEffect(() => {
-    if (!open || !needsReview || !clientId) return;
+    if (!open || !(needsReview || aliasMatches.length > 0) || !clientId) return;
     let cancel = false;
     void (async () => {
       const { data: rows, error } = await supabase.from("products").select("name, selling_price").eq("client_id", clientId);
@@ -196,7 +201,7 @@ export default function ZReportCell({
     return () => {
       cancel = true;
     };
-  }, [open, needsReview, clientId]);
+  }, [open, needsReview, aliasMatches.length, clientId]);
   useEffect(() => {
     if (data) onReview?.(shiftId, needsReview);
   }, [data, needsReview, onReview, shiftId]);
@@ -251,6 +256,71 @@ export default function ZReportCell({
     }
   };
 
+  const post = async (body: Record<string, unknown>) => {
+    const { data: session } = await supabase.auth.getSession();
+    const res = await fetch("/api/dashboard/z-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + (session.session?.access_token || "") },
+      body: JSON.stringify({ shiftId, ...body }),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || out.ok === false) throw new Error(out.message || "Хадгалж чадсангүй.");
+    return out;
+  };
+
+  // Бөөнөөр батлах: зөвхөн Z нэр нь цэсний нэртэй яг ижил мөр, эзэн сонголтыг нь өөрчлөөгүй бол.
+  const exactCards = uncertain.filter((u) => {
+    if (!isExactNameReviewLine(u)) return false;
+    const chosen = pickOf(u).product;
+    return !!chosen && sanitizeName(chosen) === sanitizeName(u.zName);
+  });
+  const exactPriceCards = exactCards.filter((u) => {
+    const unit = zUnitPrice(u);
+    return unit !== null && unit > 0;
+  });
+
+  const bulkApprove = async (updatePrices: boolean) => {
+    const cards = updatePrices ? exactPriceCards : exactCards;
+    if (!cards.length) return;
+    setBusy("bulk");
+    setErr("");
+    try {
+      const out = await post({ action: "bulk_approve", keys: cards.map((u) => u.key), updatePrices });
+      if (out.status === "duplicate") setErr(out.message || "Давхар тоолохгүй.");
+      if (updatePrices && clientId) {
+        // Шинэчилсэн үнийг бусад мөрийн сонголтод шууд харуулна.
+        const { data: rows } = await supabase.from("products").select("name, selling_price").eq("client_id", clientId);
+        if (rows) setLiveMenu(rows.map((p: any) => ({ name: String(p.name || ""), price: Number(p.selling_price) || 0 })).filter((p) => p.name));
+      }
+      const fresh = await load();
+      if (fresh) setData(fresh);
+    } catch (e: any) {
+      setErr(e?.message || "Хадгалж чадсангүй.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const editAlias = async (posName: string, remove: boolean) => {
+    if (!remove && !aliasPick) {
+      setErr("Цэснээс бүтээгдэхүүн сонгоно уу.");
+      return;
+    }
+    setBusy("alias:" + posName);
+    setErr("");
+    try {
+      await post(remove ? { action: "alias_remove", posName } : { action: "alias_update", posName, productName: aliasPick });
+      setAliasEdit(null);
+      setAliasPick("");
+      const fresh = await load();
+      if (fresh) setData(fresh);
+    } catch (e: any) {
+      setErr(e?.message || "Хадгалж чадсангүй.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex items-center gap-2">
@@ -283,6 +353,29 @@ export default function ZReportCell({
           {uncertain.length > 0 && (
             <div className="space-y-1.5">
               <p className="text-amber-300">Доорх мөрүүдийг цэснээс сонгож «Батлах» эсвэл «Алгасах» дарна уу.</p>
+              {exactCards.length >= 2 && (
+                <div className="border border-zinc-700 rounded-lg p-1.5 space-y-1">
+                  <p className="text-zinc-400">Нэр нь цэстэй яг ижил {exactCards.length} мөр байна. Таамагласан болон олдоогүй мөр энд орохгүй.</p>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void bulkApprove(false)}
+                    className="w-full bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                  >
+                    {busy === "bulk" ? "Хадгалж байна..." : "Бүгдийг батлах (" + exactCards.length + ")"}
+                  </button>
+                  {exactPriceCards.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void bulkApprove(true)}
+                      className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                    >
+                      Бүх үнийг шинэчлээд батлах ({exactPriceCards.length})
+                    </button>
+                  )}
+                </div>
+              )}
               {uncertain.map((u) => {
                 const p = pickOf(u);
                 const unit = zUnitPrice(u);
@@ -402,6 +495,67 @@ export default function ZReportCell({
               {err && <p className="text-rose-400">{err}</p>}
             </div>
           )}
+          {aliasMatches.length > 0 && (
+            <div className="border border-zinc-800 rounded-lg p-1.5 space-y-1">
+              <p className="text-zinc-300 font-bold">Хадгалсан нэрээр тааруулсан</p>
+              {aliasMatches.map((a) => (
+                <div key={a.posName} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-zinc-200">
+                    <span className="min-w-0 truncate">
+                      {a.posName} — {a.matchedName}
+                    </span>
+                    {aliasEdit !== a.posName && (
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          setAliasEdit(a.posName);
+                          setAliasPick("");
+                          setErr("");
+                        }}
+                        className="shrink-0 text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
+                      >
+                        Засах
+                      </button>
+                    )}
+                  </div>
+                  {aliasEdit === a.posName && (
+                    <div className="border border-zinc-700 rounded p-1 space-y-1">
+                      <div className="flex gap-1">
+                        <MenuPicker value={aliasPick} menu={menu} onChange={setAliasPick} />
+                      </div>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          disabled={busy !== null || !aliasPick}
+                          onClick={() => void editAlias(a.posName, false)}
+                          className="flex-1 bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                        >
+                          {busy === "alias:" + a.posName ? "Хадгалж байна..." : "Хадгалах"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy !== null}
+                          onClick={() => void editAlias(a.posName, true)}
+                          className="flex-1 bg-zinc-900 border border-zinc-700 text-amber-300 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                        >
+                          Холболт устгах
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAliasEdit(null)}
+                          className="shrink-0 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold px-2 py-1 rounded cursor-pointer"
+                        >
+                          Болих
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {err && uncertain.length === 0 && <p className="text-rose-400">{err}</p>}
           {lines.map((l, i) => (
             <div key={i} className="flex justify-between gap-2 text-zinc-200">
               <span className="truncate">

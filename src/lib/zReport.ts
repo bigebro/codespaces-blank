@@ -260,6 +260,35 @@ export function evaluateZReads(
   return { kind: "ok", total, confident, uncertain, lines: a.lines };
 }
 
+/** Z мөрийн нэгж үнэ: уншсан үнэ, эсвэл дүн ÷ тоо. */
+export function zLineUnitPrice(u: { unitPrice?: number | null; amount?: number | null; qty: number }): number | null {
+  if (u.unitPrice !== null && u.unitPrice !== undefined) return u.unitPrice;
+  return u.amount !== null && u.amount !== undefined && u.qty > 0 ? Math.round(u.amount / u.qty) : null;
+}
+
+/**
+ * Бөөнөөр батлахад аюулгүй мөр үү: Z нэр нь санал болгосон цэсний нэртэй яг ижил (том жижиг үсэг,
+ * зай, хаалт зэргийг үл тооцно), шалтгаан нь зөвхөн «Цэсний үнээс өөр».
+ * Таамагласан нэр («Нэр яг таарахгүй»), олдоогүй, уншилт зөрсөн мөр хэзээ ч орохгүй.
+ */
+export function isExactNameReviewLine(u: ZUncertainLine): boolean {
+  const reasons = Array.isArray(u.reasons) ? u.reasons : [];
+  if (!reasons.length || !reasons.every((r) => r === "Цэсний үнээс өөр")) return false;
+  if (!u.suggestion) return false;
+  const k = sanitizeName(String(u.zName || ""));
+  if (!k || k !== sanitizeName(String(u.suggestion))) return false;
+  return Number.isInteger(u.qty) && u.qty > 0;
+}
+
+/** Хадгалсан нэрээр (learned_menus) автоматаар таарсан мөр: итгэлтэй хадгалагдсан, Z нэр нь цэсний нэрээс өөр. */
+export type ZAliasMatch = { posName: string; matchedName: string; qty: number; revenue: number };
+
+export function aliasMatchesOf(confident: ZSaveLine[]): ZAliasMatch[] {
+  return (confident || [])
+    .filter((c) => c.zName && sanitizeName(c.zName) !== sanitizeName(c.productName))
+    .map((c) => ({ posName: c.zName, matchedName: c.productName, qty: c.qty, revenue: c.revenue }));
+}
+
 /** Ажилтны сонгосон мөрийн орлого: Z дүн байвал түүнийг, үгүй бол тоо × цэсний үнэ. */
 export function pickRevenue(qty: number, amount: number | null, menuPrice: number | null): number {
   if (amount !== null && amount !== undefined && Number.isFinite(amount)) return amount;

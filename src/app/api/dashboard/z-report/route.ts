@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ubDay } from "@/lib/ubDate";
-import { Z_MSG } from "@/lib/zReport";
-import { confirmPicks, readSidecar } from "@/lib/zReportServer";
+import { Z_MSG, isExactNameReviewLine, pickRevenue, zLineUnitPrice, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
+import { confirmPicks, dayHasSales, readSidecar, writeSidecar } from "@/lib/zReportServer";
 import { sanitizeName } from "@/lib/autoReconcile";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 
@@ -38,6 +38,169 @@ async function applyMenuAction(clientId: string, action: any): Promise<{ ok: tru
   return { ok: false, message: "Үйлдэл буруу." };
 }
 
+type ProductRow = { id: string; name: string; selling_price: number | string | null };
+
+async function loadProducts(clientId: string): Promise<ProductRow[]> {
+  const { data, error } = await supabaseAdmin.from("products").select("id, name, selling_price").eq("client_id", clientId);
+  if (error) throw new Error(error.message);
+  return (data || []) as ProductRow[];
+}
+
+// Бөөнөөр батлах: зөвхөн Z нэр нь цэсний нэртэй яг ижил, шалтгаан нь зөвхөн «Цэсний үнээс өөр» мөрүүд.
+// Сервер sidecar-аас өөрөө шалгана: хүсэлтэд ирсэн түлхүүр таамагласан эсвэл олдоогүй мөрийнх бол алгасна.
+async function bulkApprove(clientId: string, shift: { start_time: string; pos_z_image_url: string | null }, sidecar: Record<string, any>, body: any) {
+  const shiftImage = shift.pos_z_image_url || null;
+  const keys = new Set((Array.isArray(body.keys) ? body.keys : []).map(String));
+  const uncertain: ZUncertainLine[] = Array.isArray(sidecar.uncertain) ? sidecar.uncertain : [];
+  const eligible = uncertain.filter((u) => keys.has(String(u?.key)) && isExactNameReviewLine(u));
+  const none = () => NextResponse.json({ ok: false, message: "Бөөнөөр батлах яг ижил нэртэй мөр алга." }, { status: 400 });
+  if (!eligible.length) return none();
+
+  const updatePrices = body.updatePrices === true;
+  const products = await loadProducts(clientId);
+  const picks: ZSaveLine[] = [];
+  const resolvedKeys: string[] = [];
+  let pricesUpdated = 0;
+  for (const u of eligible) {
+    const product = products.find((p) => sanitizeName(String(p.name || "")) === sanitizeName(String(u.suggestion || "")));
+    if (!product) continue;
+    const unit = zLineUnitPrice(u);
+    if (updatePrices) {
+      if (unit === null || !(unit > 0)) continue;
+      const { error } = await supabaseAdmin.from("products").update({ selling_price: Math.round(unit) }).eq("id", product.id).eq("client_id", clientId);
+      if (error) throw new Error(error.message);
+      pricesUpdated += 1;
+    }
+    const menuPrice = updatePrices && unit !== null ? Math.round(unit) : Number(product.selling_price) || 0;
+    picks.push({ zName: u.zName, productName: product.name, qty: u.qty, revenue: pickRevenue(u.qty, u.amount, menuPrice) });
+    resolvedKeys.push(String(u.key));
+  }
+  if (pricesUpdated) clearAnalyticsCache(clientId);
+  if (!picks.length) return none();
+
+  // Нэг хүсэлтэд нэг удаа бичнэ: .z.json давхар бичигдэхгүй.
+  const res = await confirmPicks({
+    clientId,
+    day: ubDay(shift.start_time),
+    shiftImage,
+    savedIds: Array.isArray(sidecar.saved_ids) ? sidecar.saved_ids.map(String) : [],
+    rawPicks: picks,
+    skipped: [],
+    resolvedKeys,
+    prev: sidecar,
+  });
+  if (res.status === "duplicate") return NextResponse.json({ ok: true, status: "duplicate", message: Z_MSG.duplicate });
+  return NextResponse.json({ ok: true, status: "saved", count: res.picks.length, pricesUpdated });
+}
+
+// Энэ уншилтаар хадгалсан борлуулалтын мөрөөс тухайн Z мөрд харгалзахыг олно.
+async function findSavedSale(clientId: string, sidecar: Record<string, any>, line: { matchedName: string; qty: number; revenue: number }) {
+  const ids = Array.isArray(sidecar.saved_ids) ? sidecar.saved_ids.map(String) : [];
+  if (!ids.length) return null;
+  const { data } = await supabaseAdmin
+    .from("sales_logs")
+    .select("id, product_name, quantity_sold, total_revenue")
+    .eq("client_id", clientId)
+    .in("id", ids);
+  return ((data || []) as any[]).find(
+    (r) =>
+      sanitizeName(String(r.product_name || "")) === sanitizeName(line.matchedName) &&
+      Math.round(Number(r.quantity_sold)) === Math.round(Number(line.qty)) &&
+      Math.abs(Number(r.total_revenue) - Number(line.revenue)) < 0.01,
+  ) || null;
+}
+
+// learned_menus-ийн тухайн ПОС нэртэй мөрүүд (том жижиг үсэг, зай ялгахгүй), зөвхөн энэ салбарынх.
+async function aliasRows(clientId: string, posName: string) {
+  const { data, error } = await supabaseAdmin.from("learned_menus").select("id, pos_name").eq("client_id", clientId);
+  if (error) throw new Error(error.message);
+  const k = sanitizeName(posName);
+  return ((data || []) as { id: string; pos_name: string }[]).filter((r) => sanitizeName(String(r.pos_name || "")) === k);
+}
+
+// Хадгалсан нэрийн холбоосыг засах (өөр цэс сонгох) эсвэл устгах. Зөвхөн эзний салбарт.
+async function editAlias(clientId: string, shift: { start_time: string; pos_z_image_url: string | null }, sidecar: Record<string, any>, body: any) {
+  const shiftImage = shift.pos_z_image_url || null;
+  const posName = String(body.posName || "").trim();
+  const aliases: any[] = Array.isArray(sidecar.aliasMatches) ? sidecar.aliasMatches : [];
+  const idx = aliases.findIndex((a) => String(a?.posName || "") === posName);
+  if (!posName || idx < 0) return NextResponse.json({ ok: false, message: "Хадгалсан нэрийн холбоос олдсонгүй." }, { status: 404 });
+  const alias = aliases[idx];
+  const line = { matchedName: String(alias.matchedName || ""), qty: Number(alias.qty), revenue: Number(alias.revenue) };
+
+  // Тухайн өдрийн борлуулалтыг дараа нь өөрчилсөн бол энэ мөрийг хөндөхгүй.
+  const saved = new Set((Array.isArray(sidecar.saved_ids) ? sidecar.saved_ids : []).map(String));
+  const dayIds = await dayHasSales(clientId, ubDay(shift.start_time));
+  if (!dayIds.length || dayIds.some((id) => !saved.has(id))) {
+    return NextResponse.json({ ok: false, message: "Энэ өдрийн борлуулалт өөрчлөгдсөн тул холбоосыг эндээс засах боломжгүй." }, { status: 409 });
+  }
+  const sale = await findSavedSale(clientId, sidecar, line);
+  if (!sale) return NextResponse.json({ ok: false, message: "Хадгалсан борлуулалтын мөр олдсонгүй." }, { status: 404 });
+
+  const rows = await aliasRows(clientId, posName);
+  const savedLines: any[] = Array.isArray(sidecar.saved) ? sidecar.saved : [];
+  const lineIdx = savedLines.findIndex(
+    (l) => String(l?.zName || "") === posName && sanitizeName(String(l?.productName || "")) === sanitizeName(line.matchedName),
+  );
+  const nextAliases = aliases.filter((_, i) => i !== idx);
+
+  if (body.action === "alias_remove") {
+    if (rows.length) {
+      const { error } = await supabaseAdmin.from("learned_menus").delete().eq("client_id", clientId).in("id", rows.map((r) => r.id));
+      if (error) throw new Error(error.message);
+    }
+    const { error: delErr } = await supabaseAdmin.from("sales_logs").delete().eq("id", sale.id).eq("client_id", clientId);
+    if (delErr) throw new Error(delErr.message);
+    // Мөрийг дахин хянуулахаар буцаана (борлуулалт нь эзэн батлах хүртэл орохгүй).
+    const uncertain: any[] = Array.isArray(sidecar.uncertain) ? sidecar.uncertain : [];
+    const review = {
+      key: "r" + Date.now().toString(36),
+      zName: posName,
+      qty: line.qty,
+      amount: Number.isFinite(line.revenue) ? line.revenue : null,
+      unitPrice: null,
+      suggestion: null,
+      menuPrice: null,
+      reasons: ["Хадгалсан нэрийн холбоос устсан"],
+    };
+    await writeSidecar(shiftImage, clientId, {
+      status: "partial",
+      saved: savedLines.filter((_, i) => i !== lineIdx),
+      saved_ids: [...saved].filter((id) => id !== String(sale.id)),
+      uncertain: [...uncertain, review],
+      aliasMatches: nextAliases,
+    });
+    clearAnalyticsCache(clientId);
+    return NextResponse.json({ ok: true, status: "removed" });
+  }
+
+  // alias_update: өөр цэс сонгосон.
+  const target = String(body.productName || "").trim();
+  const products = await loadProducts(clientId);
+  const product = products.find((p) => sanitizeName(String(p.name || "")) === sanitizeName(target));
+  if (!target || !product) return NextResponse.json({ ok: false, message: "Цэснээс бүтээгдэхүүн сонгоно уу." }, { status: 400 });
+
+  if (rows.length) {
+    const { error } = await supabaseAdmin.from("learned_menus").delete().eq("client_id", clientId).in("id", rows.map((r) => r.id));
+    if (error) throw new Error(error.message);
+  }
+  const sameName = sanitizeName(posName) === sanitizeName(product.name);
+  if (!sameName) {
+    const { error } = await supabaseAdmin
+      .from("learned_menus")
+      .upsert([{ client_id: clientId, pos_name: posName, official_product_name: product.name }], { onConflict: "client_id,pos_name" });
+    if (error) throw new Error(error.message);
+  }
+  const { error: upErr } = await supabaseAdmin.from("sales_logs").update({ product_name: product.name }).eq("id", sale.id).eq("client_id", clientId);
+  if (upErr) throw new Error(upErr.message);
+  await writeSidecar(shiftImage, clientId, {
+    saved: savedLines.map((l, i) => (i === lineIdx ? { ...l, productName: product.name } : l)),
+    aliasMatches: sameName ? nextAliases : aliases.map((a, i) => (i === idx ? { ...a, matchedName: product.name } : a)),
+  });
+  clearAnalyticsCache(clientId);
+  return NextResponse.json({ ok: true, status: "updated", product: { name: product.name, price: Number(product.selling_price) || 0 } });
+}
+
 export const dynamic = "force-dynamic";
 
 async function ownerClient(request: Request) {
@@ -70,9 +233,15 @@ export async function POST(request: Request) {
     if (!shift) return NextResponse.json({ ok: false, message: "Ээлж олдсонгүй." }, { status: 404 });
     const shiftImage = (shift.pos_z_image_url as string | null) || null;
     const sidecar = await readSidecar(shiftImage, clientId);
+    const action = String(body.action || "");
+    if (action === "alias_update" || action === "alias_remove") {
+      if (!sidecar) return NextResponse.json({ ok: false, message: "Z тайлангийн уншилт олдсонгүй." }, { status: 404 });
+      return await editAlias(clientId, shift, sidecar, { ...body, action });
+    }
     if (!sidecar || sidecar.status !== "partial") {
       return NextResponse.json({ ok: false, message: "Баталгаажуулах мөр алга." }, { status: 400 });
     }
+    if (action === "bulk_approve") return await bulkApprove(clientId, shift, sidecar, body);
     const menu = await applyMenuAction(clientId, body.menuAction);
     if (!menu.ok) return NextResponse.json({ ok: false, message: menu.message }, { status: 400 });
     // Шинэ эсвэл байгаа цэстэй холбосон бол сонголтын нэрийг цэсний бодит нэрээр солино.
