@@ -25,7 +25,7 @@ export async function GET(request: Request) {
 
     const params = new URL(request.url).searchParams;
     return NextResponse.json(
-      await loadBetweenCounts(profile.client_id, new Date(), { from: params.get("from"), to: params.get("to") }),
+      await loadBetweenCounts(profile.client_id, new Date(), { from: params.get("from"), to: params.get("to"), span: params.get("span") }),
     );
   } catch (error: any) {
     return NextResponse.json({ error: error?.message || "Алдаа гарлаа" }, { status: 500 });

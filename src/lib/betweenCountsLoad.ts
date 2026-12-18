@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "./supabaseAdmin";
-import { computeBetweenCounts, lastTwoCounts, recipeUsageEvents, type BetweenCount } from "./betweenCounts";
+import { computeBetweenCounts, firstToLastCounts, lastTwoCounts, recipeUsageEvents, type BetweenCount } from "./betweenCounts";
 import { BASELINE_COUNT, baselineWindow, insideBaseline } from "./countBaseline";
 import { ubDay, ubDayEndIso, ubDayStartIso } from "./ubDate";
 
@@ -27,7 +27,7 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
  * Зөвхөн уншина. Бараа бүрийн сүүлийн хоёр тооллогын эхлэлээс хойшхи мөрийг нэг удаа татна.
  * range өгвөл хоёр тооллого хоёул сонгосон хугацаанд байх ёстой. Эхлэлийн тооллогоос өмнөх тооллогыг хэзээ ч хосолохгүй.
  */
-export async function loadBetweenCounts(clientId: string, now = new Date(), range?: { from?: string | null; to?: string | null }) {
+export async function loadBetweenCounts(clientId: string, now = new Date(), range?: { from?: string | null; to?: string | null; span?: string | null }) {
   const todayDay = ubDay(now);
   const toDay = range?.to && DAY_RE.test(range.to) && range.to < todayDay ? range.to : todayDay;
   const fromDay = range?.from && DAY_RE.test(range.from) && range.from <= toDay ? range.from : null;
@@ -82,7 +82,7 @@ export async function loadBetweenCounts(clientId: string, now = new Date(), rang
     byIngredient.set(row.ingredient_id, list);
   }
   const starts = [...byIngredient.values()]
-    .map((rows) => lastTwoCounts(rows).start?.date)
+    .map((rows) => (range?.span === "first_to_last" ? firstToLastCounts(rows) : lastTwoCounts(rows)).start?.date)
     .filter((date): date is string => Boolean(date))
     .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
   const earliest = starts[0] ? new Date(starts[0]).toISOString() : null;
@@ -134,6 +134,7 @@ export async function loadBetweenCounts(clientId: string, now = new Date(), rang
       .map((row) => ({ ingredient_id: row.ingredient_id, qty: Number(row.quantity) || 0, date: row.date })),
     usage: recipeUsageEvents(sales, recipes),
     wasteLogs: logs.filter((row) => row.type !== "purchase" && row.date),
+    span: range?.span === "first_to_last" ? "first_to_last" : null,
   });
   return { ...result, generatedAt: nowIso, range: { from: fromDay, to: toDay }, baselineAt: baseWin.cut };
 }

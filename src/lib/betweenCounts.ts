@@ -91,6 +91,15 @@ function round(value: number) {
 }
 
 /** Сүүлийн хоёр тооллого: эцэс нь хамгийн шинэ, эхлэл нь түүнээс дор хаяж MIN_COUNT_GAP_HOURS өмнөх хамгийн шинэ тооллого. */
+/** Хугацааны эхний ба сүүлийн тооллого: эхлэл нь хамгийн эртний, эцэс нь хамгийн шинэ тооллого. */
+export function firstToLastCounts<T extends { date: string; created_at?: string | null }>(rows: T[]) {
+  const sorted = (rows || [])
+    .filter((row) => row && Number.isFinite(time(row.date)))
+    .sort((a, b) => time(b.date) - time(a.date) || (time(b.created_at) || 0) - (time(a.created_at) || 0));
+  if (sorted.length < 2) return { start: null, end: sorted[0] || null, available: sorted.length ? 1 : 0 };
+  return { start: sorted[sorted.length - 1], end: sorted[0], available: 2 };
+}
+
 export function lastTwoCounts<T extends { date: string; created_at?: string | null }>(rows: T[]) {
   const sorted = (rows || [])
     .filter((row) => row && Number.isFinite(time(row.date)))
@@ -204,6 +213,8 @@ export function computeBetweenCounts(input: {
   purchases: BetweenQty[];
   usage: BetweenQty[];
   wasteLogs: BetweenWasteLog[];
+  /** "first_to_last" бол хугацааны эхний → сүүлийн тооллого; өгөөгүй бол хуучин сүүлийн хоёр тооллого. */
+  span?: "first_to_last" | null;
 }): { rows: BetweenRow[]; summary: BetweenSummary } {
   const counts = groupBy(input.counts || []);
   const purchases = groupBy(input.purchases || []);
@@ -211,7 +222,7 @@ export function computeBetweenCounts(input: {
   const waste = groupBy(input.wasteLogs || []);
 
   const rows: BetweenRow[] = (input.ingredients || []).filter((ing) => ing?.id).map((ing) => {
-    const pair = lastTwoCounts(counts.get(ing.id) || []);
+    const pair = input.span === "first_to_last" ? firstToLastCounts(counts.get(ing.id) || []) : lastTwoCounts(counts.get(ing.id) || []);
     if (!pair.end || !pair.start) {
       return emptyRow(ing, pair.available, pair.end?.date || null, pair.end ? Number(pair.end.qty) || 0 : null);
     }

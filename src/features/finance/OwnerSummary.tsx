@@ -1,6 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { RangeMode } from "@/lib/ubDate";
+import { supabase } from "@/lib/supabase";
+import type { BetweenRow, BetweenSummary } from "@/lib/betweenCounts";
 
 type Gap = { name?: string; unit?: string; qty?: number; money?: number | null };
 
@@ -62,13 +65,63 @@ export default function OwnerSummary({
   const ladder = liveAnalytics?.financial_ladder || {};
   const hasRevenue = Number(ladder.revenue || 0) > 0;
   const show = ready && !loading;
-  const gaps = topGaps(liveAnalytics?.unexplained_gaps);
+  const eventGaps = topGaps(liveAnalytics?.unexplained_gaps);
   // Санхүүгийн хуудастай ижил: өртөг = est_cogs (баталгаажсан бодит + дутуу, шалгах барааны онолын).
   const cogs = ladder.est_cogs ?? (Number(ladder.actual_cogs || 0) + Number(ladder.unverified_theo || 0));
   // «Тайлбаргүй зөрүү» жагсаалтын мөрүүдийн ₮ нийлбэр (үнэгүй мөрийг оруулахгүй).
   const gapRows: Gap[] = Array.isArray(liveAnalytics?.unexplained_gaps) ? liveAnalytics.unexplained_gaps : [];
   const pricedGaps = gapRows.filter((row) => row?.money !== null && row?.money !== undefined && Number.isFinite(Number(row.money)));
   const gapTotal = gapRows.length === 0 ? 0 : pricedGaps.length ? pricedGaps.reduce((sum, row) => sum + Number(row.money), 0) : null;
+  // unexplained_gaps хоосон бол BetweenCounts-тай ижил /api/inventory/between-counts-аас эхний ба сүүлийн тооллогын зөрүүг уншина (зөвхөн унших).
+  const useFallback = show && gapRows.length === 0;
+  const [between, setBetween] = useState<{ rows: BetweenRow[]; summary: BetweenSummary | null } | null>(null);
+  const [betweenLoading, setBetweenLoading] = useState(false);
+  useEffect(() => {
+    if (!useFallback) return;
+    let cancelled = false;
+    setBetweenLoading(true);
+    (async () => {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const query = new URLSearchParams();
+        if (startDate) query.set("from", startDate);
+        if (endDate) query.set("to", endDate);
+        query.set("span", "first_to_last");
+        const res = await fetch("/api/inventory/between-counts" + (query.toString() ? "?" + query.toString() : ""), {
+          headers: { Authorization: "Bearer " + (sessionData.session?.access_token || "") },
+          cache: "no-store",
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !Array.isArray(json.rows)) throw new Error(json.error || "Тооцоо ачааллагдсангүй.");
+        if (!cancelled) setBetween({ rows: json.rows, summary: json.summary || null });
+      } catch {
+        if (!cancelled) setBetween(null);
+      } finally {
+        if (!cancelled) setBetweenLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [useFallback, startDate, endDate, liveAnalytics]);
+  const betweenRows = (between?.rows || [])
+    .filter((row) => row.countsAvailable >= 2 && row.unexplainedGap != null && Number.isFinite(Number(row.unexplainedGap)) && Number(row.unexplainedGap) !== 0)
+    .map((row) => ({
+      name: String(row.name || "").trim() || "—",
+      unit: String(row.unit || ""),
+      qty: Number(row.unexplainedGap) || 0,
+      money: row.gapMoney != null && Number.isFinite(Number(row.gapMoney)) ? Number(row.gapMoney) : null,
+    }))
+    .sort((a, b) => Math.abs(b.money || 0) - Math.abs(a.money || 0));
+  const betweenSummary = between?.summary || null;
+  const betweenTotal = betweenSummary && betweenSummary.pricedItems > 0 ? Number(betweenSummary.gapMoney) || 0 : betweenRows.length === 0 && between ? 0 : null;
+  const gaps = useFallback ? betweenRows.slice(0, 5) : eventGaps;
+  const shownTotal = useFallback ? betweenTotal : gapTotal;
+  const signedMoney = (v: number | null) => {
+    if (v === null || !Number.isFinite(v)) return "—";
+    const rounded = Math.round(v);
+    return (rounded > 0 ? "+" : "") + rounded.toLocaleString("mn-MN") + " ₮";
+  };
   const stats: { label: string; value: string }[] = [
     { label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
     { label: "Өртөг (түүхий эд)", value: show ? money(cogs) : "—" },
@@ -148,11 +201,16 @@ export default function OwnerSummary({
 
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
               <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
-                <p className="text-sm font-black text-white">Тайлбаргүй зөрүү</p>
-                <p className="text-sm font-black text-amber-200 tabular-nums">{show ? money(gapTotal) : "—"}</p>
+                <p className="text-sm font-black text-white">
+                  Тайлбаргүй зөрүү
+                  {useFallback && gaps.length > 0 && <span className="ml-1 text-xs font-normal text-zinc-500">(эхний ба сүүлийн тооллогоор)</span>}
+                </p>
+                <p className="text-sm font-black text-amber-200 tabular-nums">{show ? (useFallback ? (betweenLoading ? "…" : signedMoney(shownTotal)) : money(shownTotal)) : "—"}</p>
               </div>
               {!show ? (
                 <p className="text-xs text-zinc-500">—</p>
+              ) : useFallback && betweenLoading ? (
+                <p className="text-xs text-zinc-500">Тооцоолж байна...</p>
               ) : gaps.length === 0 ? (
                 <p className="text-xs text-zinc-400">Энэ хугацаанд тайлбаргүй зөрүү алга.</p>
               ) : (
@@ -162,7 +220,12 @@ export default function OwnerSummary({
                       {i + 1}. {g.name}
                     </span>
                     <span className="shrink-0 ml-auto text-zinc-300 tabular-nums">
-                      {g.qty ? Math.round(g.qty * 100) / 100 + (g.unit ? " " + g.unit : "") : "—"} · {money(g.money)}
+                      {useFallback
+                        ? (Math.round(g.qty * 100) / 100 > 0 ? "+" : "") + (Math.round(g.qty * 100) / 100).toLocaleString() + (g.unit ? " " + g.unit : "")
+                        : g.qty
+                          ? Math.round(g.qty * 100) / 100 + (g.unit ? " " + g.unit : "")
+                          : "—"}{" "}
+                      · {useFallback ? signedMoney(g.money) : money(g.money)}
                     </span>
                   </div>
                 ))
