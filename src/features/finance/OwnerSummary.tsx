@@ -1,0 +1,145 @@
+"use client";
+
+import type { RangeMode } from "@/lib/ubDate";
+
+type Gap = { name?: string; unit?: string; qty?: number; money?: number | null };
+
+const money = (v: unknown) => {
+  const n = Number(v);
+  return v === null || v === undefined || !Number.isFinite(n) ? "—" : Math.round(n).toLocaleString("mn-MN") + " ₮";
+};
+
+function periodLabel(mode: RangeMode | undefined, start: string, end: string) {
+  if (!start) return "—";
+  if (mode === "day") return start;
+  if (mode === "week") return "7 хоног: " + start + " – " + end;
+  if (mode === "month") return start.slice(0, 4) + " оны " + Number(start.slice(5, 7)) + " сар";
+  if (mode === "year") return start.slice(0, 4) + " он";
+  return start + " – " + end;
+}
+
+/** Тайлбаргүй зөрүүг түүхий эдээр нэгтгээд ₮-ийн нөлөөгөөр эрэмбэлнэ (тооцоолсон утгыг л нэмнэ). */
+function topGaps(rows: Gap[] | null | undefined, limit = 5) {
+  const byName = new Map<string, { name: string; unit: string; qty: number; money: number | null }>();
+  for (const row of rows || []) {
+    const name = String(row?.name || "").trim() || "—";
+    const unit = String(row?.unit || "");
+    const key = name + "|" + unit;
+    const prev = byName.get(key) || { name, unit, qty: 0, money: null };
+    prev.qty += Number(row?.qty) || 0;
+    if (row?.money !== null && row?.money !== undefined && Number.isFinite(Number(row.money))) {
+      prev.money = (prev.money || 0) + Number(row.money);
+    }
+    byName.set(key, prev);
+  }
+  return [...byName.values()].sort((a, b) => Math.abs(b.money || 0) - Math.abs(a.money || 0)).slice(0, limit);
+}
+
+/** Эзний 1 дэлгэцийн товч тайлан: уулзалтад харуулах, дэлгэцийн зураг авахад зориулсан. Шинэ санхүүгийн тооцоо хийхгүй. */
+export default function OwnerSummary({
+  cafeName,
+  startDate,
+  endDate,
+  rangeMode,
+  liveAnalytics,
+  ready,
+  loading,
+  onThisWeek,
+  onThisMonth,
+  onClose,
+}: {
+  cafeName: string;
+  startDate: string;
+  endDate: string;
+  rangeMode?: RangeMode;
+  liveAnalytics: any;
+  ready: boolean;
+  loading: boolean;
+  onThisWeek: () => void;
+  onThisMonth: () => void;
+  onClose: () => void;
+}) {
+  const ladder = liveAnalytics?.financial_ladder || {};
+  const hasRevenue = Number(ladder.revenue || 0) > 0;
+  const show = ready && !loading;
+  const gaps = topGaps(liveAnalytics?.unexplained_gaps);
+  const stats: { label: string; value: string }[] = [
+    { label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
+    { label: "Өртөг (түүхий эд)", value: show ? money(ladder.actual_cogs) : "—" },
+    { label: "Нийт ашиг", value: show ? money(ladder.gross_profit) : "—" },
+    { label: "Нийт ашгийн хувь", value: show && hasRevenue ? String(ladder.gross_margin || "—") : "—" },
+    { label: "Цэвэр ашиг", value: show ? money(ladder.net_profit) : "—" },
+    { label: "Цэвэр ашгийн хувь", value: show && hasRevenue ? String(ladder.net_margin || "—") : "—" },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3" onClick={onClose}>
+      <div
+        className="w-full max-w-lg max-h-[95vh] overflow-y-auto bg-zinc-950 border border-zinc-800 rounded-3xl p-5 space-y-4 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Товч тайлан</p>
+            <h2 className="text-xl font-black text-white truncate">{cafeName || "—"}</h2>
+            <p className="text-sm text-zinc-400">{periodLabel(rangeMode, startDate, endDate)}</p>
+          </div>
+          <button type="button" onClick={onClose} className="shrink-0 bg-zinc-900 border border-zinc-800 text-zinc-300 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer">
+            Хаах
+          </button>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={onThisWeek}
+            className={"flex-1 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "week" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
+          >
+            Энэ 7 хоног
+          </button>
+          <button
+            type="button"
+            onClick={onThisMonth}
+            className={"flex-1 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "month" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
+          >
+            Энэ сар
+          </button>
+        </div>
+
+        {loading && <p className="text-xs text-zinc-400">Тооцоолж байна...</p>}
+
+        <div className="grid grid-cols-2 gap-2">
+          {stats.map((s, i) => (
+            <div key={s.label} className={"bg-zinc-900 border border-zinc-800 rounded-2xl p-3 " + (i === 0 ? "col-span-2" : "")}>
+              <p className="text-xs text-zinc-400 font-bold">{s.label}</p>
+              <p className={(i === 0 ? "text-2xl" : "text-lg") + " font-black text-white mt-0.5"}>{s.value}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
+          <div className="flex justify-between gap-2">
+            <p className="text-sm font-black text-white">Тайлбаргүй зөрүү</p>
+            <p className="text-sm font-black text-amber-200">{show ? money(liveAnalytics?.total_unexplained_waste) : "—"}</p>
+          </div>
+          {!show ? (
+            <p className="text-xs text-zinc-500">—</p>
+          ) : gaps.length === 0 ? (
+            <p className="text-xs text-zinc-400">Энэ хугацаанд тайлбаргүй зөрүү алга.</p>
+          ) : (
+            gaps.map((g, i) => (
+              <div key={g.name + g.unit} className="flex justify-between gap-2 text-sm border-t border-zinc-800 pt-1.5">
+                <span className="min-w-0 truncate text-zinc-200">
+                  {i + 1}. {g.name}
+                </span>
+                <span className="shrink-0 text-zinc-300">
+                  {g.qty ? Math.round(g.qty * 100) / 100 + (g.unit ? " " + g.unit : "") : "—"} · {money(g.money)}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

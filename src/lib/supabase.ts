@@ -11,11 +11,67 @@ if (!supabaseUrl || !supabaseKey) {
   );
 }
 
+// «Намайг сана»: асаалттай (анхдагч) бол сесси localStorage-д хадгалагдаж хөтөч хаасан ч нэвтэрсэн хэвээр.
+// Унтраалттай бол sessionStorage-д хадгалагдаж хөтчийг хаахад гарна.
+const REMEMBER_KEY = "operlink_remember_me";
+
+export function setRememberMe(remember: boolean) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(REMEMBER_KEY, remember ? "1" : "0");
+  } catch {
+    // хадгалах боломжгүй бол анхдагчаар санана
+  }
+}
+
+function rememberMe() {
+  try {
+    return window.localStorage.getItem(REMEMBER_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+const authStorage = {
+  getItem(key: string) {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem(key: string, value: string) {
+    if (typeof window === "undefined") return;
+    try {
+      if (rememberMe()) {
+        window.localStorage.setItem(key, value);
+        window.sessionStorage.removeItem(key);
+      } else {
+        window.sessionStorage.setItem(key, value);
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // хадгалах боломжгүй
+    }
+  },
+  removeItem(key: string) {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.removeItem(key);
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // устгах боломжгүй
+    }
+  },
+};
+
 // Create a single global instance of Supabase with fixed syntax 
 export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
     persistSession: true,      
     autoRefreshToken: true,
-    detectSessionInUrl: true
+    detectSessionInUrl: true,
+    storage: authStorage,
   }
 });

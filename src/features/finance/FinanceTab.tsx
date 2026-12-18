@@ -23,6 +23,7 @@ import UnexplainedGaps from "./UnexplainedGaps";
 import BetweenCounts from "./BetweenCounts";
 import TeamBoard from "./TeamBoard";
 import TruthMeter from "./TruthMeter";
+import OwnerSummary from "./OwnerSummary";
 import { IMPOSSIBLE_TITLE, dashboardTrust, impossibleReasons, isTrustReady, parsePct, trustConfirmedLine, trustEstimateDisplay } from "@/lib/honestDashboard";
 import { staffDisplayName, wasteFeedDetail } from "@/lib/shiftCycle";
 import { sortLogsNewestFirst } from "@/lib/logSort";
@@ -144,6 +145,7 @@ export default function FinanceTab({
   // «Баг» нэг удаа нээгдсэний дараа DOM-д үлдэж нуугдана: «Тайлан» руу ороод буцахад бичсэн зүйл хэвээр байна.
   const [teamVisited, setTeamVisited] = useState(false);
   if (financeView === "team" && !teamVisited) setTeamVisited(true);
+  const [showSummary, setShowSummary] = useState(false);
   const [spikeSearch, setSpikeSearch] = useState("");
   const [isSpikesExpanded, setIsSpikesExpanded] = useState(false);
   const [marginSearch, setMarginSearch] = useState("");
@@ -200,7 +202,28 @@ export default function FinanceTab({
           >
             Баг
           </button>
+          <button
+            type="button"
+            onClick={() => setShowSummary(true)}
+            className="px-3 py-2 rounded-xl text-xs font-bold bg-zinc-900 text-zinc-300 border border-zinc-800"
+          >
+            Товч тайлан
+          </button>
         </div>
+        {showSummary && (
+          <OwnerSummary
+            cafeName={activeClient}
+            startDate={startDate}
+            endDate={endDate}
+            rangeMode={rangeMode}
+            liveAnalytics={liveAnalytics}
+            ready={showMoney}
+            loading={loading}
+            onThisWeek={() => goWeek(mondayOf(todayUb))}
+            onThisMonth={() => handleMonthChange(todayUb.slice(0, 7))}
+            onClose={() => setShowSummary(false)}
+          />
+        )}
         {teamVisited && (
           <div className={financeView === "team" ? undefined : "hidden"}>
             <TeamBoard scorecard={liveAnalytics?.scorecard} team={liveAnalytics?.team_goal} />

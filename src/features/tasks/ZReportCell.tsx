@@ -19,6 +19,87 @@ type Sidecar = {
   reason?: string;
 };
 type LinePick = { product: string; qty: string };
+type MenuItem = { name: string; price: number };
+type MenuAction = { type: "update_price" | "create"; productName: string; price: number; category?: string };
+
+const CATEGORY_OPTIONS = [
+  { id: "HOT_BEVERAGE", label: "Халуун ундаа" },
+  { id: "COLD_BEVERAGE", label: "Хүйтэн ундаа" },
+  { id: "FOOD_PREP", label: "Хоол & Зууш" },
+  { id: "BAKERY_DESSERT", label: "Бэйкэри & Десерт" },
+  { id: "RETAIL_FMCG", label: "Бэлэн бараа" },
+  { id: "GENERAL", label: "Бусад" },
+];
+
+/** Z мөрийн нэгж үнэ: уншсан үнэ, эсвэл дүн ÷ тоо. */
+const zUnitPrice = (u: ZUncertainLine): number | null =>
+  u.unitPrice !== null && u.unitPrice !== undefined
+    ? u.unitPrice
+    : u.amount !== null && u.qty > 0
+      ? Math.round(u.amount / u.qty)
+      : null;
+
+/** Урт цэсээс нэрээр хайж сонгох талбар. */
+function MenuPicker({ value, menu, onChange }: { value: string; menu: MenuItem[]; onChange: (name: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [listOpen, setListOpen] = useState(false);
+  const selected = menu.find((m) => m.name === value);
+  const q = query.trim().toLowerCase();
+  const matches = (q ? menu.filter((m) => m.name.toLowerCase().includes(q)) : menu).slice(0, 50);
+
+  if (value) {
+    return (
+      <div className="flex-1 min-w-0 flex items-center gap-1 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200">
+        <span className="flex-1 min-w-0 truncate">
+          {value} · {fmt(selected ? selected.price : null)}
+        </span>
+        <button type="button" onClick={() => onChange("")} className="shrink-0 text-zinc-400 hover:text-zinc-100 cursor-pointer" title="Цэвэрлэх">
+          Цэвэрлэх
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="relative flex-1 min-w-0">
+      <input
+        type="text"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setListOpen(true);
+        }}
+        onFocus={() => setListOpen(true)}
+        onBlur={() => setListOpen(false)}
+        placeholder="Цэснээс хайх..."
+        className="w-full bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200"
+      />
+      {listOpen && (
+        <div className="absolute z-20 left-0 right-0 mt-0.5 max-h-40 overflow-y-auto bg-zinc-900 border border-zinc-700 rounded shadow-lg">
+          {matches.length === 0 ? (
+            <p className="px-1.5 py-1 text-zinc-500">Олдсонгүй</p>
+          ) : (
+            matches.map((m) => (
+              <button
+                key={m.name}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onChange(m.name);
+                  setQuery("");
+                  setListOpen(false);
+                }}
+                className="w-full flex justify-between gap-2 px-1.5 py-1 text-left text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+              >
+                <span className="truncate">{m.name}</span>
+                <span className="shrink-0 text-zinc-400">{fmt(m.price)}</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 const fmt = (n: number | null | undefined) =>
   n === null || n === undefined || !Number.isFinite(Number(n)) ? "—" : Math.round(Number(n)).toLocaleString("mn-MN") + " ₮";
@@ -59,7 +140,9 @@ export default function ZReportCell({
   const [picks, setPicks] = useState<Record<string, LinePick>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
-  const [liveMenu, setLiveMenu] = useState<{ name: string; price: number }[]>([]);
+  const [liveMenu, setLiveMenu] = useState<MenuItem[]>([]);
+  const [createFor, setCreateFor] = useState<string | null>(null);
+  const [createDraft, setCreateDraft] = useState({ name: "", price: "", category: "GENERAL" });
 
   const load = useCallback(async () => {
     const path = stored.split("?")[0];
@@ -129,8 +212,8 @@ export default function ZReportCell({
   const pickOf = (u: ZUncertainLine): LinePick => picks[u.key] || { product: u.suggestion || "", qty: String(u.qty) };
 
   // Нэг мөрийг баталж эсвэл алгасана. Серверт бичигдсэний дараа л мөр жагсаалтаас гарна.
-  const resolve = async (u: ZUncertainLine, skip: boolean) => {
-    const p = pickOf(u);
+  const resolve = async (u: ZUncertainLine, skip: boolean, menuAction?: MenuAction) => {
+    const p = menuAction ? { ...pickOf(u), product: menuAction.productName } : pickOf(u);
     const qty = Math.round(Number(p.qty));
     if (!skip && (!p.product || !(qty > 0))) {
       setErr("Цэснээс бүтээгдэхүүн сонгож, тоог бөглөнө үү.");
@@ -142,16 +225,22 @@ export default function ZReportCell({
       const { data: session } = await supabase.auth.getSession();
       const chosen: ZSaveLine[] = [];
       if (!skip) {
-        const menuPrice = menu.find((m) => m.name === p.product)?.price ?? null;
+        const menuPrice = menuAction ? menuAction.price : (menu.find((m) => m.name === p.product)?.price ?? null);
         chosen.push({ zName: u.zName, productName: p.product, qty, revenue: pickRevenue(qty, qty === u.qty ? u.amount : null, menuPrice) });
       }
       const res = await fetch("/api/dashboard/z-report", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + (session.session?.access_token || "") },
-        body: JSON.stringify({ shiftId, picks: chosen, skipped: skip ? [u.zName] : [], resolvedKeys: [u.key] }),
+        body: JSON.stringify({ shiftId, picks: chosen, skipped: skip ? [u.zName] : [], resolvedKeys: [u.key], menuAction: skip ? undefined : menuAction }),
       });
       const out = await res.json().catch(() => ({}));
       if (!res.ok || out.ok === false) throw new Error(out.message || "Хадгалж чадсангүй.");
+      // Шинэчилсэн эсвэл шинээр нэмсэн цэсийг бусад мөрийн сонголтод шууд харуулна.
+      const changed = out.product && typeof out.product.name === "string" ? (out.product as MenuItem) : null;
+      if (changed) {
+        setLiveMenu((prev) => [changed, ...prev.filter((m) => m.name !== changed.name)]);
+        setCreateFor(null);
+      }
       if (out.status === "duplicate") setErr(out.message || "Давхар тоолохгүй.");
       const fresh = await load();
       if (fresh) setData(fresh);
@@ -196,6 +285,10 @@ export default function ZReportCell({
               <p className="text-amber-300">Доорх мөрүүдийг цэснээс сонгож «Батлах» эсвэл «Алгасах» дарна уу.</p>
               {uncertain.map((u) => {
                 const p = pickOf(u);
+                const unit = zUnitPrice(u);
+                const reasons = u.reasons || [];
+                const canUpdatePrice = reasons.includes("Цэсний үнээс өөр") && unit !== null && unit > 0 && menu.some((m) => m.name === p.product);
+                const canCreate = reasons.includes("Цэснээс олдсонгүй");
                 return (
                   <div key={u.key} className="border border-zinc-800 rounded-lg p-1.5 space-y-1">
                     <div className="flex justify-between gap-2 text-zinc-200">
@@ -206,18 +299,7 @@ export default function ZReportCell({
                     </div>
                     <p className="text-amber-300">{(u.reasons || []).join(". ")}</p>
                     <div className="flex gap-1">
-                      <select
-                        value={p.product}
-                        onChange={(e) => setPicks((prev) => ({ ...prev, [u.key]: { ...p, product: e.target.value } }))}
-                        className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200"
-                      >
-                        <option value="">Цэснээс сонгох</option>
-                        {menu.map((m) => (
-                          <option key={m.name} value={m.name}>
-                            {m.name} · {fmt(m.price)}
-                          </option>
-                        ))}
-                      </select>
+                      <MenuPicker value={p.product} menu={menu} onChange={(name) => setPicks((prev) => ({ ...prev, [u.key]: { ...p, product: name } }))} />
                       <input
                         type="number"
                         min={1}
@@ -234,6 +316,86 @@ export default function ZReportCell({
                         Алгасах
                       </button>
                     </div>
+                    {canUpdatePrice && unit !== null && (
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void resolve(u, false, { type: "update_price", productName: p.product, price: unit })}
+                        className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                      >
+                        Цэсний үнийг шинэчлэх ({fmt(unit)}) ба батлах
+                      </button>
+                    )}
+                    {canCreate && createFor !== u.key && (
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          setCreateFor(u.key);
+                          setCreateDraft({ name: u.zName, price: unit !== null ? String(unit) : "", category: "GENERAL" });
+                        }}
+                        className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                      >
+                        Цэсэнд нэмэх
+                      </button>
+                    )}
+                    {canCreate && createFor === u.key && (
+                      <div className="border border-zinc-700 rounded p-1 space-y-1">
+                        <input
+                          type="text"
+                          value={createDraft.name}
+                          onChange={(e) => setCreateDraft((d) => ({ ...d, name: e.target.value }))}
+                          placeholder="Цэсний нэр"
+                          className="w-full bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200"
+                        />
+                        <div className="flex gap-1">
+                          <input
+                            type="number"
+                            min={1}
+                            value={createDraft.price}
+                            onChange={(e) => setCreateDraft((d) => ({ ...d, price: e.target.value }))}
+                            placeholder="Үнэ"
+                            className="w-20 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200 font-mono"
+                          />
+                          <select
+                            value={createDraft.category}
+                            onChange={(e) => setCreateDraft((d) => ({ ...d, category: e.target.value }))}
+                            className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200"
+                          >
+                            {CATEGORY_OPTIONS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() => {
+                              const name = createDraft.name.trim();
+                              const price = Math.round(Number(createDraft.price));
+                              if (!name || !(price > 0)) {
+                                setErr("Цэсний нэр ба үнийг бөглөнө үү.");
+                                return;
+                              }
+                              void resolve(u, false, { type: "create", productName: name, price, category: createDraft.category });
+                            }}
+                            className="flex-1 bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                          >
+                            {busy === u.key ? "Хадгалж байна..." : "Нэмээд батлах"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCreateFor(null)}
+                            className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold py-1 rounded cursor-pointer"
+                          >
+                            Болих
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

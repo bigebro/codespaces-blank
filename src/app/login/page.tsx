@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { supabase } from "../../lib/supabase";
+import { setRememberMe, supabase } from "../../lib/supabase";
 import { mapAuthError } from "@/lib/authErrors";
 import { useRouter } from "next/navigation";
 import { ShieldAlert, CheckCircle2, Eye, EyeOff } from "lucide-react";
@@ -123,6 +123,21 @@ export default function LoginPage() {
   const [chosenPlan, setChosenPlan] = useState("professional");
   const [chosenCycle, setChosenCycle] = useState("monthly");
   const [actionIntent, setActionIntent] = useState<"pay" | "trial">("trial");
+  const [remember, setRemember] = useState(true);
+
+  // Аль хэдийн нэвтэрсэн эзнийг нууц үг дахин асуулгүй самбар руу шилжүүлнэ (бүртгэл, урилга, төлбөрийн холбоосоос бусад үед).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("signup") === "1" || params.get("invite") || params.get("branch") || params.get("action") === "pay") return;
+    let cancelled = false;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!cancelled && data.session) router.replace("/dashboard");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -218,6 +233,7 @@ const handleSubmit = async (e: React.FormEvent) => {
     setLoading(true);
     setErrorMsg(null);
     setSuccessMsg(null);
+    setRememberMe(remember);
 
     try {
       if (isSignUp) {
@@ -390,13 +406,19 @@ const handleSubmit = async (e: React.FormEvent) => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form id="login-form" name="login" method="post" action="#" onSubmit={handleSubmit} className="space-y-5">
           <div>
-            <label className="block text-zinc-400 text-xs font-bold uppercase tracking-wider mb-2">
+            <label htmlFor="login-email" className="block text-zinc-400 text-xs font-bold uppercase tracking-wider mb-2">
               Имэйл хаяг
             </label>
             <input
+              id="login-email"
+              name="email"
               type="email"
+              autoComplete="username"
+              inputMode="email"
+              autoCapitalize="none"
+              spellCheck={false}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
@@ -480,11 +502,14 @@ const handleSubmit = async (e: React.FormEvent) => {
 
           {!isForgotPassword && (
             <div>
-              <label className="block text-zinc-400 text-xs font-bold uppercase tracking-wider mb-2">
+              <label htmlFor="login-password" className="block text-zinc-400 text-xs font-bold uppercase tracking-wider mb-2">
                 Нууц үг
               </label>
               <div className="relative">
                 <input
+                  id="login-password"
+                  name="password"
+                  autoComplete={isSignUp ? "new-password" : "current-password"}
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -521,6 +546,20 @@ const handleSubmit = async (e: React.FormEvent) => {
                 </div>
               )}
             </div>
+          )}
+
+          {!isForgotPassword && (
+            <label htmlFor="login-remember" className="flex items-center gap-2 text-sm text-zinc-300 font-semibold cursor-pointer select-none">
+              <input
+                id="login-remember"
+                name="remember"
+                type="checkbox"
+                checked={remember}
+                onChange={(e) => setRemember(e.target.checked)}
+                className="h-4 w-4 accent-white cursor-pointer"
+              />
+              Намайг сана
+            </label>
           )}
 
           <button

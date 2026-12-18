@@ -1601,9 +1601,15 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
   };
 
   const checkUserSession = async () => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
+    // Хугацаа дууссан токеныг шинэчлэх үед сүлжээ түр тасарвал getSession алдаа буцааж session=null өгдөг
+    // (сесси хадгалагдсан хэвээр). Үүнийг гарсан гэж үзэлгүй хэд дахин оролдоно.
+    let session: Awaited<ReturnType<typeof supabase.auth.getSession>>["data"]["session"] = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const { data, error } = await supabase.auth.getSession();
+      session = data.session;
+      if (session || !error) break;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
 
     if (!session) {
       router.push("/login");
