@@ -73,9 +73,9 @@ export default function OwnerSummary({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3" onClick={onClose}>
       <div
-        className="w-full max-w-lg max-h-[95vh] overflow-y-auto bg-zinc-950 border border-zinc-800 rounded-3xl p-5 space-y-4 shadow-2xl"
+        className="w-full max-w-lg max-h-[95vh] overflow-y-auto overflow-x-hidden bg-zinc-950 border border-zinc-800 rounded-3xl p-4 sm:p-5 space-y-4 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -84,7 +84,7 @@ export default function OwnerSummary({
             <h2 className="text-xl font-black text-white truncate">{cafeName || "—"}</h2>
             <p className="text-sm text-zinc-400">{periodLabel(rangeMode, startDate, endDate)}</p>
           </div>
-          <button type="button" onClick={onClose} className="shrink-0 bg-zinc-900 border border-zinc-800 text-zinc-300 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer">
+          <button type="button" onClick={onClose} className="shrink-0 min-h-[40px] bg-zinc-900 border border-zinc-800 text-zinc-300 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer">
             Хаах
           </button>
         </div>
@@ -93,14 +93,14 @@ export default function OwnerSummary({
           <button
             type="button"
             onClick={onThisWeek}
-            className={"flex-1 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "week" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
+            className={"flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "week" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
           >
             Энэ 7 хоног
           </button>
           <button
             type="button"
             onClick={onThisMonth}
-            className={"flex-1 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "month" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
+            className={"flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "month" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
           >
             Энэ сар
           </button>
@@ -114,7 +114,7 @@ export default function OwnerSummary({
             </div>
             <div className="grid grid-cols-2 gap-2 animate-pulse">
               {stats.map((s, i) => (
-                <div key={s.label} className={"bg-zinc-900 border border-zinc-800 rounded-2xl p-3 " + (i === 0 ? "col-span-2" : "")}>
+                <div key={s.label} className={"min-w-0 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 " + (i === 0 ? "col-span-2" : "")}>
                   <p className="text-xs text-zinc-500 font-bold">{s.label}</p>
                   <div className={(i === 0 ? "h-7 w-36" : "h-5 w-24") + " bg-zinc-800 rounded-lg mt-2"} />
                 </div>
@@ -133,17 +133,17 @@ export default function OwnerSummary({
           <>
             <div className="grid grid-cols-2 gap-2">
               {stats.map((s, i) => (
-                <div key={s.label} className={"bg-zinc-900 border border-zinc-800 rounded-2xl p-3 " + (i === 0 ? "col-span-2" : "")}>
+                <div key={s.label} className={"min-w-0 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 " + (i === 0 ? "col-span-2" : "")}>
                   <p className="text-xs text-zinc-400 font-bold">{s.label}</p>
-                  <p className={(i === 0 ? "text-2xl" : "text-lg") + " font-black text-white mt-0.5"}>{s.value}</p>
+                  <p className={(i === 0 ? "text-xl sm:text-2xl" : "text-base sm:text-lg") + " font-black text-white mt-0.5 tabular-nums break-words"}>{s.value}</p>
                 </div>
               ))}
             </div>
 
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
-              <div className="flex justify-between gap-2">
+              <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
                 <p className="text-sm font-black text-white">Тайлбаргүй зөрүү</p>
-                <p className="text-sm font-black text-amber-200">{show ? money(liveAnalytics?.total_unexplained_waste) : "—"}</p>
+                <p className="text-sm font-black text-amber-200 tabular-nums">{show ? money(liveAnalytics?.total_unexplained_waste) : "—"}</p>
               </div>
               {!show ? (
                 <p className="text-xs text-zinc-500">—</p>
@@ -151,11 +151,11 @@ export default function OwnerSummary({
                 <p className="text-xs text-zinc-400">Энэ хугацаанд тайлбаргүй зөрүү алга.</p>
               ) : (
                 gaps.map((g, i) => (
-                  <div key={g.name + g.unit} className="flex justify-between gap-2 text-sm border-t border-zinc-800 pt-1.5">
-                    <span className="min-w-0 truncate text-zinc-200">
+                  <div key={g.name + g.unit} className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-sm border-t border-zinc-800 pt-1.5">
+                    <span className="min-w-0 break-words text-zinc-200">
                       {i + 1}. {g.name}
                     </span>
-                    <span className="shrink-0 text-zinc-300">
+                    <span className="shrink-0 ml-auto text-zinc-300 tabular-nums">
                       {g.qty ? Math.round(g.qty * 100) / 100 + (g.unit ? " " + g.unit : "") : "—"} · {money(g.money)}
                     </span>
                   </div>

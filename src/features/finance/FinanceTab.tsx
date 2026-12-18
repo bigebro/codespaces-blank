@@ -187,25 +187,25 @@ export default function FinanceTab({
             verified={trustSummary.verified}
           />
         )}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setFinanceView("report")}
-            className={`px-3 py-2 rounded-xl text-xs font-bold ${financeView === "report" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800"}`}
+            className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold ${financeView === "report" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800"}`}
           >
             Тайлан
           </button>
           <button
             type="button"
             onClick={() => setFinanceView("team")}
-            className={`px-3 py-2 rounded-xl text-xs font-bold ${financeView === "team" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800"}`}
+            className={`min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold ${financeView === "team" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800"}`}
           >
             Баг
           </button>
           <button
             type="button"
             onClick={() => setShowSummary(true)}
-            className="px-3 py-2 rounded-xl text-xs font-bold bg-zinc-900 text-zinc-300 border border-zinc-800"
+            className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold bg-zinc-900 text-zinc-300 border border-zinc-800"
           >
             Товч тайлан
           </button>
@@ -461,7 +461,7 @@ export default function FinanceTab({
             })()}
 
           {/* Огнооны товчнууд + Excel татах */}
-          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto justify-start sm:justify-end">
             {/* Өдөр: өмнөх / дараагийн өдөр */}
             {rangeMode === "day" ? (
               <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 rounded-xl px-1 py-1">
@@ -469,7 +469,7 @@ export default function FinanceTab({
                   type="button"
                   aria-label="Өмнөх өдөр"
                   onClick={() => goDay(addDaysStr(startDate, -1))}
-                  className="p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -481,7 +481,7 @@ export default function FinanceTab({
                   aria-label="Дараагийн өдөр"
                   disabled={startDate >= todayUb}
                   onClick={() => goDay(addDaysStr(startDate, 1))}
-                  className="p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -490,7 +490,7 @@ export default function FinanceTab({
               <button
                 type="button"
                 onClick={() => goDay(anchorDay)}
-                className="bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 px-3 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:text-white transition"
+                className="min-h-[40px] bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 px-3 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:text-white transition"
               >
                 Өдөр
               </button>
@@ -502,7 +502,7 @@ export default function FinanceTab({
                   type="button"
                   aria-label="Өмнөх 7 хоног"
                   onClick={() => goWeek(addDaysStr(startDate, -7))}
-                  className="p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -515,7 +515,7 @@ export default function FinanceTab({
                   aria-label="Дараагийн 7 хоног"
                   disabled={startDate >= mondayOf(todayUb)}
                   onClick={() => goWeek(addDaysStr(startDate, 7))}
-                  className="p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 transition disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -524,7 +524,7 @@ export default function FinanceTab({
               <button
                 type="button"
                 onClick={() => goWeek(mondayOf(anchorDay))}
-                className="bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 px-3 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:text-white transition"
+                className="min-h-[40px] bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 px-3 py-2 rounded-xl text-xs font-bold text-zinc-300 hover:text-white transition"
               >
                 7 хоног
               </button>
@@ -536,7 +536,7 @@ export default function FinanceTab({
                 setRangeMode("month");
                 handleMonthChange(e.target.value);
               }}
-              className="bg-zinc-950 border border-zinc-800 text-zinc-200 font-black text-sm rounded-xl px-3 py-2 outline-none cursor-pointer"
+              className="min-h-[40px] max-w-full bg-zinc-950 border border-zinc-800 text-zinc-200 font-black text-sm rounded-xl px-3 py-2 outline-none cursor-pointer"
             >
               {rangeMode !== "month" && (
                 <option value="" disabled className="bg-zinc-950 text-zinc-500">
@@ -561,7 +561,7 @@ export default function FinanceTab({
               value={rangeMode === "year" ? startDate.substring(0, 4) : ""}
               onChange={(e) => goYear(e.target.value)}
               aria-label="Жил"
-              className="bg-zinc-950 border border-zinc-800 text-zinc-200 font-black text-sm rounded-xl px-3 py-2 outline-none cursor-pointer"
+              className="min-h-[40px] max-w-full bg-zinc-950 border border-zinc-800 text-zinc-200 font-black text-sm rounded-xl px-3 py-2 outline-none cursor-pointer"
             >
               {rangeMode !== "year" && (
                 <option value="" disabled className="bg-zinc-950 text-zinc-500">

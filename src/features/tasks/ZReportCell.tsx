@@ -51,11 +51,11 @@ function MenuPicker({ value, menu, onChange }: { value: string; menu: MenuItem[]
 
   if (value) {
     return (
-      <div className="flex-1 min-w-0 flex items-center gap-1 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200">
+      <div className="flex-1 min-w-0 min-h-[40px] flex items-center gap-1 bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-zinc-200">
         <span className="flex-1 min-w-0 truncate">
           {value} · {fmt(selected ? selected.price : null)}
         </span>
-        <button type="button" onClick={() => onChange("")} className="shrink-0 text-zinc-400 hover:text-zinc-100 cursor-pointer" title="Цэвэрлэх">
+        <button type="button" onClick={() => onChange("")} className="shrink-0 min-h-[36px] px-1.5 text-zinc-400 hover:text-zinc-100 cursor-pointer" title="Цэвэрлэх">
           Цэвэрлэх
         </button>
       </div>
@@ -73,7 +73,7 @@ function MenuPicker({ value, menu, onChange }: { value: string; menu: MenuItem[]
         onFocus={() => setListOpen(true)}
         onBlur={() => setListOpen(false)}
         placeholder="Цэснээс хайх..."
-        className="w-full bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200"
+        className="w-full min-h-[40px] bg-zinc-900 border border-zinc-700 rounded px-2 py-2 text-zinc-200"
       />
       {listOpen && (
         <div className="absolute z-20 left-0 right-0 mt-0.5 max-h-40 overflow-y-auto bg-zinc-900 border border-zinc-700 rounded shadow-lg">
@@ -90,7 +90,7 @@ function MenuPicker({ value, menu, onChange }: { value: string; menu: MenuItem[]
                   setQuery("");
                   setListOpen(false);
                 }}
-                className="w-full flex justify-between gap-2 px-1.5 py-1 text-left text-zinc-200 hover:bg-zinc-800 cursor-pointer"
+                className="w-full min-h-[40px] flex items-center justify-between gap-2 px-2 py-2 text-left text-zinc-200 hover:bg-zinc-800 cursor-pointer"
               >
                 <span className="truncate">{m.name}</span>
                 <span className="shrink-0 text-zinc-400">{fmt(m.price)}</span>
@@ -340,7 +340,7 @@ export default function ZReportCell({
         )}
       </div>
       {open && data && (
-        <div className="w-72 bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-xs text-left space-y-1">
+        <div className="w-[min(20rem,calc(100vw-6.5rem))] max-w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2 text-xs text-left space-y-1">
           <p className="text-zinc-400">
             Өдөр: {data.business_date || "—"} · Z нийт: {fmt(data.report_total)}
           </p>
@@ -360,7 +360,7 @@ export default function ZReportCell({
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void bulkApprove(false)}
-                    className="w-full bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                    className="w-full bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                   >
                     {busy === "bulk" ? "Хадгалж байна..." : "Бүгдийг батлах (" + exactCards.length + ")"}
                   </button>
@@ -369,7 +369,7 @@ export default function ZReportCell({
                       type="button"
                       disabled={busy !== null}
                       onClick={() => void bulkApprove(true)}
-                      className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                      className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                     >
                       Бүх үнийг шинэчлээд батлах ({exactPriceCards.length})
                     </button>
@@ -398,14 +398,14 @@ export default function ZReportCell({
                         min={1}
                         value={p.qty}
                         onChange={(e) => setPicks((prev) => ({ ...prev, [u.key]: { ...p, qty: e.target.value } }))}
-                        className="w-14 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200 font-mono"
+                        className="w-14 shrink-0 min-h-[40px] bg-zinc-900 border border-zinc-700 rounded px-1 py-2 text-zinc-200 font-mono"
                       />
                     </div>
                     <div className="flex gap-1">
-                      <button type="button" disabled={busy !== null} onClick={() => void resolve(u, false)} className="flex-1 bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer">
+                      <button type="button" disabled={busy !== null} onClick={() => void resolve(u, false)} className="flex-1 bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer">
                         {busy === u.key ? "Хадгалж байна..." : "Батлах"}
                       </button>
-                      <button type="button" disabled={busy !== null} onClick={() => void resolve(u, true)} className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold py-1 rounded disabled:opacity-40 cursor-pointer">
+                      <button type="button" disabled={busy !== null} onClick={() => void resolve(u, true)} className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer">
                         Алгасах
                       </button>
                     </div>
@@ -414,7 +414,7 @@ export default function ZReportCell({
                         type="button"
                         disabled={busy !== null}
                         onClick={() => void resolve(u, false, { type: "update_price", productName: p.product, price: unit })}
-                        className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                        className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                       >
                         Цэсний үнийг шинэчлэх ({fmt(unit)}) ба батлах
                       </button>
@@ -427,7 +427,7 @@ export default function ZReportCell({
                           setCreateFor(u.key);
                           setCreateDraft({ name: u.zName, price: unit !== null ? String(unit) : "", category: "GENERAL" });
                         }}
-                        className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                        className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                       >
                         Цэсэнд нэмэх
                       </button>
@@ -439,7 +439,7 @@ export default function ZReportCell({
                           value={createDraft.name}
                           onChange={(e) => setCreateDraft((d) => ({ ...d, name: e.target.value }))}
                           placeholder="Цэсний нэр"
-                          className="w-full bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200"
+                          className="w-full min-h-[40px] bg-zinc-900 border border-zinc-700 rounded px-2 py-2 text-zinc-200"
                         />
                         <div className="flex gap-1">
                           <input
@@ -448,12 +448,12 @@ export default function ZReportCell({
                             value={createDraft.price}
                             onChange={(e) => setCreateDraft((d) => ({ ...d, price: e.target.value }))}
                             placeholder="Үнэ"
-                            className="w-20 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200 font-mono"
+                            className="w-20 shrink-0 min-h-[40px] bg-zinc-900 border border-zinc-700 rounded px-1 py-2 text-zinc-200 font-mono"
                           />
                           <select
                             value={createDraft.category}
                             onChange={(e) => setCreateDraft((d) => ({ ...d, category: e.target.value }))}
-                            className="flex-1 min-w-0 bg-zinc-900 border border-zinc-700 rounded px-1 py-1 text-zinc-200"
+                            className="flex-1 min-w-0 min-h-[40px] bg-zinc-900 border border-zinc-700 rounded px-1 py-2 text-zinc-200"
                           >
                             {CATEGORY_OPTIONS.map((c) => (
                               <option key={c.id} value={c.id}>
@@ -475,14 +475,14 @@ export default function ZReportCell({
                               }
                               void resolve(u, false, { type: "create", productName: name, price, category: createDraft.category });
                             }}
-                            className="flex-1 bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                            className="flex-1 bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                           >
                             {busy === u.key ? "Хадгалж байна..." : "Нэмээд батлах"}
                           </button>
                           <button
                             type="button"
                             onClick={() => setCreateFor(null)}
-                            className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold py-1 rounded cursor-pointer"
+                            className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold min-h-[40px] py-2 rounded cursor-pointer"
                           >
                             Болих
                           </button>
@@ -501,7 +501,7 @@ export default function ZReportCell({
               {aliasMatches.map((a) => (
                 <div key={a.posName} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-zinc-200">
-                    <span className="min-w-0 truncate">
+                    <span className="min-w-0 break-words">
                       {a.posName} — {a.matchedName}
                     </span>
                     {aliasEdit !== a.posName && (
@@ -513,7 +513,7 @@ export default function ZReportCell({
                           setAliasPick("");
                           setErr("");
                         }}
-                        className="shrink-0 text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
+                        className="shrink-0 min-h-[40px] px-2 text-zinc-300 underline underline-offset-2 disabled:opacity-40 cursor-pointer"
                       >
                         Засах
                       </button>
@@ -524,12 +524,12 @@ export default function ZReportCell({
                       <div className="flex gap-1">
                         <MenuPicker value={aliasPick} menu={menu} onChange={setAliasPick} />
                       </div>
-                      <div className="flex gap-1">
+                      <div className="flex flex-wrap gap-1">
                         <button
                           type="button"
                           disabled={busy !== null || !aliasPick}
                           onClick={() => void editAlias(a.posName, false)}
-                          className="flex-1 bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                          className="flex-1 bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                         >
                           {busy === "alias:" + a.posName ? "Хадгалж байна..." : "Хадгалах"}
                         </button>
@@ -537,14 +537,14 @@ export default function ZReportCell({
                           type="button"
                           disabled={busy !== null}
                           onClick={() => void editAlias(a.posName, true)}
-                          className="flex-1 bg-zinc-900 border border-zinc-700 text-amber-300 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
+                          className="flex-1 bg-zinc-900 border border-zinc-700 text-amber-300 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                         >
                           Холболт устгах
                         </button>
                         <button
                           type="button"
                           onClick={() => setAliasEdit(null)}
-                          className="shrink-0 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold px-2 py-1 rounded cursor-pointer"
+                          className="shrink-0 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold px-2 min-h-[40px] py-2 rounded cursor-pointer"
                         >
                           Болих
                         </button>

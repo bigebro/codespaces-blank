@@ -78,7 +78,7 @@ export default function BetweenCounts({
   const summary = data?.summary;
 
   return (
-    <section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+    <section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-4">
       <div>
         <h3 className="text-base font-black text-white">{BETWEEN_COUNTS_TITLE}</h3>
         <p className="text-sm text-zinc-400 mt-1">{BETWEEN_COUNTS_NOTE}</p>
@@ -120,7 +120,53 @@ export default function BetweenCounts({
           {measured.length === 0 ? (
             <p className="text-sm text-zinc-400">Сонгосон хугацаанд хоёр тооллоготой бараа алга. Хугацаагаа уртасгах эсвэл бараа дахин тоологдсоны дараа энд гарна.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* Утсан дээр (sm-ээс бага): хүснэгтийн оронд мөр бүрийг карт болгож харуулна. */}
+            <div className="sm:hidden space-y-2">
+              {measured.map((row) => (
+                <div key={row.ingredientId} className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-zinc-100 break-words">{row.name}</p>
+                      <p className="text-xs text-zinc-400 font-mono">
+                        {monthDay(row.fromDate)} – {monthDay(row.toDate)}
+                      </p>
+                    </div>
+                    <span className={`shrink-0 text-xs font-black px-2 py-1 rounded-lg whitespace-nowrap ${row.status ? COLOR[row.status] : "text-zinc-400"}`}>
+                      {row.statusLabel}
+                    </span>
+                  </div>
+                  {row.reasons.length > 0 && <p className="text-xs text-zinc-400">{row.reasons.join(". ")}</p>}
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+                    <dt className="text-zinc-400">Эхний</dt>
+                    <dd className="text-right font-mono text-zinc-200">{qty(row.startQty)}</dd>
+                    <dt className="text-zinc-400">Орлого</dt>
+                    <dd className="text-right font-mono text-zinc-200">{qty(row.purchasedQty)}</dd>
+                    <dt className="text-zinc-400">Эцсийн</dt>
+                    <dd className="text-right font-mono text-zinc-200">{qty(row.endQty)}</dd>
+                    <dt className="text-zinc-400">Бодит зарцуулалт</dt>
+                    <dd className="text-right font-mono text-white font-bold">
+                      {qty(row.actualUsage)} {displayUnit(row.unit)}
+                    </dd>
+                    <dt className="text-zinc-400">Жороор</dt>
+                    <dd className="text-right font-mono text-zinc-200">{qty(row.expectedUsage)}</dd>
+                    <dt className="text-zinc-400">Бүртгэсэн хаягдал</dt>
+                    <dd className="text-right font-mono text-zinc-200">{qty(row.loggedWaste)}</dd>
+                  </dl>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-zinc-800 pt-2 text-sm">
+                    <span className="text-zinc-300">Тайлбаргүй зөрүү</span>
+                    <span
+                      className={`font-mono font-bold tabular-nums ${
+                        (row.unexplainedGap || 0) > 0 ? "text-rose-300" : (row.unexplainedGap || 0) < 0 ? "text-emerald-300" : "text-zinc-200"
+                      }`}
+                    >
+                      {signedQty(row.unexplainedGap)} {displayUnit(row.unit)} · {money(row.gapMoney, true)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-zinc-400 border-b border-zinc-800">
@@ -169,6 +215,7 @@ export default function BetweenCounts({
                 </tbody>
               </table>
             </div>
+            </>
           )}
 
           {waiting.length > 0 && (
