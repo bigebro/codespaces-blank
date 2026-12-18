@@ -5,9 +5,10 @@ import { CheckSquare, Activity, Camera } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import StaffPinReset from "./StaffPinReset";
 import ZReportCell from "./ZReportCell";
-import ListSearch, { ListToggle } from "@/components/shared/ListSearch";
+import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 const SHIFT_STEP = 10;
+const LIST_PAGE = 10;
 
 interface TasksTabProps {
   activeClient: string;
@@ -37,7 +38,21 @@ export default function TasksTab({
   const [zReview, setZReview] = React.useState<Record<string, boolean>>({});
   const zReviewCount = Object.values(zReview).filter(Boolean).length;
   const [shiftQuery, setShiftQuery] = useState("");
-  const [shiftShown, setShiftShown] = useState(SHIFT_STEP);
+  const [workerQuery, setWorkerQuery] = useState("");
+  const [taskQuery, setTaskQuery] = useState("");
+  const [shiftPageState, setShiftPageState] = useState<{ page: number; key: string }>({ page: 1, key: "" });
+  const workerQ = workerQuery.trim().toLowerCase();
+  const filteredWorkers = (workersList || []).filter(
+    (w) => !workerQ || String(w.full_name || w.email || "").toLowerCase().includes(workerQ),
+  );
+  const workerPager = usePagination(filteredWorkers, LIST_PAGE, workerQ);
+  const taskQ = taskQuery.trim().toLowerCase();
+  const clientTasks = (tasks || []).filter((t) => t.client_id === activeClient);
+  const filteredTasks = clientTasks.filter(
+    (t) => !taskQ || [t.role, t.task_name].some((v) => String(v || "").toLowerCase().includes(taskQ)),
+  );
+  const taskPager = usePagination(filteredTasks, LIST_PAGE, taskQ);
+
   // Хаагдсан ээлжүүд: шалгаагүй Z тайлантай ээлжүүд үргэлж эхэнд (бүлэг дотроо хамгийн сүүлийнх нь эхэнд).
   const closedShifts = (shifts || []).filter((s) => s.client_id === activeClient && !s.is_active);
   const shiftQ = shiftQuery.trim().toLowerCase();
@@ -53,15 +68,23 @@ export default function TasksTab({
     .sort((a, b) => (zReview[a.s.id] ? 0 : 1) - (zReview[b.s.id] ? 0 : 1) || a.i - b.i)
     .map((x) => x.s);
   const pinnedShiftCount = orderedShifts.filter((s) => zReview[s.id]).length;
-  // Шалгаагүй Z тайлантай ээлж хэзээ ч нуугдахгүй.
-  const shiftLimit = Math.max(shiftShown, pinnedShiftCount);
-  const shiftVisibleIds = new Set<string>();
-  let shiftMatchedCount = 0;
-  for (const s of orderedShifts) {
-    if (!shiftMatches(s)) continue;
-    shiftMatchedCount += 1;
-    if (shiftMatchedCount <= shiftLimit) shiftVisibleIds.add(String(s.id));
-  }
+  // Хуудаслалт: шалгаагүй Z тайлантай ээлжүүд 1-р хуудсын эхэнд, хэзээ ч нуугдахгүй.
+  const matchedShifts = orderedShifts.filter(shiftMatches);
+  const shiftMatchedCount = matchedShifts.length;
+  const pinnedMatched = matchedShifts.filter((s) => zReview[s.id]);
+  const restMatched = matchedShifts.filter((s) => !zReview[s.id]);
+  const firstRestCount = Math.max(0, SHIFT_STEP - pinnedMatched.length);
+  const shiftTotalPages = restMatched.length <= firstRestCount ? 1 : 1 + Math.ceil((restMatched.length - firstRestCount) / SHIFT_STEP);
+  let shiftPage = shiftPageState.key === shiftQ ? shiftPageState.page : 1;
+  if (shiftPage > shiftTotalPages) shiftPage = shiftTotalPages;
+  if (shiftPage < 1) shiftPage = 1;
+  const shiftVisibleIds = new Set<string>(
+    (shiftPage === 1
+      ? [...pinnedMatched, ...restMatched.slice(0, firstRestCount)]
+      : restMatched.slice(firstRestCount + (shiftPage - 2) * SHIFT_STEP, firstRestCount + (shiftPage - 1) * SHIFT_STEP)
+    ).map((s) => String(s.id)),
+  );
+  const setShiftPage = (next: number) => setShiftPageState({ page: next, key: shiftQ });
 
   return (
     <>
@@ -248,7 +271,12 @@ export default function TasksTab({
               {" "}
               Ажилтнуудад үүрэг оноох
             </h3>
-            <div className="overflow-x-auto max-h-[220px]">
+            {workersList.length > LIST_PAGE && (
+              <div className="mb-3">
+                <ListSearch value={workerQuery} onChange={setWorkerQuery} placeholder="Ажилтан хайх..." />
+              </div>
+            )}
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="text-zinc-400 text-sm border-b border-zinc-800">
@@ -260,7 +288,10 @@ export default function TasksTab({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/50">
-                  {workersList.map((w) => (
+                  {filteredWorkers.length === 0 && workersList.length > 0 && (
+                    <tr><td colSpan={5} className="py-6 text-center text-zinc-500 italic">Хайлтад тохирох ажилтан олдсонгүй.</td></tr>
+                  )}
+                  {workerPager.pageItems.map((w) => (
                     <tr key={w.id}>
                       <td className="py-2.5 font-bold text-zinc-200">
                         {w.full_name || w.email.split("@")[0]}
@@ -347,6 +378,9 @@ export default function TasksTab({
                   ))}
                 </tbody>
               </table>
+            </div>
+            <div className="mt-3">
+              <Pagination page={workerPager.page} totalPages={workerPager.totalPages} total={workerPager.total} onPage={workerPager.setPage} unit="ажилтан" />
             </div>
           </div>
         </div>
@@ -461,7 +495,12 @@ export default function TasksTab({
           {/* Tasks List */}
           <div className="bg-zinc-900 p-6 rounded-2xl border border-zinc-800 md:col-span-2">
             <h3 className="text-base font-bold mb-4">Бүртгэлтэй Даалгаврууд</h3>
-            <div className="overflow-x-auto max-h-[350px]">
+            {clientTasks.length > LIST_PAGE && (
+              <div className="mb-3">
+                <ListSearch value={taskQuery} onChange={setTaskQuery} placeholder="Даалгавар хайх..." />
+              </div>
+            )}
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="text-zinc-400 text-sm border-b border-zinc-800 uppercase">
@@ -473,8 +512,7 @@ export default function TasksTab({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/50">
-                  {tasks.filter((t) => t.client_id === activeClient).length ===
-                  0 ? (
+                  {clientTasks.length === 0 ? (
                     <tr>
                       <td
                         colSpan={5}
@@ -484,9 +522,10 @@ export default function TasksTab({
                       </td>
                     </tr>
                   ) : (
-                    tasks
-                      .filter((t) => t.client_id === activeClient)
-                      .map((t) => (
+                    filteredTasks.length === 0 ? (
+                      <tr><td colSpan={5} className="py-6 text-center text-zinc-500 italic">Хайлтад тохирох даалгавар олдсонгүй.</td></tr>
+                    ) : (
+                    taskPager.pageItems.map((t) => (
                         <tr key={t.id} className="hover:bg-zinc-900/30">
                           <td className="py-3 px-2 text-zinc-200 font-bold">
                             {t.role}
@@ -528,9 +567,13 @@ export default function TasksTab({
                           </td>
                         </tr>
                       ))
+                    )
                   )}
                 </tbody>
               </table>
+            </div>
+            <div className="mt-3">
+              <Pagination page={taskPager.page} totalPages={taskPager.totalPages} total={taskPager.total} onPage={taskPager.setPage} unit="даалгавар" />
             </div>
           </div>
 
@@ -551,7 +594,7 @@ export default function TasksTab({
             {closedShifts.length > 0 && shiftMatchedCount === 0 && (
               <p className="mb-3 text-sm text-zinc-400">Хайлтад тохирох ээлж олдсонгүй.</p>
             )}
-            <div className={"overflow-x-auto" + (shiftVisibleIds.size > SHIFT_STEP ? " sm:max-h-[480px] sm:overflow-y-auto" : "")}>
+            <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead className="sticky top-0 z-10 bg-zinc-900">
                   <tr className="text-zinc-400 text-sm border-b border-zinc-800 uppercase tracking-wider font-bold">
@@ -657,14 +700,9 @@ export default function TasksTab({
                 </tbody>
               </table>
             </div>
-            {(shiftMatchedCount > shiftLimit || shiftShown > SHIFT_STEP) && (
-              <div className="mt-3 flex flex-wrap justify-center gap-2">
-                {shiftMatchedCount > shiftLimit && (
-                  <ListToggle onClick={() => setShiftShown(shiftLimit + SHIFT_STEP)}>
-                    {"Дахин " + Math.min(SHIFT_STEP, shiftMatchedCount - shiftLimit) + " харах"}
-                  </ListToggle>
-                )}
-                {shiftShown > SHIFT_STEP && <ListToggle onClick={() => setShiftShown(SHIFT_STEP)}>Хураах</ListToggle>}
+            {shiftTotalPages > 1 && (
+              <div className="mt-3">
+                <Pagination page={shiftPage} totalPages={shiftTotalPages} total={shiftMatchedCount} onPage={setShiftPage} unit="ээлж" />
               </div>
             )}
           </div>

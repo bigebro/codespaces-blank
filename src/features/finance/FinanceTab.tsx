@@ -22,6 +22,9 @@ import DataGradePanel from "./DataGradePanel";
 import UnexplainedGaps from "./UnexplainedGaps";
 import BetweenCounts from "./BetweenCounts";
 import TeamBoard from "./TeamBoard";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
+
+const FINANCE_CARD_PAGE = 8;
 import TruthMeter from "./TruthMeter";
 import OwnerSummary from "./OwnerSummary";
 import { IMPOSSIBLE_TITLE, dashboardTrust, impossibleReasons, isTrustReady, parsePct, trustConfirmedLine, trustEstimateDisplay } from "@/lib/honestDashboard";
@@ -149,6 +152,12 @@ export default function FinanceTab({
   const [spikeSearch, setSpikeSearch] = useState("");
   const [isSpikesExpanded, setIsSpikesExpanded] = useState(false);
   const [marginSearch, setMarginSearch] = useState("");
+  const spikeQ = spikeSearch.toLowerCase().trim();
+  const filteredSpikesAll = (priceSpikeAlerts || []).filter((item: any) => String(item.name || "").toLowerCase().includes(spikeQ));
+  const spikePager = usePagination(filteredSpikesAll, FINANCE_CARD_PAGE, spikeQ);
+  const marginQ = marginSearch.toLowerCase().trim();
+  const filteredMarginsAll = (liveAnalytics?.margin_guard_alerts || []).filter((item: any) => String(item.product_name || "").toLowerCase().includes(marginQ));
+  const marginPager = usePagination(filteredMarginsAll, FINANCE_CARD_PAGE, marginQ);
   const [customMarginPrices, setCustomMarginPrices] = useState<
     Record<string, number>
   >({});
@@ -268,11 +277,7 @@ export default function FinanceTab({
         {/* ТҮҮХИЙ ЭДИЙН ҮНИЙН ӨСӨЛТ (АНХНААСАА ХУМИГДСАН, ДАРАХАД ДЭЛГЭГДДЭГ) */}
         {priceSpikeAlerts.length > 0 &&
           (() => {
-            const filteredSpikes = priceSpikeAlerts.filter((item: any) =>
-              item.name
-                .toLowerCase()
-                .includes(spikeSearch.toLowerCase().trim()),
-            );
+            const filteredSpikes = filteredSpikesAll;
 
             return (
               <div className="bg-rose-500/10 border border-rose-500/30 rounded-2xl overflow-hidden transition-all duration-200 shadow-md">
@@ -331,14 +336,14 @@ export default function FinanceTab({
                     </div>
 
                     {/* Картуудын гүйдэг хайрцаг */}
-                    <div className="max-h-56 overflow-y-auto pr-1">
+                    <div className="pr-1">
                       {filteredSpikes.length === 0 ? (
                         <p className="text-xs text-zinc-500 italic py-3 text-center">
                           "{spikeSearch}" нэртэй бараа олдсонгүй.
                         </p>
                       ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                          {filteredSpikes.map((alert: any) => (
+                          {spikePager.pageItems.map((alert: any) => (
                             <div
                               key={alert.id}
                               className="bg-zinc-950 p-3 rounded-xl border border-rose-500/20 space-y-1 shadow-sm"
@@ -369,6 +374,7 @@ export default function FinanceTab({
                           ))}
                         </div>
                       )}
+                    <Pagination page={spikePager.page} totalPages={spikePager.totalPages} total={spikePager.total} onPage={spikePager.setPage} unit="бараа" />
                     </div>
                   </div>
                 )}
@@ -999,7 +1005,7 @@ export default function FinanceTab({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-6 max-h-[500px] pr-1">
+            <div className="flex-1 space-y-6 pr-1">
               {/* ХАМГИЙН ИХ АЛДАГДАЛТАЙ БАРААНУУД (TOP 3) */}
               <div>
                 <p className="text-xs font-black uppercase text-zinc-500 mb-2.5 tracking-widest">
@@ -1087,12 +1093,7 @@ export default function FinanceTab({
         {/* МАРЖИН ХАМГААЛАГЧ (УЯН ХАТАН ТОХИРУУЛГАТАЙ) */}
         {liveAnalytics?.margin_guard_alerts?.length > 0 &&
           (() => {
-            const filteredMargins = liveAnalytics.margin_guard_alerts.filter(
-              (item: any) =>
-                item.product_name
-                  .toLowerCase()
-                  .includes(marginSearch.toLowerCase().trim()),
-            );
+            const filteredMargins = filteredMarginsAll;
 
             return (
               <div className="bg-zinc-900 p-5 sm:p-6 rounded-2xl border border-zinc-700/50 shadow-xl space-y-4 animate-in fade-in duration-200">
@@ -1128,14 +1129,14 @@ export default function FinanceTab({
                 </div>
 
                 {/* КАРТУУДЫН ХЭСЭГ */}
-                <div className="max-h-80 overflow-y-auto pr-1">
+                <div className="pr-1">
                   {filteredMargins.length === 0 ? (
                     <p className="text-xs text-zinc-500 italic py-4 text-center">
                       "{marginSearch}" нэртэй цэс олдсонгүй.
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      {filteredMargins.map((marginItem: any, idx: number) => {
+                      {marginPager.pageItems.map((marginItem: any, idx: number) => {
                         // 1. Эзэн гараар үнэ бичсэн бол тэрийг авна, үгүй бол Системийн зөвлөсөн үнийг харуулна
                         const currentEditingPrice =
                           customMarginPrices[marginItem.product_name] !==
@@ -1313,6 +1314,7 @@ export default function FinanceTab({
                       })}
                     </div>
                   )}
+                <Pagination page={marginPager.page} totalPages={marginPager.totalPages} total={marginPager.total} onPage={marginPager.setPage} unit="цэс" />
                 </div>
               </div>
             );

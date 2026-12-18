@@ -6,7 +6,7 @@ import { ubDay } from "@/lib/ubDate";
 import { displayUnit } from "@/lib/shiftCycle";
 import { BETWEEN_COUNTS_NOTE, BETWEEN_COUNTS_TITLE, type BetweenRow, type BetweenSummary } from "@/lib/betweenCounts";
 import ErrorActions from "../../components/ErrorActions";
-import ListSearch, { ListToggle } from "@/components/shared/ListSearch";
+import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 const BETWEEN_CAP = 8;
 
@@ -49,7 +49,6 @@ export default function BetweenCounts({
   const [data, setData] = useState<{ rows: BetweenRow[]; summary: BetweenSummary; baselineAt?: string | null } | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -87,9 +86,8 @@ export default function BetweenCounts({
     .map((row, i) => ({ row, i }))
     .sort((a, b) => issueRank(a.row) - issueRank(b.row) || a.i - b.i)
     .map((x) => x.row);
-  const capped = !expanded && filtered.length > BETWEEN_CAP;
-  const visible = capped ? filtered.slice(0, BETWEEN_CAP) : filtered;
-  const scrollBox = expanded && filtered.length > BETWEEN_CAP;
+  const pager = usePagination(filtered, BETWEEN_CAP, q);
+  const visible = pager.pageItems;
   const waiting = (data?.rows || []).filter((row) => row.countsAvailable < 2);
   const summary = data?.summary;
 
@@ -186,7 +184,7 @@ export default function BetweenCounts({
                 </div>
               ))}
             </div>
-            <div className={"hidden sm:block overflow-x-auto" + (scrollBox ? " sm:max-h-[480px] sm:overflow-y-auto" : "")}>
+            <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 z-10 bg-zinc-900">
                   <tr className="text-left text-xs text-zinc-400 border-b border-zinc-800">
@@ -235,11 +233,7 @@ export default function BetweenCounts({
                 </tbody>
               </table>
             </div>
-            {filtered.length > BETWEEN_CAP && (
-              <div className="flex justify-center">
-                <ListToggle onClick={() => setExpanded((v) => !v)}>{expanded ? "Хураах" : "Бүгдийг харах (" + filtered.length + ")"}</ListToggle>
-              </div>
-            )}
+            <Pagination page={pager.page} totalPages={pager.totalPages} total={pager.total} onPage={pager.setPage} />
             </>
           )}
 

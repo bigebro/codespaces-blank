@@ -1,6 +1,9 @@
 // src/features/settings/GeneralSettings.tsx
 "use client";
 import React, { useState, useEffect, useCallback } from "react";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
+
+const SETTINGS_PAGE = 10;
 import {
   Coffee,
   CupSoda,
@@ -81,6 +84,8 @@ export default function GeneralSettings({
   >(DEFAULT_GLOBAL_MARGINS);
   const [fixedAssets, setFixedAssets] = useState<any[]>([]);
   const [fixedOpexList, setFixedOpexList] = useState<any[]>([]);
+  const opexPager = usePagination(fixedOpexList, SETTINGS_PAGE);
+  const assetPager = usePagination(fixedAssets, SETTINGS_PAGE);
   const [loading, setLoading] = useState(false);
   // OPEX-ын төлөвүүд
   const [newOpexName, setNewOpexName] = useState("");
@@ -93,6 +98,7 @@ export default function GeneralSettings({
   const [newAssetDate, setNewAssetDate] = useState(() => ubDay(new Date()));
   // KIOSK ТӨХӨӨРӨМЖ УДИРДАХ
   const [kioskDevices, setKioskDevices] = useState<any[]>([]);
+  const devicePager = usePagination(kioskDevices, SETTINGS_PAGE);
   const [activePairingCode, setActivePairingCode] = useState<string | null>(null);
    const [copiedId, setCopiedId] = useState<string | null>(null);
   // 1. Fetch devices (retrieves both active devices and pending codes)
@@ -316,7 +322,7 @@ export default function GeneralSettings({
               Одоогоор холбогдсон болон хүлээгдэж буй төхөөрөмж байхгүй байна.
             </div>
           ) : (
-            kioskDevices.map((dev) => {
+            devicePager.pageItems.map((dev) => {
               const isPending = Boolean(dev.pairing_code);
               const live = !isPending && isDeviceLive(dev.last_seen_at);
 
@@ -415,6 +421,9 @@ export default function GeneralSettings({
               );
             })
           )}
+        </div>
+        <div className="mt-3">
+          <Pagination page={devicePager.page} totalPages={devicePager.totalPages} total={devicePager.total} onPage={devicePager.setPage} unit="төхөөрөмж" />
         </div>
       </div>
     
@@ -630,7 +639,7 @@ export default function GeneralSettings({
             </button>
           </form>
 
-          <div className="overflow-x-auto max-h-[220px]">
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="text-zinc-400 border-b border-zinc-800">
@@ -651,7 +660,7 @@ export default function GeneralSettings({
                     </td>
                   </tr>
                 ) : (
-                  fixedOpexList.map((item) => (
+                  opexPager.pageItems.map((item) => (
                     <tr key={item.id}>
                       <td className="py-2.5 font-bold text-zinc-200">
                         {item.name}
@@ -678,6 +687,9 @@ export default function GeneralSettings({
                 )}
               </tbody>
             </table>
+          </div>
+          <div className="mt-3">
+            <Pagination page={opexPager.page} totalPages={opexPager.totalPages} total={opexPager.total} onPage={opexPager.setPage} unit="зардал" />
           </div>
         </div>
       {/* 3. ҮНДСЭН ХӨРӨНГӨ (ТОНОГ ТӨХӨӨРӨМЖ, ШАРАХ ШҮҮГЭЭ, КОФЕ МАШИН) */}
@@ -773,7 +785,7 @@ export default function GeneralSettings({
                   </td>
                 </tr>
               ) : (
-                fixedAssets.map((fa) => {
+                assetPager.pageItems.map((fa) => {
                   const cost = parseFloat(fa.initial_cost) || 0;
                   const months = parseInt(fa.useful_months) || 60;
                   const monthly = months > 0 ? Math.round(cost / months) : 0;
@@ -814,6 +826,9 @@ export default function GeneralSettings({
               )}
             </tbody>
           </table>
+        </div>
+        <div className="mt-3">
+          <Pagination page={assetPager.page} totalPages={assetPager.totalPages} total={assetPager.total} onPage={assetPager.setPage} unit="хөрөнгө" />
         </div>
       </div>
 

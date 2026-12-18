@@ -3,6 +3,9 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import ErrorActions from "../../components/ErrorActions";
+import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
+
+const ALERT_PAGE = 10;
 
 type AlertRow = {
   id: string;
@@ -24,6 +27,12 @@ export default function AlertsPanel() {
   const [alerts, setAlerts] = useState<AlertRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [alertQuery, setAlertQuery] = useState("");
+  const alertQ = alertQuery.trim().toLowerCase();
+  const filteredAlerts = alerts.filter(
+    (a) => !alertQ || [a.title, a.body, a.kind, a.status].some((v) => String(v || "").toLowerCase().includes(alertQ)),
+  );
+  const alertPager = usePagination(filteredAlerts, ALERT_PAGE, alertQ);
 
   async function load() {
     const headers = await authHeader();
@@ -107,8 +116,10 @@ export default function AlertsPanel() {
       </div>
       {error && <div className="text-red-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
       {alerts.length === 0 && <p className="text-sm text-zinc-500">Одоогоор мэдэгдэл алга.</p>}
+      {alerts.length > ALERT_PAGE && <ListSearch value={alertQuery} onChange={setAlertQuery} placeholder="Мэдэгдэл хайх..." />}
+      {alerts.length > 0 && filteredAlerts.length === 0 && <p className="text-sm text-zinc-400">Хайлтад тохирох мэдэгдэл олдсонгүй.</p>}
       <div className="space-y-3">
-        {alerts.map((alert) => (
+        {alertPager.pageItems.map((alert) => (
           <article key={alert.id} className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -146,6 +157,7 @@ export default function AlertsPanel() {
           </article>
         ))}
       </div>
+      <Pagination page={alertPager.page} totalPages={alertPager.totalPages} total={alertPager.total} onPage={alertPager.setPage} unit="мэдэгдэл" />
     </section>
   );
 }

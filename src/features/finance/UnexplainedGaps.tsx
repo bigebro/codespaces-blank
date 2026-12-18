@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import ListSearch, { ListToggle } from "@/components/shared/ListSearch";
+import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
 import { UNEXPLAINED_LABEL, UNEXPLAINED_GAP_HINT, staffDisplayName } from "@/lib/shiftCycle";
 
 type Gap = {
@@ -19,10 +19,8 @@ const GAP_CAP = 5;
 
 export default function UnexplainedGaps({ rows }: { rows?: Gap[] | null }) {
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState(false);
-  if (!rows) return null;
   // Хамгийн их ₮ нөлөөтэй нь эхэнд (үнэгүй мөр хамгийн сүүлд), тэнцүү бол анхны дараалал.
-  const sorted = rows
+  const sorted = (rows || [])
     .map((row, i) => ({ row, i }))
     .sort((a, b) => {
       const am = a.row.money == null ? -1 : Math.abs(Number(a.row.money) || 0);
@@ -32,7 +30,9 @@ export default function UnexplainedGaps({ rows }: { rows?: Gap[] | null }) {
     .map((x) => x.row);
   const q = query.trim().toLowerCase();
   const filtered = sorted.filter((row) => !q || String(row.name || "").toLowerCase().includes(q));
-  const visible = !expanded && filtered.length > GAP_CAP ? filtered.slice(0, GAP_CAP) : filtered;
+  const pager = usePagination(filtered, GAP_CAP, q);
+  const visible = pager.pageItems;
+  if (!rows) return null;
   return (
     <section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
       <h3 className="text-base font-black text-white">{UNEXPLAINED_LABEL}</h3>
@@ -43,7 +43,7 @@ export default function UnexplainedGaps({ rows }: { rows?: Gap[] | null }) {
         <p className="text-sm text-zinc-300">Хайлтад тохирох түүхий эд олдсонгүй.</p>
       ) : (
         <>
-        <div className={"space-y-3" + (expanded && filtered.length > GAP_CAP ? " sm:max-h-[480px] sm:overflow-y-auto sm:pr-1" : "")}>
+        <div className="space-y-3">
         {visible.map((row) => (
           <div key={row.id} className="bg-zinc-950 border border-zinc-800 rounded-xl p-3">
             <p className="font-bold text-white">{row.name}</p>
@@ -58,11 +58,7 @@ export default function UnexplainedGaps({ rows }: { rows?: Gap[] | null }) {
           </div>
         ))}
         </div>
-        {filtered.length > GAP_CAP && (
-          <div className="flex justify-center">
-            <ListToggle onClick={() => setExpanded((v) => !v)}>{expanded ? "Хураах" : "Бүгдийг харах (" + filtered.length + ")"}</ListToggle>
-          </div>
-        )}
+        <Pagination page={pager.page} totalPages={pager.totalPages} total={pager.total} onPage={pager.setPage} />
         </>
       )}
     </section>

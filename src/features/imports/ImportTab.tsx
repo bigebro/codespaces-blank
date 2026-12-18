@@ -1,6 +1,7 @@
 // src/features/imports/ImportTab.tsx
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
 import {
   FileSpreadsheet,
   Check,
@@ -109,6 +110,37 @@ interface ImportTabProps {
   onFocusConsumed?: () => void;
 }
 
+const IMPORT_DETAIL_PAGE = 10;
+
+function ImportDetailTable({ headers, rows }: { headers: string[]; rows: (string | number)[][] }) {
+  const pager = usePagination(rows, IMPORT_DETAIL_PAGE);
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-zinc-950">
+        <table className="w-full text-[11px] text-zinc-300">
+          <thead className="bg-zinc-900 text-zinc-500">
+            <tr>
+              {headers.map((h) => (
+                <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {pager.pageItems.map((r, i) => (
+              <tr key={i} className="border-t border-zinc-800/70">
+                {r.map((c, j) => (
+                  <td key={j} className="px-2 py-1.5 font-mono whitespace-nowrap">{c}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Pagination page={pager.page} totalPages={pager.totalPages} total={pager.total} onPage={pager.setPage} />
+    </div>
+  );
+}
+
 export default function ImportTab({
   activeClient,
   startDate,
@@ -200,6 +232,7 @@ export default function ImportTab({
       }),
     [recipesPasteText, ingredients, productsList],
   );
+  const missingPager = usePagination(recipePreview.missingIngredients, 10);
   useEffect(() => {
     setRecipeIngDraft((prev) => {
       let changed = false;
@@ -247,26 +280,7 @@ export default function ImportTab({
     return Number.isFinite(n) ? Math.round(n * 100) / 100 : "—";
   };
   const renderDetailTable = (headers: string[], rows: (string | number)[][]) => (
-    <div className="mt-2 max-h-72 overflow-auto rounded-lg border border-zinc-800 bg-zinc-950">
-      <table className="w-full text-[11px] text-zinc-300">
-        <thead className="sticky top-0 bg-zinc-900 text-zinc-500">
-          <tr>
-            {headers.map((h) => (
-              <th key={h} className="px-2 py-1.5 text-left font-medium whitespace-nowrap">{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i} className="border-t border-zinc-800/70">
-              {r.map((c, j) => (
-                <td key={j} className="px-2 py-1.5 font-mono whitespace-nowrap">{c}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ImportDetailTable headers={headers} rows={rows} />
   );
   const existingPurchases = inventoryLogs.filter((l) => {
     if (!l.date || l.client_id !== activeClient || l.type !== "purchase")
@@ -2338,8 +2352,8 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                       <div className="space-y-2">
                         <p>Энэ түүхий эд байхгүй: {recipePreview.missingIngredients.join(", ")}.</p>
                         <p>Үнэ хоосон бол 0 гэж хадгалагдана. Дараа нь засна уу. Дутуу түүхий эдийг үүсгэх товч эдгээрийг үүсгээд жорыг хамт хадгална.</p>
-                        <div className="max-h-64 overflow-y-auto space-y-2">
-                          {recipePreview.missingIngredients.map((name) => {
+                        <div className="space-y-2">
+                          {missingPager.pageItems.map((name) => {
                             const draft = recipeIngDraft[name] || { unit: "гр", price: "" };
                             return (
                               <div key={name} className="grid grid-cols-[1fr_88px_96px] gap-2 items-center">
@@ -2375,6 +2389,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                               </div>
                             );
                           })}
+                          <Pagination page={missingPager.page} totalPages={missingPager.totalPages} total={missingPager.total} onPage={missingPager.setPage} unit="түүхий эд" />
                         </div>
                       </div>
                     )}

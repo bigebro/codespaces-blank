@@ -7,7 +7,7 @@ import { COMPLETE_PERIOD, INCOMPLETE_PERIOD, STATUS_LABEL, SURPLUS_NOTE, topFixA
 import { gradeGuide } from "@/lib/gradeGuide";
 import { itemPurchaseLine, itemReasonsLine } from "@/lib/dashboardFactsBlock";
 import ErrorActions from "../../components/ErrorActions";
-import ListSearch, { ListToggle } from "@/components/shared/ListSearch";
+import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 const GRADE_CAP = 8;
 
@@ -89,6 +89,7 @@ export default function DataGradePanel({
   const allRows: Grade[] = liveAnalytics?.fix_list || [];
   const rows = allRows.filter((row) => row.fixable !== false);
   const lockedRows = allRows.filter((row) => row.fixable === false);
+  const lockedPager = usePagination(lockedRows, GRADE_CAP);
   const gradedTotal = Number(trust?.total ?? (liveAnalytics?.grades || []).length ?? 0);
   const losses = Number(liveAnalytics?.total_waste_loss || 0);
   const surpluses = Number(liveAnalytics?.total_surplus_savings || 0);
@@ -102,7 +103,6 @@ export default function DataGradePanel({
   const [date, setDate] = useState("");
   const [pairFor, setPairFor] = useState<Grade | null>(null);
   const [gradeQuery, setGradeQuery] = useState("");
-  const [gradeExpanded, setGradeExpanded] = useState(false);
 
   async function callFix(body: Record<string, unknown>) {
     setError("");
@@ -135,8 +135,6 @@ export default function DataGradePanel({
     }
   }
 
-  if (!trust && variant === "full") return null;
-
   // Асуудалтай (Missing, Check) мөрүүд эхэнд, бүлэг дотроо анхны дараалал хэвээр.
   const gradeQ = gradeQuery.trim().toLowerCase();
   const gradeFiltered = rows
@@ -144,8 +142,10 @@ export default function DataGradePanel({
     .map((row, i) => ({ row, i }))
     .sort((a, b) => (a.row.status === "Verified" ? 1 : 0) - (b.row.status === "Verified" ? 1 : 0) || a.i - b.i)
     .map((x) => x.row);
-  const gradeCapped = !gradeExpanded && gradeFiltered.length > GRADE_CAP;
-  const gradeVisible = gradeCapped ? gradeFiltered.slice(0, GRADE_CAP) : gradeFiltered;
+  const gradePager = usePagination(gradeFiltered, GRADE_CAP, gradeQ);
+  const gradeVisible = gradePager.pageItems;
+
+  if (!trust && variant === "full") return null;
 
   const actionButton = (row: Grade) => {
     const guide = gradeGuide(row);
@@ -348,7 +348,7 @@ export default function DataGradePanel({
               : "Энэ хугацаанд хэмжсэн бараа алга. Каталог, эхний болон эцсийн тооллого оруулсны дараа энд гарна."}</p>
         ) : (
           <>
-          <div className={"space-y-2" + (gradeExpanded && gradeFiltered.length > GRADE_CAP ? " sm:max-h-[480px] sm:overflow-y-auto sm:pr-1" : "")}>
+          <div className="space-y-2">
           {gradeVisible.map((row) => (
             <div key={row.ingredient_id} className="flex flex-col sm:flex-row sm:items-center gap-3 bg-zinc-950 border border-zinc-800 rounded-xl p-3">
               <div className="flex-1 min-w-0">
@@ -373,11 +373,7 @@ export default function DataGradePanel({
             </div>
           ))}
           </div>
-          {gradeFiltered.length > GRADE_CAP && (
-            <div className="flex justify-center pt-1">
-              <ListToggle onClick={() => setGradeExpanded((v) => !v)}>{gradeExpanded ? "Хураах" : "Бүгдийг харах (" + gradeFiltered.length + ")"}</ListToggle>
-            </div>
-          )}
+          <Pagination page={gradePager.page} totalPages={gradePager.totalPages} total={gradePager.total} onPage={gradePager.setPage} />
         </>
         )}
       </div>
@@ -391,7 +387,7 @@ export default function DataGradePanel({
             Тооллогын өдөр өнгөрсөн тул одоо тоолох нь энэ сарыг засахгүй. Цаас эсвэл Excel дээр тухайн өдрийн тооллого байвал "Бөөнөөр Импортлох" хэсгийн "Агуулахын Босоо Тооллого"-оор тэр огноогоор оруулна уу.
           </p>
           <div className="space-y-2 mt-2">
-            {lockedRows.map((row) => (
+            {lockedPager.pageItems.map((row) => (
               <div key={row.ingredient_id} className="border border-zinc-800 rounded-xl p-3">
                 <div className="flex items-center gap-2">
                   <span className={`text-xs font-black px-2 py-1 rounded-lg ${COLOR[row.status] || COLOR.Check}`}>
@@ -404,6 +400,9 @@ export default function DataGradePanel({
                 <p className="text-xs text-zinc-500 mt-1">{itemPurchaseLine({ ...row, measured_from: null, gap_money: null })}</p>
               </div>
             ))}
+          </div>
+          <div className="mt-2">
+            <Pagination page={lockedPager.page} totalPages={lockedPager.totalPages} total={lockedPager.total} onPage={lockedPager.setPage} />
           </div>
         </details>
       )}

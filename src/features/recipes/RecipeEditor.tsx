@@ -2,6 +2,9 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
 import SearchableSelect from "@/components/shared/SearchableSelect";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
+
+const RECIPE_PAGE = 10;
 import { supabase } from "@/lib/supabase";
 import { useRecipes } from "./useRecipes";
 import RecipeHistoryModal from "./RecipeHistoryModal";
@@ -82,6 +85,7 @@ export default function RecipeEditor({
   missingRecipeNames = [],
 }: RecipeEditorProps) {
   const [recipeSearch, setRecipeSearch] = useState("");
+  const recipeQ = recipeSearch.toLowerCase().trim();
   const [selectedRecipeProducts, setSelectedRecipeProducts] = useState<
     string[]
   >([]);
@@ -461,6 +465,10 @@ export default function RecipeEditor({
   const allRecipeProductNames = Array.from(
     new Set(recipes.map((r: any) => r.product_name)),
   );
+  const filteredRecipeNames = allRecipeProductNames.filter(
+    (pName: any) => !recipeQ || String(pName || "").toLowerCase().includes(recipeQ),
+  );
+  const recipePager = usePagination(filteredRecipeNames, RECIPE_PAGE, recipeQ);
   return (
     <div className="pt-4 space-y-3">
       {draftRestored && hasUnsavedDraft && (
@@ -991,14 +999,8 @@ export default function RecipeEditor({
         </div>
       )}
       {/* ЖОР БҮРИЙН КАРТ */}
-      <div className="max-h-[440px] overflow-y-auto space-y-3 pr-1">
-        {Array.from(new Set(recipes.map((r: any) => r.product_name)))
-          .filter(
-            (pName: any) =>
-              !recipeSearch.trim() ||
-              pName.toLowerCase().includes(recipeSearch.toLowerCase().trim()),
-          )
-          .map((pName: any) => {
+      <div className="space-y-3">
+        {recipePager.pageItems.map((pName: any) => {
             const productRecipes = recipes.filter(
               (r: any) => r.product_name === pName,
             );
@@ -1374,8 +1376,9 @@ export default function RecipeEditor({
                 </div>
               </div>
             );
-          })}
+        })}
       </div>
+      <Pagination page={recipePager.page} totalPages={recipePager.totalPages} total={recipePager.total} onPage={recipePager.setPage} unit="жор" />
       {/* 1. Жорын түүхийн модал */}
       <RecipeHistoryModal
         isOpen={showHistoryModal}

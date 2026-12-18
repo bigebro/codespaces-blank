@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import TeamGoalBar from "@/features/finance/TeamGoalBar";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
+
+const TEAM_PAGE = 10;
 
 type Score = {
   id: string;
@@ -39,6 +42,7 @@ export default function TeamBoard({
 }) {
   const [period, setPeriod] = useState<(typeof PERIODS)[number]["id"]>("month");
   const rows = scorecard?.[period] || [];
+  const teamPager = usePagination(rows, TEAM_PAGE, period);
   return (
     <div className="space-y-4">
       <TeamGoalBar team={team} />
@@ -57,7 +61,7 @@ export default function TeamBoard({
       {rows.length === 0 ? (
         <p className="text-sm text-zinc-300">Мэдээлэл дутуу</p>
       ) : (
-        rows.map((row) => (
+        teamPager.pageItems.map((row) => (
           <section key={row.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-1">
             <h3 className="font-black text-white">{row.name}</h3>
             <p className="text-sm text-zinc-200">Тоолсон ээлж: {row.countedShifts}</p>
@@ -71,6 +75,7 @@ export default function TeamBoard({
           </section>
         ))
       )}
+      <Pagination page={teamPager.page} totalPages={teamPager.totalPages} total={teamPager.total} onPage={teamPager.setPage} unit="ажилтан" />
     </div>
   );
 }

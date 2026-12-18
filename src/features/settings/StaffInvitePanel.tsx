@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
 import { supabase } from "@/lib/supabase";
 import { mapAuthError } from "@/lib/authErrors";
 import ErrorActions from "../../components/ErrorActions";
@@ -36,6 +37,7 @@ export default function StaffInvitePanel({ clientId }: { clientId: string }) {
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [listError, setListError] = useState<string | null>(null);
+  const supplierPager = usePagination(suppliers, 10);
 
   const loadSuppliers = useCallback(async () => {
     const { data, error } = await supabase
@@ -153,7 +155,7 @@ export default function StaffInvitePanel({ clientId }: { clientId: string }) {
           <p className="text-sm text-zinc-400">Нийлүүлэгч бүртгэгдээгүй байна.</p>
         ) : (
           <ul className="space-y-2">
-            {suppliers.map((row) => (
+            {supplierPager.pageItems.map((row) => (
               <li key={row.id} className="rounded-2xl border border-zinc-800 bg-zinc-950 p-3">
                 {editingId === row.id ? (
                   <div className="space-y-2">
@@ -196,6 +198,7 @@ export default function StaffInvitePanel({ clientId }: { clientId: string }) {
             ))}
           </ul>
         )}
+        <Pagination page={supplierPager.page} totalPages={supplierPager.totalPages} total={supplierPager.total} onPage={supplierPager.setPage} unit="нийлүүлэгч" />
       </div>
       {inviteLink && (
         <div className="md:col-span-2 flex flex-col sm:flex-row sm:items-center gap-2 rounded-2xl border border-zinc-800 bg-zinc-950 p-3">

@@ -6,6 +6,9 @@ import { useIngredients } from "./useIngredients";
 import { Edit2, Trash2 } from "lucide-react";
 import BottleSetupForm from "./BottleSetupForm";
 import { isMissingSchemaError } from "@/lib/countSchema";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
+
+const ING_PAGE = 15;
 
 function unitPriceLabel(unit: string) {
   return `1 ${unit || "гр"}-ийн үнэ`;
@@ -42,6 +45,9 @@ export default function IngredientsPanel({
     allowRough: false,
   });
   const [ingSearch, setIngSearch] = useState("");
+  const ingQ = ingSearch.toLowerCase().trim();
+  const filteredIngredients = ingredients.filter((i) => !ingQ || String(i.name || "").toLowerCase().includes(ingQ));
+  const ingPager = usePagination(filteredIngredients, ING_PAGE, ingQ);
   const [showAddIngModal, setShowAddIngModal] = useState(false);
   const [newIngForm, setNewIngForm] = useState({
     name: "",
@@ -186,7 +192,7 @@ export default function IngredientsPanel({
       {!roughUnsupported && (
         <p className="text-xs text-zinc-400">«Ойролцоогоор тоолох»-г тэмдэглэсэн барааг Хоосон, Бага, Хагас, Дүүрэн гэж тоолно. Бусад нь яг тоогоор.</p>
       )}
-      <div className="overflow-x-auto max-h-[420px] border border-zinc-800 rounded-2xl">
+      <div className="overflow-x-auto border border-zinc-800 rounded-2xl">
         <table className="w-full text-left text-sm">
           <thead className="bg-zinc-950 text-zinc-400 uppercase font-bold sticky top-0 border-b border-zinc-800 z-10">
             <tr>
@@ -325,13 +331,7 @@ export default function IngredientsPanel({
             )}
 
             {/* ТҮҮХИЙ ЭДИЙН ЖАГСААЛТ */}
-            {ingredients
-              .filter(
-                (i) =>
-                  !ingSearch.trim() ||
-                  i.name.toLowerCase().includes(ingSearch.toLowerCase().trim()),
-              )
-              .map((ing) => {
+            {ingPager.pageItems.map((ing) => {
                 const isEditingThis = editingIngId === ing.id;
 
                 // 2. ХҮСНЭГТ ДОТОР МӨР ШУУД ЗАСАГДАХ ГОРИМ
@@ -560,6 +560,7 @@ export default function IngredientsPanel({
           </tbody>
         </table>
       </div>
+      <Pagination page={ingPager.page} totalPages={ingPager.totalPages} total={ingPager.total} onPage={ingPager.setPage} />
 
       {/* ========================================================================= */}
       {/* 1. ШИНЭ ТҮҮХИЙ ЭД НЭМЭХ МОДАЛ                                           */}

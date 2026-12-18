@@ -1,6 +1,9 @@
 // src/features/products/ProductsPanel.tsx
 "use client";
 import React, { useState, useMemo } from "react";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
+
+const PROD_PAGE = 15;
 import {
   AlertTriangle,
   Coffee,
@@ -109,6 +112,14 @@ export default function ProductsPanel({
   const [editingProduct, setEditingProduct] = useState<any | null>(null);
 
   const [menuSearch, setMenuSearch] = useState("");
+  const menuQ = menuSearch.toLowerCase().trim();
+  const filteredProducts = productsList.filter(
+    (p) =>
+      !menuQ ||
+      String(p.name || "").toLowerCase().includes(menuQ) ||
+      (p.category && String(p.category).toLowerCase().includes(menuQ)),
+  );
+  const prodPager = usePagination(filteredProducts, PROD_PAGE, menuQ);
   const [autoPilotActivity, setAutoPilotActivity] = useState<{
     totalSales: number;
     changes: AutoPilotChange[];
@@ -815,7 +826,7 @@ export default function ProductsPanel({
       </div>
 
       {/* МЕНЮНИЙ ХҮСНЭГТ (МӨР ДОТРОО ЖОР СОНГОЖ ХОЛБОХ БАГАНАТАЙ) */}
-      <div className="overflow-x-auto max-h-[440px] border border-zinc-800 rounded-2xl">
+      <div className="overflow-x-auto border border-zinc-800 rounded-2xl">
         <table className="w-full text-left text-sm">
           <thead className="bg-zinc-950 text-zinc-400 uppercase font-bold sticky top-0 border-b border-zinc-800 z-10">
             <tr>
@@ -943,19 +954,7 @@ export default function ProductsPanel({
             )}
 
             {/* ЦЭСНИЙ ЖАГСААЛТ */}
-            {productsList
-              .filter(
-                (p) =>
-                  !menuSearch.trim() ||
-                  p.name
-                    .toLowerCase()
-                    .includes(menuSearch.toLowerCase().trim()) ||
-                  (p.category &&
-                    p.category
-                      .toLowerCase()
-                      .includes(menuSearch.toLowerCase().trim())),
-              )
-              .map((prod, idx) => {
+            {prodPager.pageItems.map((prod, idx) => {
                 // idx нэмсэн
                 const isEditingThis = editingProdId === prod.id;
 
@@ -1210,6 +1209,7 @@ export default function ProductsPanel({
           </tbody>
         </table>
       </div>
+      <Pagination page={prodPager.page} totalPages={prodPager.totalPages} total={prodPager.total} onPage={prodPager.setPage} unit="цэс" />
 
       {/* ========================================================================= */}
       {/* 2. ШИНЭ МЕНЮНИЙ ЦЭС НЭМЭХ МОДАЛ                                         */}

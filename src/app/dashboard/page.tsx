@@ -101,6 +101,7 @@ import SettingsTab from "@/features/settings/SettingsTab";
 import AlertsPanel from "@/features/alerts/AlertsPanel";
 import AiCfoChat from "@/features/ai-cfo/AiCfoChat";
 import CheckoutModal from "@/components/shared/CheckoutModal";
+import { Pagination } from "@/components/shared/ListSearch";
 
 export function OperlinkLogo({
   className = "h-8 w-8",
@@ -345,6 +346,8 @@ function StarterAiLock({ onUpgrade }: { onUpgrade: () => void }) {
   );
 }
 
+const LOG_PAGE = 10;
+
 function Home() {
   //  add session checking state
   const router = useRouter();
@@ -411,6 +414,22 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
   const [rangeReady, setRangeReady] = useState(false);
 
   const [workerSearchQuery, setWorkerSearchQuery] = useState("");
+  const [logPageState, setLogPageState] = useState<{ page: number; key: string }>({ page: 1, key: "" });
+  const activityLogKey = startDate + "|" + endDate + "|" + workerSearchQuery.trim().toLowerCase() + "|" + activeClient;
+  const activityLogFiltered = (logs: any[]) => {
+    const q = workerSearchQuery.trim().toLowerCase();
+    return (logs || []).filter((log) => {
+      const logDate = log.date ? ubDay(log.date) : "";
+      const dateMatch = logDate >= startDate && logDate <= endDate;
+      const workerMatch = !q || String(log.worker_name || "Үл мэдэгдэх").toLowerCase().includes(q);
+      return dateMatch && workerMatch && log.client_id === activeClient;
+    });
+  };
+  const activityLogPage = (logs: any[]) => {
+    const totalPages = Math.max(1, Math.ceil(activityLogFiltered(logs).length / LOG_PAGE));
+    const wanted = logPageState.key === activityLogKey ? logPageState.page : 1;
+    return Math.min(Math.max(1, wanted), totalPages);
+  };
   // Database States
   const [ingredients, setIngredients] = useState<any[]>([]);
   const [recipes, setRecipes] = useState<any[]>([]);
@@ -3260,7 +3279,7 @@ salesLogs
                           </div>
                         </div>
 
-                        <div className="overflow-x-auto max-h-[400px]">
+                        <div className="overflow-x-auto">
                           <table className="w-full text-left">
                             <thead className="sticky top-0 bg-zinc-900/90 backdrop-blur">
                               <tr className="text-zinc-400 text-sm font-bold uppercase border-b border-zinc-800">
@@ -3338,6 +3357,10 @@ salesLogs
                                       log.client_id === activeClient
                                     );
                                   })
+                                  .slice(
+                                    (activityLogPage(inventoryLogs) - 1) * LOG_PAGE,
+                                    activityLogPage(inventoryLogs) * LOG_PAGE,
+                                  )
                                   .map((log, logIdx, logRows) => {
                                     const logDay = log.date ? ubDay(log.date) : "";
                                     const prevDay = logIdx > 0 && logRows[logIdx - 1].date ? ubDay(logRows[logIdx - 1].date) : null;
@@ -3501,6 +3524,16 @@ salesLogs
                             </tbody>
                           </table>
                         </div>
+                        {(() => {
+                          const total = activityLogFiltered(inventoryLogs).length;
+                          const totalPages = Math.max(1, Math.ceil(total / LOG_PAGE));
+                          const page = activityLogPage(inventoryLogs);
+                          return (
+                            <div className="pt-3">
+                              <Pagination page={page} totalPages={totalPages} total={total} onPage={(next) => setLogPageState({ page: next, key: activityLogKey })} />
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
 

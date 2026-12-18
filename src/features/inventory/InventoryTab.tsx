@@ -10,6 +10,9 @@ import { resolveCountValue, sizesFromIngredient } from "@/lib/bottleCount";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import CountEntryFields from "@/features/kiosk/CountEntryFields";
 import { BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "@/lib/countGroups";
+import { Pagination } from "@/components/shared/ListSearch";
+
+const INV_PAGE = 20;
 
 interface InventoryTabProps {
   activeClient: string;
@@ -44,6 +47,7 @@ export default function InventoryTab({
 }: InventoryTabProps) {
   // Дотоод төлөвүүд:
   const [invSearch, setInvSearch] = useState("");
+  const [invPageState, setInvPageState] = useState<{ page: number; key: string }>({ page: 1, key: "" });
   const [invFilter, setInvFilter] = useState<"all" | "low" | "critical">("all");
   const [bulkStock, setBulkStock] = useState<Record<string, string>>({});
   const [isSavingBulk, setIsSavingBulk] = useState(false);
@@ -311,7 +315,7 @@ export default function InventoryTab({
               <p className="text-sm font-black text-white">Тооллого дуусгах</p>
               <p className="text-sm text-zinc-200">{summary.counted} / {summary.total} бараа тоологдсон.</p>
               {summary.uncounted.length > 0 && (
-                <div className="text-sm text-zinc-400 max-h-32 overflow-y-auto">
+                <div className="text-sm text-zinc-400 break-words">
                   <p className="font-bold text-zinc-300 mb-1">Тоолоогүй ({summary.uncounted.length}):</p>
                   <p>{summary.uncounted.map((ing: any) => ing.name).join(", ")}</p>
                 </div>
@@ -427,7 +431,7 @@ export default function InventoryTab({
             <span className="hidden sm:inline-block tracking-wide"></span>
           </div>
         ) : (
-          <div className="w-full max-h-[600px] overflow-y-auto">
+          <div className="w-full overflow-x-auto">
             <table className="w-full text-left border-collapse table-auto">
               <thead className="sticky top-0 bg-zinc-900 border-b border-zinc-800 z-10 text-zinc-400 text-xs font-bold uppercase tracking-wider">
                 <tr>
@@ -463,7 +467,11 @@ export default function InventoryTab({
                       (invFilter === "critical" && isAClass);
                     return matchSearch && matchFilter;
                   });
-                  const { drinks, others } = partitionBottledDrinks(visible);
+                  const invResetKey = invFilter + "|" + invSearch.toLowerCase().trim();
+                  const invTotalPages = Math.max(1, Math.ceil(visible.length / INV_PAGE));
+                  const invPage = Math.min(Math.max(1, invPageState.key === invResetKey ? invPageState.page : 1), invTotalPages);
+                  const pageVisible = visible.slice((invPage - 1) * INV_PAGE, invPage * INV_PAGE);
+                  const { drinks, others } = partitionBottledDrinks(pageVisible);
                   const rows: Array<{ kind: "heading"; label: string } | { kind: "item"; ing: any }> = [];
                   if (drinks.length) {
                    rows.push({ kind: "heading", label: BOTTLED_DRINK_GROUP_MN });
@@ -732,6 +740,29 @@ export default function InventoryTab({
             </table>
           </div>
         )}
+        {(() => {
+          const q = invSearch.toLowerCase().trim();
+          const key = invFilter + "|" + q;
+          const total = ingredients.filter((ing) => {
+            const matchSearch = !q || String(ing.name || "").toLowerCase().includes(q);
+            const analItem = liveAnalytics?.all_inventory_data?.find(
+              (i: any) => i.id === ing.id || i.name.toLowerCase() === ing.name.toLowerCase(),
+            );
+            const isAClass = ing.is_critical || analItem?.abc_class === "A";
+            const matchFilter =
+              invFilter === "all" ||
+              (invFilter === "low" && parseFloat(ing.current_stock) <= (ing.par_level || 50)) ||
+              (invFilter === "critical" && isAClass);
+            return matchSearch && matchFilter;
+          }).length;
+          const totalPages = Math.max(1, Math.ceil(total / INV_PAGE));
+          const page = Math.min(Math.max(1, invPageState.key === key ? invPageState.page : 1), totalPages);
+          return (
+            <div className="pt-3">
+              <Pagination page={page} totalPages={totalPages} total={total} onPage={(next) => setInvPageState({ page: next, key })} />
+            </div>
+          );
+        })()}
       </div>
     </>
   );
