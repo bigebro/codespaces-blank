@@ -6,6 +6,9 @@ import { ubDay } from "@/lib/ubDate";
 import { displayUnit } from "@/lib/shiftCycle";
 import { BETWEEN_COUNTS_NOTE, BETWEEN_COUNTS_TITLE, type BetweenRow, type BetweenSummary } from "@/lib/betweenCounts";
 import ErrorActions from "../../components/ErrorActions";
+import ListSearch, { ListToggle } from "@/components/shared/ListSearch";
+
+const BETWEEN_CAP = 8;
 
 const COLOR: Record<string, string> = {
   Verified: "bg-emerald-500/15 text-emerald-300",
@@ -45,6 +48,8 @@ export default function BetweenCounts({
 }) {
   const [data, setData] = useState<{ rows: BetweenRow[]; summary: BetweenSummary; baselineAt?: string | null } | null>(null);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -74,6 +79,17 @@ export default function BetweenCounts({
   }, [refreshKey, startDate, endDate]);
 
   const measured = (data?.rows || []).filter((row) => row.countsAvailable >= 2);
+  // Асуудалтай (Check) мөрүүд эхэндээ: сервер аль хэдийн Check-ийг эхэнд эрэмбэлсэн, энд тогтвортойгоор баталгаажуулна.
+  const issueRank = (row: BetweenRow) => (row.status === "Verified" ? 1 : 0);
+  const q = query.trim().toLowerCase();
+  const filtered = measured
+    .filter((row) => !q || String(row.name || "").toLowerCase().includes(q))
+    .map((row, i) => ({ row, i }))
+    .sort((a, b) => issueRank(a.row) - issueRank(b.row) || a.i - b.i)
+    .map((x) => x.row);
+  const capped = !expanded && filtered.length > BETWEEN_CAP;
+  const visible = capped ? filtered.slice(0, BETWEEN_CAP) : filtered;
+  const scrollBox = expanded && filtered.length > BETWEEN_CAP;
   const waiting = (data?.rows || []).filter((row) => row.countsAvailable < 2);
   const summary = data?.summary;
 
@@ -121,9 +137,13 @@ export default function BetweenCounts({
             <p className="text-sm text-zinc-400">Сонгосон хугацаанд хоёр тооллоготой бараа алга. Хугацаагаа уртасгах эсвэл бараа дахин тоологдсоны дараа энд гарна.</p>
           ) : (
             <>
+            {measured.length > BETWEEN_CAP && (
+              <ListSearch value={query} onChange={setQuery} placeholder="Түүхий эд хайх..." />
+            )}
+            {filtered.length === 0 && <p className="text-sm text-zinc-400">Хайлтад тохирох түүхий эд олдсонгүй.</p>}
             {/* Утсан дээр (sm-ээс бага): хүснэгтийн оронд мөр бүрийг карт болгож харуулна. */}
             <div className="sm:hidden space-y-2">
-              {measured.map((row) => (
+              {visible.map((row) => (
                 <div key={row.ingredientId} className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -166,9 +186,9 @@ export default function BetweenCounts({
                 </div>
               ))}
             </div>
-            <div className="hidden sm:block overflow-x-auto">
+            <div className={"hidden sm:block overflow-x-auto" + (scrollBox ? " sm:max-h-[480px] sm:overflow-y-auto" : "")}>
               <table className="w-full text-sm">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-zinc-900">
                   <tr className="text-left text-xs text-zinc-400 border-b border-zinc-800">
                     <th className="py-2 pr-3">Бараа</th>
                     <th className="py-2 px-2">Тооллого</th>
@@ -184,7 +204,7 @@ export default function BetweenCounts({
                   </tr>
                 </thead>
                 <tbody>
-                  {measured.map((row) => (
+                  {visible.map((row) => (
                     <tr key={row.ingredientId} className="border-b border-zinc-800/60 align-top">
                       <td className="py-2 pr-3">
                         <p className="font-bold text-zinc-100">{row.name}</p>
@@ -215,6 +235,11 @@ export default function BetweenCounts({
                 </tbody>
               </table>
             </div>
+            {filtered.length > BETWEEN_CAP && (
+              <div className="flex justify-center">
+                <ListToggle onClick={() => setExpanded((v) => !v)}>{expanded ? "Хураах" : "Бүгдийг харах (" + filtered.length + ")"}</ListToggle>
+              </div>
+            )}
             </>
           )}
 

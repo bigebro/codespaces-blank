@@ -1,10 +1,13 @@
 // src/features/tasks/TasksTab.tsx
 "use client";
-import React from "react";
+import React, { useState } from "react";
 import { CheckSquare, Activity, Camera } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import StaffPinReset from "./StaffPinReset";
 import ZReportCell from "./ZReportCell";
+import ListSearch, { ListToggle } from "@/components/shared/ListSearch";
+
+const SHIFT_STEP = 10;
 
 interface TasksTabProps {
   activeClient: string;
@@ -33,6 +36,33 @@ export default function TasksTab({
 }: TasksTabProps) {
   const [zReview, setZReview] = React.useState<Record<string, boolean>>({});
   const zReviewCount = Object.values(zReview).filter(Boolean).length;
+  const [shiftQuery, setShiftQuery] = useState("");
+  const [shiftShown, setShiftShown] = useState(SHIFT_STEP);
+  // Хаагдсан ээлжүүд: шалгаагүй Z тайлантай ээлжүүд үргэлж эхэнд (бүлэг дотроо хамгийн сүүлийнх нь эхэнд).
+  const closedShifts = (shifts || []).filter((s) => s.client_id === activeClient && !s.is_active);
+  const shiftQ = shiftQuery.trim().toLowerCase();
+  const shiftMatches = (s: any) => {
+    if (!shiftQ) return true;
+    const dates = [s.start_time, s.end_time]
+      .filter(Boolean)
+      .flatMap((d: string) => [new Date(d).toLocaleString("mn-MN"), new Date(d).toLocaleDateString("mn-MN"), String(d).slice(0, 10)]);
+    return [String(s.character_role || "Ерөнхий ажилтан"), ...dates].some((t) => t.toLowerCase().includes(shiftQ));
+  };
+  const orderedShifts = closedShifts
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => (zReview[a.s.id] ? 0 : 1) - (zReview[b.s.id] ? 0 : 1) || a.i - b.i)
+    .map((x) => x.s);
+  const pinnedShiftCount = orderedShifts.filter((s) => zReview[s.id]).length;
+  // Шалгаагүй Z тайлантай ээлж хэзээ ч нуугдахгүй.
+  const shiftLimit = Math.max(shiftShown, pinnedShiftCount);
+  const shiftVisibleIds = new Set<string>();
+  let shiftMatchedCount = 0;
+  for (const s of orderedShifts) {
+    if (!shiftMatches(s)) continue;
+    shiftMatchedCount += 1;
+    if (shiftMatchedCount <= shiftLimit) shiftVisibleIds.add(String(s.id));
+  }
+
   return (
     <>
       <div className="space-y-8">
@@ -513,9 +543,17 @@ export default function TasksTab({
             {zReviewCount > 0 && (
               <p className="mb-3 text-sm font-bold text-amber-300">Шалгах Z: {zReviewCount} ээлж</p>
             )}
-            <div className="overflow-x-auto">
+            {closedShifts.length > SHIFT_STEP && (
+              <div className="mb-3">
+                <ListSearch value={shiftQuery} onChange={setShiftQuery} placeholder="Бариста эсвэл огноо хайх..." />
+              </div>
+            )}
+            {closedShifts.length > 0 && shiftMatchedCount === 0 && (
+              <p className="mb-3 text-sm text-zinc-400">Хайлтад тохирох ээлж олдсонгүй.</p>
+            )}
+            <div className={"overflow-x-auto" + (shiftVisibleIds.size > SHIFT_STEP ? " sm:max-h-[480px] sm:overflow-y-auto" : "")}>
               <table className="w-full text-left">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-zinc-900">
                   <tr className="text-zinc-400 text-sm border-b border-zinc-800 uppercase tracking-wider font-bold">
                     <th className="py-3 px-2">Ажилтан (Үүрэг)</th>
                     <th className="py-3 px-2">Эхэлсэн огноо</th>
@@ -537,10 +575,7 @@ export default function TasksTab({
                       </td>
                     </tr>
                   ) : (
-                    shifts
-                      .filter(
-                        (s) => s.client_id === activeClient && !s.is_active,
-                      )
+                    orderedShifts
                       .map((s) => {
                         // Calculate task completion percentage
                         let tasksList = s.daily_tasks_checklist || [];
@@ -556,7 +591,8 @@ export default function TasksTab({
                             : 100;
 
                         return (
-                          <tr key={s.id} className="hover:bg-zinc-900/30">
+                          // Нуусан мөрийг DOM-д үлдээнэ: ZReportCell уншигдсаар байж шалгаагүй Z-г эхэнд гаргана.
+                          <tr key={s.id} className={shiftVisibleIds.has(String(s.id)) ? "hover:bg-zinc-900/30" : "hidden"}>
                             <td className="py-3 px-2 font-bold text-zinc-200">
                               {s.character_role || "Ерөнхий ажилтан"}
                             </td>
@@ -621,6 +657,16 @@ export default function TasksTab({
                 </tbody>
               </table>
             </div>
+            {(shiftMatchedCount > shiftLimit || shiftShown > SHIFT_STEP) && (
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {shiftMatchedCount > shiftLimit && (
+                  <ListToggle onClick={() => setShiftShown(shiftLimit + SHIFT_STEP)}>
+                    {"Дахин " + Math.min(SHIFT_STEP, shiftMatchedCount - shiftLimit) + " харах"}
+                  </ListToggle>
+                )}
+                {shiftShown > SHIFT_STEP && <ListToggle onClick={() => setShiftShown(SHIFT_STEP)}>Хураах</ListToggle>}
+              </div>
+            )}
           </div>
         </div>
       </div>

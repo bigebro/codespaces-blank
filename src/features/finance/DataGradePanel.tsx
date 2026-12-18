@@ -7,6 +7,9 @@ import { COMPLETE_PERIOD, INCOMPLETE_PERIOD, STATUS_LABEL, SURPLUS_NOTE, topFixA
 import { gradeGuide } from "@/lib/gradeGuide";
 import { itemPurchaseLine, itemReasonsLine } from "@/lib/dashboardFactsBlock";
 import ErrorActions from "../../components/ErrorActions";
+import ListSearch, { ListToggle } from "@/components/shared/ListSearch";
+
+const GRADE_CAP = 8;
 
 type Grade = {
   ingredient_id: string;
@@ -98,6 +101,8 @@ export default function DataGradePanel({
   const [dateFor, setDateFor] = useState<Grade | null>(null);
   const [date, setDate] = useState("");
   const [pairFor, setPairFor] = useState<Grade | null>(null);
+  const [gradeQuery, setGradeQuery] = useState("");
+  const [gradeExpanded, setGradeExpanded] = useState(false);
 
   async function callFix(body: Record<string, unknown>) {
     setError("");
@@ -131,6 +136,16 @@ export default function DataGradePanel({
   }
 
   if (!trust && variant === "full") return null;
+
+  // Асуудалтай (Missing, Check) мөрүүд эхэнд, бүлэг дотроо анхны дараалал хэвээр.
+  const gradeQ = gradeQuery.trim().toLowerCase();
+  const gradeFiltered = rows
+    .filter((row) => !gradeQ || String(row.name || "").toLowerCase().includes(gradeQ))
+    .map((row, i) => ({ row, i }))
+    .sort((a, b) => (a.row.status === "Verified" ? 1 : 0) - (b.row.status === "Verified" ? 1 : 0) || a.i - b.i)
+    .map((x) => x.row);
+  const gradeCapped = !gradeExpanded && gradeFiltered.length > GRADE_CAP;
+  const gradeVisible = gradeCapped ? gradeFiltered.slice(0, GRADE_CAP) : gradeFiltered;
 
   const actionButton = (row: Grade) => {
     const guide = gradeGuide(row);
@@ -323,6 +338,8 @@ export default function DataGradePanel({
       {error && <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
       {notice && <p className="text-sm text-emerald-300">{notice}</p>}
       <div className="space-y-2">
+        {rows.length > GRADE_CAP && <ListSearch value={gradeQuery} onChange={setGradeQuery} placeholder="Түүхий эд хайх..." />}
+        {rows.length > 0 && gradeFiltered.length === 0 && <p className="text-sm text-zinc-400">Хайлтад тохирох түүхий эд олдсонгүй.</p>}
         {rows.length === 0 ? (
           <p className="text-sm text-zinc-400">{lockedRows.length
             ? "Одоо засах зүйл алга."
@@ -330,7 +347,9 @@ export default function DataGradePanel({
               ? "Засах зүйл алга. Бүх идэвхтэй бараа баталгаажсан."
               : "Энэ хугацаанд хэмжсэн бараа алга. Каталог, эхний болон эцсийн тооллого оруулсны дараа энд гарна."}</p>
         ) : (
-          rows.map((row) => (
+          <>
+          <div className={"space-y-2" + (gradeExpanded && gradeFiltered.length > GRADE_CAP ? " sm:max-h-[480px] sm:overflow-y-auto sm:pr-1" : "")}>
+          {gradeVisible.map((row) => (
             <div key={row.ingredient_id} className="flex flex-col sm:flex-row sm:items-center gap-3 bg-zinc-950 border border-zinc-800 rounded-xl p-3">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -352,7 +371,14 @@ export default function DataGradePanel({
               </div>
               {actionButton(row)}
             </div>
-          ))
+          ))}
+          </div>
+          {gradeFiltered.length > GRADE_CAP && (
+            <div className="flex justify-center pt-1">
+              <ListToggle onClick={() => setGradeExpanded((v) => !v)}>{gradeExpanded ? "Хураах" : "Бүгдийг харах (" + gradeFiltered.length + ")"}</ListToggle>
+            </div>
+          )}
+        </>
         )}
       </div>
 

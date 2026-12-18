@@ -353,14 +353,29 @@ export default function ZReportCell({
           {uncertain.length > 0 && (
             <div className="space-y-1.5">
               <p className="text-amber-300">Доорх мөрүүдийг цэснээс сонгож «Батлах» эсвэл «Алгасах» дарна уу.</p>
-              {exactCards.length >= 2 && (
+                       {exactCards.length >= 2 && (
                 <div className="border border-zinc-700 rounded-lg p-1.5 space-y-1">
                   <p className="text-zinc-400">Нэр нь цэстэй яг ижил {exactCards.length} мөр байна. Таамагласан болон олдоогүй мөр энд орохгүй.</p>
+                  <div className="space-y-0.5 max-h-32 overflow-y-auto border-y border-zinc-800 py-1">
+                    {exactCards.map((u) => {
+                      const chosen = pickOf(u).product;
+                      const menuItem = menu.find((m) => m.name === chosen);
+                      const unit = zUnitPrice(u);
+                      return (
+                        <div key={u.key} className="flex items-center justify-between gap-2 text-[11px] text-zinc-200">
+                          <span className="truncate font-medium">{chosen || u.zName}</span>
+                          <span className="shrink-0 text-zinc-400">
+                            {menuItem ? fmt(menuItem.price) : "—"} → {unit !== null ? fmt(unit) : "—"} ({u.qty} ш)
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                   <button
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void bulkApprove(false)}
-                    className="w-full bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
+                    className="w-full bg-white text-zinc-950 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
                   >
                     {busy === "bulk" ? "Хадгалж байна..." : "Бүгдийг батлах (" + exactCards.length + ")"}
                   </button>
@@ -369,7 +384,7 @@ export default function ZReportCell({
                       type="button"
                       disabled={busy !== null}
                       onClick={() => void bulkApprove(true)}
-                      className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
+                      className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-1 rounded disabled:opacity-40 cursor-pointer"
                     >
                       Бүх үнийг шинэчлээд батлах ({exactPriceCards.length})
                     </button>
