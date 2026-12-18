@@ -106,39 +106,64 @@ export default function OwnerSummary({
           </button>
         </div>
 
-        {loading && <p className="text-xs text-zinc-400">Тооцоолж байна...</p>}
-
-        <div className="grid grid-cols-2 gap-2">
-          {stats.map((s, i) => (
-            <div key={s.label} className={"bg-zinc-900 border border-zinc-800 rounded-2xl p-3 " + (i === 0 ? "col-span-2" : "")}>
-              <p className="text-xs text-zinc-400 font-bold">{s.label}</p>
-              <p className={(i === 0 ? "text-2xl" : "text-lg") + " font-black text-white mt-0.5"}>{s.value}</p>
+             {loading ? (
+          <div className="space-y-3" aria-busy="true">
+            <div className="flex items-center justify-center gap-2.5 py-2 text-sm font-bold text-zinc-300">
+              <span className="h-4 w-4 rounded-full border-2 border-zinc-600 border-t-white animate-spin" />
+              <span>Тооцоолж байна...</span>
             </div>
-          ))}
-        </div>
-
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
-          <div className="flex justify-between gap-2">
-            <p className="text-sm font-black text-white">Тайлбаргүй зөрүү</p>
-            <p className="text-sm font-black text-amber-200">{show ? money(liveAnalytics?.total_unexplained_waste) : "—"}</p>
-          </div>
-          {!show ? (
-            <p className="text-xs text-zinc-500">—</p>
-          ) : gaps.length === 0 ? (
-            <p className="text-xs text-zinc-400">Энэ хугацаанд тайлбаргүй зөрүү алга.</p>
-          ) : (
-            gaps.map((g, i) => (
-              <div key={g.name + g.unit} className="flex justify-between gap-2 text-sm border-t border-zinc-800 pt-1.5">
-                <span className="min-w-0 truncate text-zinc-200">
-                  {i + 1}. {g.name}
-                </span>
-                <span className="shrink-0 text-zinc-300">
-                  {g.qty ? Math.round(g.qty * 100) / 100 + (g.unit ? " " + g.unit : "") : "—"} · {money(g.money)}
-                </span>
+            <div className="grid grid-cols-2 gap-2 animate-pulse">
+              {stats.map((s, i) => (
+                <div key={s.label} className={"bg-zinc-900 border border-zinc-800 rounded-2xl p-3 " + (i === 0 ? "col-span-2" : "")}>
+                  <p className="text-xs text-zinc-500 font-bold">{s.label}</p>
+                  <div className={(i === 0 ? "h-7 w-36" : "h-5 w-24") + " bg-zinc-800 rounded-lg mt-2"} />
+                </div>
+              ))}
+            </div>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2.5 animate-pulse">
+              <div className="flex justify-between gap-2">
+                <p className="text-sm font-black text-zinc-400">Тайлбаргүй зөрүү</p>
+                <div className="h-4 w-20 bg-zinc-800 rounded-lg" />
               </div>
-            ))
-          )}
-        </div>
+              <div className="h-4 w-full bg-zinc-800 rounded-lg" />
+              <div className="h-4 w-4/5 bg-zinc-800 rounded-lg" />
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              {stats.map((s, i) => (
+                <div key={s.label} className={"bg-zinc-900 border border-zinc-800 rounded-2xl p-3 " + (i === 0 ? "col-span-2" : "")}>
+                  <p className="text-xs text-zinc-400 font-bold">{s.label}</p>
+                  <p className={(i === 0 ? "text-2xl" : "text-lg") + " font-black text-white mt-0.5"}>{s.value}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
+              <div className="flex justify-between gap-2">
+                <p className="text-sm font-black text-white">Тайлбаргүй зөрүү</p>
+                <p className="text-sm font-black text-amber-200">{show ? money(liveAnalytics?.total_unexplained_waste) : "—"}</p>
+              </div>
+              {!show ? (
+                <p className="text-xs text-zinc-500">—</p>
+              ) : gaps.length === 0 ? (
+                <p className="text-xs text-zinc-400">Энэ хугацаанд тайлбаргүй зөрүү алга.</p>
+              ) : (
+                gaps.map((g, i) => (
+                  <div key={g.name + g.unit} className="flex justify-between gap-2 text-sm border-t border-zinc-800 pt-1.5">
+                    <span className="min-w-0 truncate text-zinc-200">
+                      {i + 1}. {g.name}
+                    </span>
+                    <span className="shrink-0 text-zinc-300">
+                      {g.qty ? Math.round(g.qty * 100) / 100 + (g.unit ? " " + g.unit : "") : "—"} · {money(g.money)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
