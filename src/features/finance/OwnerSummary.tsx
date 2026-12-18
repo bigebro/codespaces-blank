@@ -63,9 +63,15 @@ export default function OwnerSummary({
   const hasRevenue = Number(ladder.revenue || 0) > 0;
   const show = ready && !loading;
   const gaps = topGaps(liveAnalytics?.unexplained_gaps);
+  // Санхүүгийн хуудастай ижил: өртөг = est_cogs (баталгаажсан бодит + дутуу, шалгах барааны онолын).
+  const cogs = ladder.est_cogs ?? (Number(ladder.actual_cogs || 0) + Number(ladder.unverified_theo || 0));
+  // «Тайлбаргүй зөрүү» жагсаалтын мөрүүдийн ₮ нийлбэр (үнэгүй мөрийг оруулахгүй).
+  const gapRows: Gap[] = Array.isArray(liveAnalytics?.unexplained_gaps) ? liveAnalytics.unexplained_gaps : [];
+  const pricedGaps = gapRows.filter((row) => row?.money !== null && row?.money !== undefined && Number.isFinite(Number(row.money)));
+  const gapTotal = gapRows.length === 0 ? 0 : pricedGaps.length ? pricedGaps.reduce((sum, row) => sum + Number(row.money), 0) : null;
   const stats: { label: string; value: string }[] = [
     { label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
-    { label: "Өртөг (түүхий эд)", value: show ? money(ladder.actual_cogs) : "—" },
+    { label: "Өртөг (түүхий эд)", value: show ? money(cogs) : "—" },
     { label: "Нийт ашиг", value: show ? money(ladder.gross_profit) : "—" },
     { label: "Нийт ашгийн хувь", value: show && hasRevenue ? String(ladder.gross_margin || "—") : "—" },
     { label: "Цэвэр ашиг", value: show ? money(ladder.net_profit) : "—" },
@@ -143,7 +149,7 @@ export default function OwnerSummary({
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
               <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
                 <p className="text-sm font-black text-white">Тайлбаргүй зөрүү</p>
-                <p className="text-sm font-black text-amber-200 tabular-nums">{show ? money(liveAnalytics?.total_unexplained_waste) : "—"}</p>
+                <p className="text-sm font-black text-amber-200 tabular-nums">{show ? money(gapTotal) : "—"}</p>
               </div>
               {!show ? (
                 <p className="text-xs text-zinc-500">—</p>
