@@ -465,7 +465,17 @@ export async function getAnalyticsData(
   let dynamicOpexTotal = 0;
 
   // Тогтмол зардал ба элэгдэл: сарын дүнг сонгосон хугацааны урттай тааруулна (1 сар = ×1, жил = ×12, бусад = хоног/30).
-  const costScale = rangeCostMultiplier(startDay, endDay);
+  // Үйл ажиллагааны зардлыг хувь тэнцүүлэх хугацааг [startDay, endDay] доторх борлуулалттай хамгийн сүүлийн УБ өдрөөр хязгаарлана.
+  let lastSalesDay: string | null = null;
+  for (const s of rawSales || []) {
+    if (!s?.date) continue;
+    if (!((Number(s.quantity_sold) || 0) > 0 || (Number(s.total_revenue) || 0) > 0)) continue;
+    const d = ubDay(s.date);
+    if (d < startDay || d > endDay) continue;
+    if (!lastSalesDay || d > lastSalesDay) lastSalesDay = d;
+  }
+  const opexEndDay = lastSalesDay && lastSalesDay >= startDay ? lastSalesDay : endDay;
+  const costScale = rangeCostMultiplier(startDay, opexEndDay);
   const fixedOpexBase = (rawFixedOpex || []).reduce((sum: number, fo: any) => sum + (parseFloat(fo.monthly_cost) || 0), 0);
   const fixedOpexScaled = Math.round(fixedOpexBase * costScale.multiplier);
   dynamicOpexTotal += fixedOpexScaled;
@@ -1358,6 +1368,19 @@ for (const key in master) {
             .map((s: any) => cleanString(s.product_name))
   ));
   const unmatchedSalesCount = unmatchedSalesNames.length;
+  // Жоргүй зарагдсан POS мөрүүдийн орлого ба нийт орлогод эзлэх хувь (unmatchedSalesNames-тэй ижил шалгуур).
+  const unmatchedSalesRevenue = Math.round(
+    (rawSales || [])
+      .filter((s: any) => (parseInt(s.quantity_sold) || 0) > 0)
+      .filter((s: any) => {
+        const cleanPos = cleanString(s.product_name).toLowerCase();
+        return !Object.keys(allRecipesMap).some(
+          (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(s.product_name, rName) >= 0.80
+        );
+      })
+      .reduce((sum: number, s: any) => sum + (parseFloat(s.total_revenue) || 0), 0),
+  );
+  const missingRecipeRevenuePct = totalRevenue > 0 ? (unmatchedSalesRevenue / totalRevenue) * 100 : null;
 
   const unexplainedGaps = (rawInventoryLogs || [])
     .filter((log: any) => log.incident_type === "unexplained_gap" && log.date && ubDay(log.date) >= startDay && ubDay(log.date) <= endDay)
@@ -1433,6 +1456,10 @@ for (const key in master) {
       has_unmapped_recipes: unmappedCount > 0 || unmatchedSalesCount > 0,
       unmatched_sales_count: unmatchedSalesCount,
       unmatched_sales_names: unmatchedSalesNames,
+      unmatched_sales_revenue: unmatchedSalesRevenue,
+      missing_recipe_revenue_pct: missingRecipeRevenuePct,
+      opex_days: costScale.days,
+      opex_end_day: opexEndDay,
       unmapped_recipes_count: Math.max(unmappedCount, unmatchedSalesCount),
       gross_margin: effectiveNetRevenue > 0 ? ((effectiveGrossProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%",
       opex: adjustedOpex,

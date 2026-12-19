@@ -103,6 +103,30 @@ export default function OwnerSummary({
   // Санхүүгийн хуудасны 4-р алхамтай яг ижил хувь тэнцүүлсэн үйл ажиллагааны зардал
   const opexValue = Number(ladder.opex ?? ladder.adjusted_opex ?? 0);
   const opexDisplay = !show ? "—" : opexValue === 0 ? "Оруулаагүй" : money(opexValue);
+  const opexDays = Number(ladder.opex_days);
+  const opexSub = show && opexValue > 0 && Number.isFinite(opexDays) && opexDays > 0 ? Math.round(opexDays) + " хоног" : null;
+
+  // Ашиг бүрэн бус эсэхийг сануулах: жоргүй бараа ба/эсвэл ороогүй урсгал зардал.
+  const missingRecipeCount = unmatchedNames.length;
+  const proratedOpex = opexValue;
+  const totalRevenue = Number(ladder.revenue || 0);
+  const rawPct = ladder.missing_recipe_revenue_pct;
+  const missingRecipeRevenuePct = rawPct === null || rawPct === undefined || !Number.isFinite(Number(rawPct)) || !(totalRevenue > 0) ? null : Number(rawPct);
+  const pctText =
+    missingRecipeRevenuePct === null
+      ? ""
+      : " (орлогын " + (missingRecipeRevenuePct < 1 ? missingRecipeRevenuePct.toFixed(1) : String(Math.round(missingRecipeRevenuePct))) + "%)";
+  const incompleteNotice = !show
+    ? null
+    : missingRecipeCount > 0 && proratedOpex === 0
+      ? missingRecipeCount + " барааны жор ороогүй" + pctText + " · Урсгал зардал ороогүй — ашиг бүрэн бус"
+      : missingRecipeCount > 0
+        ? missingRecipeCount + " барааны жор ороогүй" + pctText + " — ашиг бүрэн бус"
+        : proratedOpex === 0
+          ? "Урсгал зардал ороогүй — цэвэр ашиг бүрэн бус"
+          : null;
+  const grossApprox = show && missingRecipeCount > 0 ? "~" : "";
+  const netApprox = show && (missingRecipeCount > 0 || proratedOpex === 0) ? "~" : "";
 
   // «Тайлбаргүй зөрүү» жагсаалтын мөрүүдийн ₮ нийлбэр (үнэгүй мөрийг оруулахгүй).
   const gapRows: Gap[] = Array.isArray(liveAnalytics?.unexplained_gaps) ? liveAnalytics.unexplained_gaps : [];
@@ -176,10 +200,10 @@ export default function OwnerSummary({
   const stats: { label: string; value: string; sub?: string | null; muted?: boolean; key: string }[] = [
     { key: "revenue", label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
     { key: "cogs", label: "Өртөг (түүхий эд)", value: show ? money(cogs) : "—", sub: cogsBreakdown },
-    { key: "gross", label: "Нийт ашиг", value: show ? money(ladder.gross_profit) : "—" },
+    { key: "gross", label: "Нийт ашиг", value: show ? grossApprox + money(ladder.gross_profit) : "—" },
     { key: "gross_margin", label: "Нийт ашгийн хувь", value: show && hasRevenue ? String(ladder.gross_margin || "—") : "—" },
-    { key: "opex", label: "Үйл ажиллагааны зардал", value: opexDisplay, muted: show && opexValue === 0 },
-    { key: "net", label: "Цэвэр ашиг", value: show ? money(ladder.net_profit) : "—" },
+    { key: "opex", label: "Үйл ажиллагааны зардал", value: opexDisplay, sub: opexSub, muted: show && opexValue === 0 },
+    { key: "net", label: "Цэвэр ашиг", value: show ? netApprox + money(ladder.net_profit) : "—" },
     { key: "net_margin", label: "Цэвэр ашгийн хувь", value: show && hasRevenue ? String(ladder.net_margin || "—") : "—" },
   ];
 
@@ -242,6 +266,11 @@ export default function OwnerSummary({
           </div>
         ) : (
           <>
+            {incompleteNotice && (
+              <div className="rounded-xl bg-amber-950/40 border border-amber-800/70 px-3 py-2">
+                <p className="text-xs font-bold text-amber-200 leading-snug break-words">{incompleteNotice}</p>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               {stats.map((s, i) => (
                 <div key={s.key} className={"min-w-0 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 " + (i === 0 ? "col-span-2" : "")}>
