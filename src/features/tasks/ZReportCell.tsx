@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { SignedImg, signStored } from "@/components/shared/SignedImg";
 import { supabase } from "@/lib/supabase";
-import { isExactNameReviewLine, pickRevenue, zSidecarPath, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
+import { TOTAL_TOLERANCE, isExactNameReviewLine, pickRevenue, zSidecarPath, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
 import { sanitizeName } from "@/lib/autoReconcile";
 import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
@@ -144,6 +144,8 @@ export default function ZReportCell({
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [liveMenu, setLiveMenu] = useState<MenuItem[]>([]);
+  const [recipeKeys, setRecipeKeys] = useState<Set<string>>(new Set());
+  const [recipesLoaded, setRecipesLoaded] = useState(false);
   const [createFor, setCreateFor] = useState<string | null>(null);
   const [createDraft, setCreateDraft] = useState({ name: "", price: "", category: "GENERAL" });
   const [aliasEdit, setAliasEdit] = useState<string | null>(null);
@@ -186,18 +188,25 @@ export default function ZReportCell({
   const needsReview = data?.status === "partial" && (data.uncertain || []).length > 0;
   const aliasMatches = Array.isArray(data?.aliasMatches) ? data!.aliasMatches! : [];
 
-  // Хянах мөр нээгдэхэд одоогийн цэсийг шинээр татна: хуучин JSON-ы цэс хоосон байсан ч сонголт гарна.
+  // Хянах мөр нээгдэхэд одоогийн цэс болон жортой бүтээгдэхүүнүүдийг шинээр татна (зөвхөн унших).
   useEffect(() => {
     if (!open || !(needsReview || aliasMatches.length > 0) || !clientId) return;
     let cancel = false;
     void (async () => {
-      const { data: rows, error } = await supabase.from("products").select("name, selling_price").eq("client_id", clientId);
+      const [prodRes, recRes] = await Promise.all([
+        supabase.from("products").select("name, selling_price").eq("client_id", clientId),
+        supabase.from("recipes").select("product_name").eq("client_id", clientId),
+      ]);
       if (cancel) return;
-      if (error) {
+      if (prodRes.error) {
         setErr("Цэсийг ачаалж чадсангүй. Хуудсаа шинэчилнэ үү.");
         return;
       }
-      setLiveMenu((rows || []).map((p: any) => ({ name: String(p.name || ""), price: Number(p.selling_price) || 0 })).filter((p) => p.name));
+      setLiveMenu((prodRes.data || []).map((p: any) => ({ name: String(p.name || ""), price: Number(p.selling_price) || 0 })).filter((p) => p.name));
+      if (!recRes.error) {
+        setRecipeKeys(new Set((recRes.data || []).map((r: any) => sanitizeName(String(r.product_name || ""))).filter(Boolean)));
+        setRecipesLoaded(true);
+      }
     })();
     return () => {
       cancel = true;
@@ -211,6 +220,17 @@ export default function ZReportCell({
   const lines: ZRow[] = [...(data?.saved || []), ...(data?.picked || [])];
   const total = lines.reduce((s, l) => s + (Number(l.revenue) || 0), 0);
   const uncertain = data?.uncertain || [];
+  // Бүх уншсан мөрийн нийлбэр (хадгалсан + хянаж байгаа) vs баримтын Нийт дүн.
+  const uncertainSum = uncertain.reduce((s, u) => {
+    if (u.amount !== null && u.amount !== undefined && Number.isFinite(Number(u.amount))) return s + Number(u.amount);
+    const unit = zUnitPrice(u);
+    return unit !== null ? s + unit * (Number(u.qty) || 0) : s;
+  }, 0);
+  const parsedLinesSum = total + uncertainSum;
+  const hasReceiptTotal = data?.report_total !== null && data?.report_total !== undefined && Number.isFinite(Number(data.report_total));
+  const hasParsedLines = lines.length > 0 || uncertain.length > 0;
+  const totalDiff = hasReceiptTotal && hasParsedLines ? Math.round(parsedLinesSum - Number(data!.report_total)) : null;
+  const totalMatched = totalDiff !== null && Math.abs(totalDiff) <= TOTAL_TOLERANCE;
   const reviewPager = usePagination(uncertain, 6);
   const menu = [...liveMenu, ...(data?.menu || []).filter((m) => !liveMenu.some((l) => l.name === m.name))];
   const label = data ? STATUS[data.status || ""] || "—" : "";
@@ -345,16 +365,34 @@ export default function ZReportCell({
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={() => setOpen(false)}>
         <div className="w-[calc(100vw-1rem)] max-w-5xl max-h-[92vh] overflow-y-auto bg-zinc-950 border border-zinc-800 rounded-2xl p-4 sm:p-5 text-xs text-left space-y-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
-            <div className="min-w-0">
-              <h3 className="text-base font-black text-white">Z тайлан хянах</h3>
-              <p className="text-zinc-400 mt-0.5">
-                Өдөр: {data.business_date || "—"} · Z нийт: {fmt(data.report_total)}
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-black text-white">Z тайлан хянах</h3>
+                {totalDiff !== null && totalMatched && (
+                  <span className="inline-flex items-center rounded-full bg-emerald-950/80 border border-emerald-800/80 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                    Нийт дүн таарлаа
+                  </span>
+                )}
+              </div>
+              <p className="text-zinc-400">
+                Өдөр: {data.business_date || "—"} · Нийт дүн: {fmt(data.report_total)}
+                {hasParsedLines ? " · Мөрүүдийн нийлбэр: " + fmt(parsedLinesSum) : ""}
               </p>
             </div>
             <button type="button" onClick={() => setOpen(false)} className="shrink-0 min-h-[40px] px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold cursor-pointer hover:bg-zinc-800">
               Хаах
             </button>
           </div>
+          {totalDiff !== null && !totalMatched && (
+            <div className="rounded-xl bg-amber-950/40 border border-amber-800/70 px-3 py-2 space-y-0.5">
+              <p className="font-bold text-amber-200">
+                Нийт дүнгийн зөрүү: {(totalDiff > 0 ? "+" : "-") + Math.abs(totalDiff).toLocaleString("mn-MN")} ₮
+              </p>
+              <p className="text-[11px] text-amber-200/80">
+                Нийт дүн: {fmt(data.report_total)} · Мөрүүдийн нийлбэр: {fmt(parsedLinesSum)} · Зөрүү: {(totalDiff > 0 ? "+" : "-") + Math.abs(totalDiff).toLocaleString("mn-MN")} ₮
+              </p>
+            </div>
+          )}
           {data.status === "pending" && <p className="text-zinc-300">Z тайланг уншиж байна. Түр хүлээгээд дахин нээнэ үү.</p>}
           {data.status === "retake" && data.reason === "no_menu" ? (
             <p className="text-amber-300">Цэсэнд бүтээгдэхүүн алга байсан тул Z тайланг тулгаж чадсангүй. Эхлээд цэсээ оруулаад борлуулалтыг «Борлуулалт Импортлох» хэсгээр оруулна уу.</p>
@@ -409,6 +447,8 @@ export default function ZReportCell({
                 const p = pickOf(u);
                 const unit = zUnitPrice(u);
                 const reasons = u.reasons || [];
+                const matchedInMenu = !!p.product && menu.some((m) => sanitizeName(m.name) === sanitizeName(p.product));
+                const missingRecipe = recipesLoaded && matchedInMenu && !recipeKeys.has(sanitizeName(p.product));
                 const canUpdatePrice = reasons.includes("Цэсний үнээс өөр") && unit !== null && unit > 0 && menu.some((m) => m.name === p.product);
                 const canCreate = reasons.includes("Цэснээс олдсонгүй");
                 return (
@@ -420,6 +460,11 @@ export default function ZReportCell({
                       </span>
                     </div>
                     <p className="text-amber-300">{(u.reasons || []).join(". ")}</p>
+                    {missingRecipe && (
+                      <span className="inline-flex items-center rounded-full bg-amber-950/70 border border-amber-800/70 px-2 py-0.5 text-[11px] font-bold text-amber-200">
+                        Жоргүй — өртөг тооцогдохгүй
+                      </span>
+                    )}
                     <div className="flex gap-1">
                       <MenuPicker value={p.product} menu={menu} onChange={(name) => setPicks((prev) => ({ ...prev, [u.key]: { ...p, product: name } }))} />
                       <input

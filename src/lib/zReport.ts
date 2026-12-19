@@ -52,7 +52,7 @@ export const Z_MSG = {
 } as const;
 
 /** Нийт дүнгийн зөвшөөрөх зөрүү (₮): бүхэлтгэлийн хэдэн төгрөг. */
-export const TOTAL_TOLERANCE = 5;
+export const TOTAL_TOLERANCE = 10;
 /** Мөрийн тоо × нэгж үнэ = дүн (₮). */
 export const LINE_TOLERANCE = 1;
 const FUZZY_MIN = 0.8;
@@ -88,6 +88,20 @@ export function normalizeZRead(raw: unknown): ZRead | null {
 }
 
 const key = (s: string) => sanitizeName(s);
+
+/** ПОС баримт дээр төгсгөл нь тасарсан нэр эсэх (ж.нь "mango pineapple smoot..." эсвэл "…"). */
+export function isTruncatedPosName(name: string): boolean {
+  return /(\.{2,}|…)\s*$/.test(String(name || "").trim());
+}
+
+/** ПОС алиасыг хадгалах болон тааруулахад нэг жишигт оруулна (сүүлийн цэг/гурван цэг, илүү зайг цэвэрлэнэ). */
+export function normalizeAliasKey(name: string): string {
+  const cleaned = String(name || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[…\.]+\s*$/, "");
+  return sanitizeName(cleaned);
+}
 const close = (a: number | null | undefined, b: number | null | undefined, tol: number) =>
   (a === null || a === undefined) && (b === null || b === undefined)
     ? true
@@ -100,10 +114,36 @@ export function matchProduct(zName: string, products: ZProduct[], learned: ZLear
   const k = key(zName);
   const exact = products.find((p) => key(p.name) === k);
   if (exact) return { product: exact, confident: true, suggestion: exact.name };
-  const mapped = learned.find((m) => key(m.pos_name) === k);
+
+  const rawNorm = String(zName || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const aliasKey = normalizeAliasKey(zName);
+  const mapped = learned.find((m) => {
+    const mRaw = String(m.pos_name || "").replace(/\s+/g, " ").trim().toLowerCase();
+    return mRaw === rawNorm || (aliasKey.length > 0 && normalizeAliasKey(m.pos_name) === aliasKey);
+  });
   if (mapped) {
     const p = products.find((x) => key(x.name) === key(mapped.official_product_name));
     if (p) return { product: p, confident: true, suggestion: p.name };
+  }
+
+  // ПОС дээр төгсгөл нь "..." / "…" гэж тасарсан нэрийг хадгалсан алиастай угтвараар цор ганц таарвал холбоно.
+  const zTrunc = isTruncatedPosName(zName);
+  if (aliasKey.length >= 6) {
+    const prefixProducts = new Map<string, ZProduct>();
+    for (const m of learned) {
+      const mKey = normalizeAliasKey(m.pos_name);
+      if (mKey.length < 6) continue;
+      const mTrunc = isTruncatedPosName(m.pos_name);
+      if (!zTrunc && !mTrunc) continue;
+      const isPrefix = (zTrunc && mKey.startsWith(aliasKey)) || (mTrunc && aliasKey.startsWith(mKey));
+      if (!isPrefix) continue;
+      const p = products.find((x) => key(x.name) === key(m.official_product_name));
+      if (p) prefixProducts.set(key(p.name), p);
+    }
+    if (prefixProducts.size === 1) {
+      const only = [...prefixProducts.values()][0];
+      return { product: only, confident: true, suggestion: only.name };
+    }
   }
   // Санал болгох: оноо босго давсан нэрсээс үсгийн төстэй байдлыг хамт харж хамгийн ойрыг сонгоно.
   let best: ZProduct | null = null;

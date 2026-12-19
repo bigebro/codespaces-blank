@@ -82,7 +82,7 @@ export async function confirmPicks(input: {
     const product = byKey.get(sanitizeName(String(raw?.productName || "")));
     const qty = Math.round(Number(raw?.qty));
     const revenue = Number(raw?.revenue);
-    const zName = String(raw?.zName || "").trim();
+    const zName = String(raw?.zName || "").replace(/\s+/g, " ").trim();
     if (!product || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(revenue) || revenue < 0) continue;
     picks.push({ zName, productName: product.name, qty, revenue });
     if (zName && sanitizeName(zName) !== sanitizeName(product.name)) {

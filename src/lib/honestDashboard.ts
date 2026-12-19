@@ -89,7 +89,7 @@ export const TRUST_PENDING_LINE = "—";
 export const TRUST_EMPTY_LINE = "Хэмжигдсэн бараа алга";
 
 export function estimateLine(t: { total: number; verified: number; remaining: number }) {
-  return `Тооцоолсон, ${t.total} бараанаас ${t.verified} баталгаажсан, ${t.remaining} ажил үлдсэн`;
+  return `Нийт ${t.total} бараанаас ${t.verified} тоолсон, ${t.remaining} жороор тооцсон`;
 }
 
 export function trustStatusLine(t: { verified: number; missing: number; check: number; total: number }) {

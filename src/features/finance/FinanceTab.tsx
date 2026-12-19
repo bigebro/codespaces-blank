@@ -736,7 +736,7 @@ export default function FinanceTab({
                 {!showMoney && <span className="inline-block h-3 w-40 bg-zinc-800 rounded align-middle" />}
               </span>
               <span className="text-xs text-amber-200 mt-1 block">
-                Дутуу, шалгах барааны онолын өртөг:{" "}
+                Жороор тооцсон өртөг:{" "}
                 {showMoney ? `${Math.round(unverifiedTheo).toLocaleString()}₮` : null}
                 {!showMoney && <span className="inline-block h-3 w-16 bg-zinc-800 rounded align-middle" />}
               </span>
@@ -857,7 +857,7 @@ export default function FinanceTab({
                     2. Борлуулсан Бүтээгдэхүүний Өртөг
                   </span>
                   <span className="text-xs text-zinc-500">
-                    Баталгаажсан бодит {Math.round(verifiedActual).toLocaleString()}₮ + дутуу, шалгах барааны онолын {Math.round(unverifiedTheo).toLocaleString()}₮
+                    Тоолсон: {Math.round(verifiedActual).toLocaleString()} ₮ · Жороор: {Math.round(unverifiedTheo).toLocaleString()} ₮
                   </span>
                 </div>
                 <span className="font-bold text-rose-400 font-mono">
@@ -871,7 +871,7 @@ export default function FinanceTab({
               <div className="flex justify-between pt-3">
                 <div>
                   <span className="text-zinc-400 block">
-                    Дутуу, шалгах барааны онолын өртөг
+                    Жороор тооцсон өртөг
                   </span>
                   <span className="text-xs text-zinc-500">{estimateText}</span>
                 </div>
@@ -972,7 +972,7 @@ export default function FinanceTab({
                   {!liveAnalytics?.financial_ladder?.verified_count
                     ? "Хэмжих боломжгүй"
                     : (liveAnalytics?.total_unexplained_waste || 0) > 1000
-                    ? `-${Math.round(liveAnalytics.total_unexplained_waste).toLocaleString()} ₮`
+                    ? `${Math.round(liveAnalytics.total_unexplained_waste).toLocaleString()} ₮ дутуу`
                     : "0 ₮"}
                 </span>
               </div>

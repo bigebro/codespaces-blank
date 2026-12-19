@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ubDay } from "@/lib/ubDate";
-import { Z_MSG, isExactNameReviewLine, pickRevenue, zLineUnitPrice, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
+import { Z_MSG, isExactNameReviewLine, normalizeAliasKey, pickRevenue, zLineUnitPrice, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
 import { confirmPicks, dayHasSales, readSidecar, writeSidecar } from "@/lib/zReportServer";
 import { sanitizeName } from "@/lib/autoReconcile";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
@@ -114,8 +114,12 @@ async function findSavedSale(clientId: string, sidecar: Record<string, any>, lin
 async function aliasRows(clientId: string, posName: string) {
   const { data, error } = await supabaseAdmin.from("learned_menus").select("id, pos_name").eq("client_id", clientId);
   if (error) throw new Error(error.message);
-  const k = sanitizeName(posName);
-  return ((data || []) as { id: string; pos_name: string }[]).filter((r) => sanitizeName(String(r.pos_name || "")) === k);
+  const rawNorm = String(posName || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const k = normalizeAliasKey(posName);
+  return ((data || []) as { id: string; pos_name: string }[]).filter((r) => {
+    const rRaw = String(r.pos_name || "").replace(/\s+/g, " ").trim().toLowerCase();
+    return rRaw === rawNorm || (k.length > 0 && normalizeAliasKey(String(r.pos_name || "")) === k);
+  });
 }
 
 // Хадгалсан нэрийн холбоосыг засах (өөр цэс сонгох) эсвэл устгах. Зөвхөн эзний салбарт.

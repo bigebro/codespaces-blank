@@ -1,6 +1,7 @@
 import { supabaseAdmin } from './supabaseAdmin';
 import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
 import { calculateMatchScore, transliterate } from './autoReconcile';
+import { recipeUsageEvents } from './betweenCounts';
 import { analyticsPeriod, rangeCostMultiplier, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
 import { addWasteLog, cleanLogNotes, cycleCountQuota, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
@@ -102,6 +103,12 @@ export function selectCountBounds(history: CountSnap[], startDay: string, endDay
     if (end) return { mode: "full" as const, start: startPool[i], end };
   }
 
+  // Хугацааны хоёр захын тооллого бүрэн биш үед [startDay, endDay] дотор >= 2 тооллоготой бол эхний → сүүлийн тооллогоор хэмжинэ.
+  const insidePeriod = counts.filter((row) => day(row.date) >= startDay && day(row.date) <= endDay);
+  if (insidePeriod.length >= 2) {
+    return { mode: "span" as const, start: insidePeriod[0], end: insidePeriod[insidePeriod.length - 1] };
+  }
+
   if (startPool.length === 0) {
     const inside = counts.filter((row) => at(row.date) > startLimitMs && day(row.date) <= endDay);
     for (const candidate of inside) {
@@ -119,6 +126,7 @@ export function applyCountPick(item: any, history: CountSnap[], startDay: string
   const day = (date: string) => ubDay(date);
   const picked = selectCountBounds(history, startDay, endDay, afterLimit);
   item.partial = false;
+  item.in_period_span = false;
   item.measured_from = null;
   item.measured_until = null;
   item.start_count_date = null;
@@ -127,7 +135,20 @@ export function applyCountPick(item: any, history: CountSnap[], startDay: string
   item.end_count_method = null;
   item.next_count = null;
 
-  if (picked.mode === "full" && picked.start && picked.end) {
+  if (picked.mode === "span" && picked.start && picked.end) {
+    item.start = picked.start.qty;
+    item.has_start = true;
+    item.start_count_date = picked.start.date;
+    item.start_count_method = picked.start.method || null;
+    item.end = picked.end.qty;
+    item.end_count_qty = picked.end.qty;
+    item.has_end = true;
+    item.end_count_date = picked.end.date;
+    item.end_count_method = picked.end.method || null;
+    item.in_period_span = true;
+    item.measured_from = day(picked.start.date);
+    item.measured_until = day(picked.end.date);
+  } else if (picked.mode === "full" && picked.start && picked.end) {
     item.start = picked.start.qty;
     item.has_start = true;
     item.start_count_date = picked.start.date;
@@ -199,9 +220,20 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
       + qtyBetween(item.purchases_after, item.start_count_date, item.end_count_date);
     actualQty = Number(item.start) + bought - Number(item.end_count_qty ?? item.end);
   } else if (item.has_start && item.has_end) {
-    actualQty = Number(item.start) + Number(item.purchased) - Number(item.end);
-    gapQty = actualQty - Number(item.theoretical);
-    const scale = Math.max(Math.abs(Number(item.theoretical)), Math.abs(actualQty));
+    const bought = item.in_period_span
+      ? Number(
+          item.span_purchased ??
+            (qtyBetween(item.purchases, item.start_count_date, item.end_count_date) +
+              qtyBetween(item.purchases_after, item.start_count_date, item.end_count_date)),
+        )
+      : Number(item.purchased);
+    const theo =
+      item.in_period_span && item.span_theoretical !== undefined && item.span_theoretical !== null
+        ? Number(item.span_theoretical)
+        : Number(item.theoretical);
+    actualQty = Number(item.start) + bought - Number(item.end);
+    gapQty = actualQty - theo;
+    const scale = Math.max(Math.abs(theo), Math.abs(actualQty));
     if (scale > 0.5 && Math.abs(gapQty) / scale > 0.3) {
       if (isRoughCountMethod(item.start_count_method) || isRoughCountMethod(item.end_count_method)) {
         if (!reasons.includes(ROUGH_REASON)) reasons.push(ROUGH_REASON);
@@ -232,8 +264,12 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
   }
   const fixable = !(action === "count" && endDay < ubDay(new Date()));
 
+  const effectiveTheo =
+    item.in_period_span && item.span_theoretical !== undefined && item.span_theoretical !== null
+      ? Number(item.span_theoretical)
+      : Number(item.theoretical);
   const actualMoney = actualQty == null ? 0 : actualQty * price;
-  const theoMoney = Number(item.theoretical) * price;
+  const theoMoney = effectiveTheo * price;
   return {
     ingredient_id: item.id,
     name: item.name,
@@ -244,7 +280,7 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
     fixable,
     purchase_value: Number(item.purchase_value) || 0,
     actual_qty: actualQty,
-    theoretical_qty: Number(item.theoretical) || 0,
+    theoretical_qty: effectiveTheo || 0,
     gap_qty: gapQty,
     gap_money: actualQty == null || partial ? null : actualMoney - theoMoney,
     actual_money: actualMoney,
@@ -779,6 +815,14 @@ for (const key in master) {
     }
   });
 
+  // [startDay, endDay] доторх эхний → сүүлийн тооллогын хоорондох борлуулалтын орц зарцуулалт.
+  const spanUsageByIng = new Map<string, Array<{ qty: number; date: string }>>();
+  for (const ev of recipeUsageEvents(rawSales || [], rawRecipes || [])) {
+    const list = spanUsageByIng.get(ev.ingredient_id) || [];
+    list.push({ qty: ev.qty, date: ev.date });
+    spanUsageByIng.set(ev.ingredient_id, list);
+  }
+
   const fullInventory: any[] = [];
   const grades: any[] = [];
   const wasteAuditItems: any[] = [];
@@ -820,21 +864,34 @@ for (const key in master) {
       weightedPrice = ((startQty * m.unit_price) + totalPurchaseCost) / totalAvailableQty;
     }
 
+    if (m.in_period_span && m.start_count_date && m.end_count_date) {
+      m.span_purchased =
+        qtyBetween(m.purchases, m.start_count_date, m.end_count_date) +
+        qtyBetween(m.purchases_after, m.start_count_date, m.end_count_date);
+      m.span_theoretical = qtyBetween(spanUsageByIng.get(m.id), m.start_count_date, m.end_count_date);
+    }
     const weightedForMoney = weightedPrice || m.unit_price || 0;
     const grade: any = gradeIngredient(m, startDay, countEndDay, weightedForMoney);
     if (!grade) continue;
     const waste = emptyWasteBuckets();
+    const spanFromMs = m.in_period_span && m.start_count_date ? new Date(m.start_count_date).getTime() : null;
+    const spanToMs = m.in_period_span && m.end_count_date ? new Date(m.end_count_date).getTime() : null;
     for (const log of rawInventoryLogs || []) {
       if (log.ingredient_id !== m.id || !log.date) continue;
-      const day = ubDay(log.date);
-      if (day < startDay || day > endDay) continue;
+      if (spanFromMs !== null && spanToMs !== null) {
+        const atMs = new Date(log.date).getTime();
+        if (!(atMs > spanFromMs && atMs <= spanToMs)) continue;
+      } else {
+        const day = ubDay(log.date);
+        if (day < startDay || day > endDay) continue;
+      }
       addWasteLog(waste, log, m.id);
     }
     grade.has_start = Boolean(m.has_start);
     grade.has_end = Boolean(m.has_end);
     grade.start_qty = m.has_start ? Number(m.start) : null;
     grade.end_qty = m.has_end ? Number(m.end) : null;
-    grade.purchased_qty = Number(m.purchased) || 0;
+    grade.purchased_qty = Number(m.in_period_span ? m.span_purchased : m.purchased) || 0;
     grade.waste_spoilage = waste.spoilage;
     grade.waste_spill = waste.spill;
     grade.waste_testing = waste.testing;
@@ -873,7 +930,7 @@ for (const key in master) {
       continue;
     }
 
-    const actual = m.partial ? Number(grade.actual_qty) : Number(m.start) + m.purchased - Number(m.end);
+    const actual = m.partial || m.in_period_span ? Number(grade.actual_qty) : Number(m.start) + m.purchased - Number(m.end);
     const safeActual = actual;
     const actualMoney = Math.round(grade.actual_money) || 0;
     const theoMoney = Math.round(grade.theo_money) || 0;
@@ -887,9 +944,11 @@ for (const key in master) {
 
     if (!m.partial && m.start === 0 && m.purchased === 0 && m.end === 0 && m.theoretical === 0) continue;
 
-    const rawGap = m.partial ? 0 : actual - m.theoretical;
+    const rawGap = m.partial ? 0 : m.in_period_span ? Number(grade.gap_qty) || 0 : actual - m.theoretical;
     const impact = Math.round(rawGap * weightedForMoney) || 0;
-    const itemLogs = loggedEvents[m.name] || { spoilage: 0, spill: 0, testing: 0, staff_meal: 0, other: 0, notes: [] };
+    const itemLogs = m.in_period_span
+      ? waste
+      : (loggedEvents[m.name] || { spoilage: 0, spill: 0, testing: 0, staff_meal: 0, other: 0, notes: [] });
     const unexplainedGap = Math.max(0, rawGap - itemLogs.spoilage - (itemLogs.spill || 0) - itemLogs.testing - itemLogs.staff_meal - itemLogs.other);
     const unexplainedImpact = Math.round(unexplainedGap * m.unit_price) || 0;
     if (grade.status === "Verified") totalUnexplainedWaste += unexplainedImpact;
@@ -1365,6 +1424,7 @@ for (const key in master) {
       unmapped_recipes_count: Math.max(unmappedCount, unmatchedSalesCount),
       gross_margin: effectiveNetRevenue > 0 ? ((effectiveGrossProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%",
       opex: adjustedOpex,
+      adjusted_opex: adjustedOpex,
       depreciation: scaledMonthlyDepreciation,
       fixed_opex: fixedOpexScaled,
       fixed_opex_monthly: fixedOpexBase,

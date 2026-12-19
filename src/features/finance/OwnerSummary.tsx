@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { RangeMode } from "@/lib/ubDate";
 import { supabase } from "@/lib/supabase";
 import type { BetweenRow, BetweenSummary } from "@/lib/betweenCounts";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 type Gap = { name?: string; unit?: string; qty?: number; money?: number | null };
 
@@ -11,6 +12,21 @@ const money = (v: unknown) => {
   const n = Number(v);
   return v === null || v === undefined || !Number.isFinite(n) ? "—" : Math.round(n).toLocaleString("mn-MN") + " ₮";
 };
+
+function gapSignLabel(v: number | null) {
+  if (v === null || !Number.isFinite(v)) return "—";
+  const rounded = Math.round(v);
+  if (rounded === 0) return "0 ₮";
+  const dir = rounded > 0 ? "дутуу" : "илүү";
+  return Math.abs(rounded).toLocaleString("mn-MN") + " ₮ " + dir;
+}
+
+function gapQtyLabel(qty: number, unit: string) {
+  const rounded = Math.round(qty * 100) / 100;
+  if (!Number.isFinite(rounded) || rounded === 0) return "—";
+  const dir = rounded > 0 ? "дутуу" : "илүү";
+  return Math.abs(rounded).toLocaleString() + (unit ? " " + unit : "") + " " + dir;
+}
 
 function periodLabel(mode: RangeMode | undefined, start: string, end: string) {
   if (!start) return "—";
@@ -66,12 +82,33 @@ export default function OwnerSummary({
   const hasRevenue = Number(ladder.revenue || 0) > 0;
   const show = ready && !loading;
   const eventGaps = topGaps(liveAnalytics?.unexplained_gaps);
-  // Санхүүгийн хуудастай ижил: өртөг = est_cogs (баталгаажсан бодит + дутуу, шалгах барааны онолын).
-  const cogs = ladder.est_cogs ?? (Number(ladder.actual_cogs || 0) + Number(ladder.unverified_theo || 0));
+
+  // Санхүүгийн хуудастай ижил: өртөг = est_cogs (тоолсон бодит + жороор тооцсон).
+  const actualCogs = Number(ladder.actual_cogs || 0);
+  const unverifiedTheo = Number(ladder.unverified_theo || 0);
+  const cogs = ladder.est_cogs ?? actualCogs + unverifiedTheo;
+  const cogsBreakdown = !show
+    ? null
+    : unverifiedTheo === 0 && actualCogs > 0
+      ? "100% тооллогоор баталгаажсан"
+      : "Тоолсон: " + money(actualCogs) + " · Жороор: " + money(unverifiedTheo);
+
+  // Жоргүй зарагдсан POS бүтээгдэхүүнүүд
+  const unmatchedNames: string[] = Array.isArray(ladder.unmatched_sales_names)
+    ? ladder.unmatched_sales_names.map((n: unknown) => String(n || "").trim()).filter(Boolean)
+    : [];
+  const [showUnmatched, setShowUnmatched] = useState(false);
+  const unmatchedPage = usePagination(unmatchedNames, 6);
+
+  // Санхүүгийн хуудасны 4-р алхамтай яг ижил хувь тэнцүүлсэн үйл ажиллагааны зардал
+  const opexValue = Number(ladder.opex ?? ladder.adjusted_opex ?? 0);
+  const opexDisplay = !show ? "—" : opexValue === 0 ? "Оруулаагүй" : money(opexValue);
+
   // «Тайлбаргүй зөрүү» жагсаалтын мөрүүдийн ₮ нийлбэр (үнэгүй мөрийг оруулахгүй).
   const gapRows: Gap[] = Array.isArray(liveAnalytics?.unexplained_gaps) ? liveAnalytics.unexplained_gaps : [];
   const pricedGaps = gapRows.filter((row) => row?.money !== null && row?.money !== undefined && Number.isFinite(Number(row.money)));
   const gapTotal = gapRows.length === 0 ? 0 : pricedGaps.length ? pricedGaps.reduce((sum, row) => sum + Number(row.money), 0) : null;
+
   // unexplained_gaps хоосон бол BetweenCounts-тай ижил /api/inventory/between-counts-аас эхний ба сүүлийн тооллогын зөрүүг уншина (зөвхөн унших).
   const useFallback = show && gapRows.length === 0;
   const [between, setBetween] = useState<{ rows: BetweenRow[]; summary: BetweenSummary | null } | null>(null);
@@ -104,6 +141,7 @@ export default function OwnerSummary({
       cancelled = true;
     };
   }, [useFallback, startDate, endDate, liveAnalytics]);
+
   const betweenRows = (between?.rows || [])
     .filter((row) => row.countsAvailable >= 2 && row.unexplainedGap != null && Number.isFinite(Number(row.unexplainedGap)) && Number(row.unexplainedGap) !== 0)
     .map((row) => ({
@@ -117,18 +155,15 @@ export default function OwnerSummary({
   const betweenTotal = betweenSummary && betweenSummary.pricedItems > 0 ? Number(betweenSummary.gapMoney) || 0 : betweenRows.length === 0 && between ? 0 : null;
   const gaps = useFallback ? betweenRows.slice(0, 5) : eventGaps;
   const shownTotal = useFallback ? betweenTotal : gapTotal;
-  const signedMoney = (v: number | null) => {
-    if (v === null || !Number.isFinite(v)) return "—";
-    const rounded = Math.round(v);
-    return (rounded > 0 ? "+" : "") + rounded.toLocaleString("mn-MN") + " ₮";
-  };
-  const stats: { label: string; value: string }[] = [
-    { label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
-    { label: "Өртөг (түүхий эд)", value: show ? money(cogs) : "—" },
-    { label: "Нийт ашиг", value: show ? money(ladder.gross_profit) : "—" },
-    { label: "Нийт ашгийн хувь", value: show && hasRevenue ? String(ladder.gross_margin || "—") : "—" },
-    { label: "Цэвэр ашиг", value: show ? money(ladder.net_profit) : "—" },
-    { label: "Цэвэр ашгийн хувь", value: show && hasRevenue ? String(ladder.net_margin || "—") : "—" },
+
+  const stats: { label: string; value: string; sub?: string | null; muted?: boolean; key: string }[] = [
+    { key: "revenue", label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
+    { key: "cogs", label: "Өртөг (түүхий эд)", value: show ? money(cogs) : "—", sub: cogsBreakdown },
+    { key: "gross", label: "Нийт ашиг", value: show ? money(ladder.gross_profit) : "—" },
+    { key: "gross_margin", label: "Нийт ашгийн хувь", value: show && hasRevenue ? String(ladder.gross_margin || "—") : "—" },
+    { key: "opex", label: "Үйл ажиллагааны зардал", value: opexDisplay, muted: show && opexValue === 0 },
+    { key: "net", label: "Цэвэр ашиг", value: show ? money(ladder.net_profit) : "—" },
+    { key: "net_margin", label: "Цэвэр ашгийн хувь", value: show && hasRevenue ? String(ladder.net_margin || "—") : "—" },
   ];
 
   return (
@@ -165,7 +200,7 @@ export default function OwnerSummary({
           </button>
         </div>
 
-             {loading ? (
+        {loading ? (
           <div className="space-y-3" aria-busy="true">
             <div className="flex items-center justify-center gap-2.5 py-2 text-sm font-bold text-zinc-300">
               <span className="h-4 w-4 rounded-full border-2 border-zinc-600 border-t-white animate-spin" />
@@ -173,7 +208,7 @@ export default function OwnerSummary({
             </div>
             <div className="grid grid-cols-2 gap-2 animate-pulse">
               {stats.map((s, i) => (
-                <div key={s.label} className={"min-w-0 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 " + (i === 0 ? "col-span-2" : "")}>
+                <div key={s.key} className={"min-w-0 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 " + (i === 0 ? "col-span-2" : "")}>
                   <p className="text-xs text-zinc-500 font-bold">{s.label}</p>
                   <div className={(i === 0 ? "h-7 w-36" : "h-5 w-24") + " bg-zinc-800 rounded-lg mt-2"} />
                 </div>
@@ -192,12 +227,48 @@ export default function OwnerSummary({
           <>
             <div className="grid grid-cols-2 gap-2">
               {stats.map((s, i) => (
-                <div key={s.label} className={"min-w-0 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 " + (i === 0 ? "col-span-2" : "")}>
+                <div key={s.key} className={"min-w-0 bg-zinc-900 border border-zinc-800 rounded-2xl p-2.5 sm:p-3 " + (i === 0 ? "col-span-2" : "")}>
                   <p className="text-xs text-zinc-400 font-bold">{s.label}</p>
-                  <p className={(i === 0 ? "text-xl sm:text-2xl" : "text-base sm:text-lg") + " font-black text-white mt-0.5 tabular-nums break-words"}>{s.value}</p>
+                  <p className={(i === 0 ? "text-xl sm:text-2xl" : "text-base sm:text-lg") + " font-black mt-0.5 tabular-nums break-words " + (s.muted ? "text-zinc-500" : "text-white")}>
+                    {s.value}
+                  </p>
+                  {s.sub && <p className="text-[11px] text-zinc-500 mt-1 leading-snug break-words">{s.sub}</p>}
+                  {s.key === "cogs" && show && unmatchedNames.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowUnmatched((v) => !v)}
+                      className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-amber-950/70 border border-amber-800/70 px-2 py-0.5 text-[11px] font-bold text-amber-200 hover:bg-amber-900/60 cursor-pointer"
+                    >
+                      <span>{unmatchedNames.length} бүтээгдэхүүн жоргүй</span>
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
+
+            {show && showUnmatched && unmatchedNames.length > 0 && (
+              <div className="bg-amber-950/25 border border-amber-900/60 rounded-2xl p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-amber-200">Жоргүй бүтээгдэхүүнүүд ({unmatchedNames.length})</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowUnmatched(false)}
+                    className="text-[11px] font-bold text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    Нуух
+                  </button>
+                </div>
+                <p className="text-[11px] text-zinc-400">Эдгээр бүтээгдэхүүнд жор бүртгэгдээгүй тул онолын өртөгт ороогүй.</p>
+                <div className="divide-y divide-zinc-800/80">
+                  {unmatchedPage.pageItems.map((name, idx) => (
+                    <div key={name + idx} className="py-1.5 text-xs text-zinc-200 break-words">
+                      {(unmatchedPage.page - 1) * 6 + idx + 1}. {name}
+                    </div>
+                  ))}
+                </div>
+                <Pagination page={unmatchedPage.page} totalPages={unmatchedPage.totalPages} total={unmatchedNames.length} unit="цэс" onPage={unmatchedPage.setPage} />
+              </div>
+            )}
 
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-3 space-y-2">
               <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
@@ -205,7 +276,9 @@ export default function OwnerSummary({
                   Тайлбаргүй зөрүү
                   {useFallback && gaps.length > 0 && <span className="ml-1 text-xs font-normal text-zinc-500">(эхний ба сүүлийн тооллогоор)</span>}
                 </p>
-                <p className="text-sm font-black text-amber-200 tabular-nums">{show ? (useFallback ? (betweenLoading ? "…" : signedMoney(shownTotal)) : money(shownTotal)) : "—"}</p>
+                <p className="text-sm font-black text-amber-200 tabular-nums">
+                  {show ? (useFallback && betweenLoading ? "…" : gapSignLabel(shownTotal)) : "—"}
+                </p>
               </div>
               {!show ? (
                 <p className="text-xs text-zinc-500">—</p>
@@ -220,12 +293,7 @@ export default function OwnerSummary({
                       {i + 1}. {g.name}
                     </span>
                     <span className="shrink-0 ml-auto text-zinc-300 tabular-nums">
-                      {useFallback
-                        ? (Math.round(g.qty * 100) / 100 > 0 ? "+" : "") + (Math.round(g.qty * 100) / 100).toLocaleString() + (g.unit ? " " + g.unit : "")
-                        : g.qty
-                          ? Math.round(g.qty * 100) / 100 + (g.unit ? " " + g.unit : "")
-                          : "—"}{" "}
-                      · {useFallback ? signedMoney(g.money) : money(g.money)}
+                      {gapQtyLabel(g.qty, g.unit)} · {gapSignLabel(g.money)}
                     </span>
                   </div>
                 ))

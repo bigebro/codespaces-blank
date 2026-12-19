@@ -670,7 +670,7 @@ const Z_REPORT_PROMPT = [
   '- "cut_off": true if part of the item list or the total is cut off or hidden.',
   '- "has_item_lines": true only if the report lists sales per product (name + quantity). False if it shows only totals.',
   '- "lines": one entry per printed product line: "name" (exact printed name), "qty" (quantity sold), "unit_price" (the printed price per unit, often a column named "Үнэ" or "Price", or null), "amount" (the line\'s total sales for that product, often a column named "Нийт борлуулалт", "Дүн", "Total" or "Amount", usually close to qty × unit_price, or null). Never take unit_price or amount from a discount, tax, refund or other column that is 0 or empty for most lines; if you cannot tell which column is the line total, use null instead of 0.',
-  '- "report_total": the printed grand total sales amount (number) or null if not visible.',
+  '- "report_total": the printed grand total sales amount (often labeled "Нийт дүн", "Нийт борлуулалт", "Нийт", "Grand Total", or "Total") as a plain number, or null if not visible.',
   '- "item_count_total": the printed total number of items sold, or null if not printed.',
   "Numbers must be plain numbers without separators or currency signs. Do not include tax, discount, payment-method or subtotal rows as product lines.",
 ].join("\n");
