@@ -110,7 +110,23 @@ export default function OwnerSummary({
   const gapTotal = gapRows.length === 0 ? 0 : pricedGaps.length ? pricedGaps.reduce((sum, row) => sum + Number(row.money), 0) : null;
 
   // unexplained_gaps хоосон бол BetweenCounts-тай ижил /api/inventory/between-counts-аас эхний ба сүүлийн тооллогын зөрүүг уншина (зөвхөн унших).
-  const useFallback = show && gapRows.length === 0;
+  // Баталгаажсан тооллоготой бараа байвал «Шаталсан Тайлан»-тай ижил эх сурвалж: grades (Verified) + total_unexplained_waste.
+  const verifiedCount = Number(ladder.verified_count || 0);
+  const gradeRows: any[] = Array.isArray(liveAnalytics?.grades) ? liveAnalytics.grades : [];
+  const useVerifiedGrades = show && verifiedCount > 0 && gradeRows.some((g) => g?.status === "Verified" && g?.unexplained_money !== undefined);
+  const verifiedGapRows = gradeRows
+    .filter((g) => g?.status === "Verified" && g?.unexplained_money !== null && g?.unexplained_money !== undefined && Number(g.unexplained_money) !== 0)
+    .map((g) => ({
+      name: String(g.name || "").trim() || "—",
+      unit: String(g.unit || ""),
+      qty: Number(g.unexplained_qty) || 0,
+      money: Number(g.unexplained_money) || 0,
+    }))
+    .sort((a, b) => Math.abs(b.money) - Math.abs(a.money));
+  const verifiedGapTotal = Number(liveAnalytics?.total_unexplained_waste) || 0;
+
+  // Баталгаажсан бараа байхгүй, unexplained_gaps хоосон бол BetweenCounts-аас эхний ба сүүлийн тооллогын зөрүүг уншина (зөвхөн унших).
+  const useFallback = show && !useVerifiedGrades && gapRows.length === 0;
   const [between, setBetween] = useState<{ rows: BetweenRow[]; summary: BetweenSummary | null } | null>(null);
   const [betweenLoading, setBetweenLoading] = useState(false);
   useEffect(() => {
@@ -153,8 +169,9 @@ export default function OwnerSummary({
     .sort((a, b) => Math.abs(b.money || 0) - Math.abs(a.money || 0));
   const betweenSummary = between?.summary || null;
   const betweenTotal = betweenSummary && betweenSummary.pricedItems > 0 ? Number(betweenSummary.gapMoney) || 0 : betweenRows.length === 0 && between ? 0 : null;
-  const gaps = useFallback ? betweenRows.slice(0, 5) : eventGaps;
-  const shownTotal = useFallback ? betweenTotal : gapTotal;
+  const gaps = useVerifiedGrades ? verifiedGapRows : useFallback ? betweenRows : eventGaps;
+  const shownTotal = useVerifiedGrades ? verifiedGapTotal : useFallback ? betweenTotal : gapTotal;
+  const gapPager = usePagination(gaps, 5);
 
   const stats: { label: string; value: string; sub?: string | null; muted?: boolean; key: string }[] = [
     { key: "revenue", label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
@@ -274,6 +291,7 @@ export default function OwnerSummary({
               <div className="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
                 <p className="text-sm font-black text-white">
                   Тайлбаргүй зөрүү
+                  {useVerifiedGrades && <span className="ml-1 text-xs font-normal text-zinc-500">(зөвхөн баталгаажсан {verifiedCount} бараагаар)</span>}
                   {useFallback && gaps.length > 0 && <span className="ml-1 text-xs font-normal text-zinc-500">(эхний ба сүүлийн тооллогоор)</span>}
                 </p>
                 <p className="text-sm font-black text-amber-200 tabular-nums">
@@ -287,16 +305,19 @@ export default function OwnerSummary({
               ) : gaps.length === 0 ? (
                 <p className="text-xs text-zinc-400">Энэ хугацаанд тайлбаргүй зөрүү алга.</p>
               ) : (
-                gaps.map((g, i) => (
-                  <div key={g.name + g.unit} className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-sm border-t border-zinc-800 pt-1.5">
-                    <span className="min-w-0 break-words text-zinc-200">
-                      {i + 1}. {g.name}
-                    </span>
-                    <span className="shrink-0 ml-auto text-zinc-300 tabular-nums">
-                      {gapQtyLabel(g.qty, g.unit)} · {gapSignLabel(g.money)}
-                    </span>
-                  </div>
-                ))
+                <>
+                  {gapPager.pageItems.map((g, i) => (
+                    <div key={g.name + g.unit} className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-sm border-t border-zinc-800 pt-1.5">
+                      <span className="min-w-0 break-words text-zinc-200">
+                        {(gapPager.page - 1) * 5 + i + 1}. {g.name}
+                      </span>
+                      <span className="shrink-0 ml-auto text-zinc-300 tabular-nums">
+                        {gapQtyLabel(g.qty, g.unit)} · {gapSignLabel(g.money)}
+                      </span>
+                    </div>
+                  ))}
+                  <Pagination page={gapPager.page} totalPages={gapPager.totalPages} total={gaps.length} unit="бараа" onPage={gapPager.setPage} />
+                </>
               )}
             </div>
           </>

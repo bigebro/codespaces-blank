@@ -899,6 +899,8 @@ for (const key in master) {
     grade.waste_other = waste.other;
     grade.unit_price = weightedForMoney;
     grade.price = weightedForMoney;
+    grade.unexplained_qty = null;
+    grade.unexplained_money = null;
     grades.push(grade);
 
     if (grade.status === "Missing") {
@@ -951,7 +953,12 @@ for (const key in master) {
       : (loggedEvents[m.name] || { spoilage: 0, spill: 0, testing: 0, staff_meal: 0, other: 0, notes: [] });
     const unexplainedGap = Math.max(0, rawGap - itemLogs.spoilage - (itemLogs.spill || 0) - itemLogs.testing - itemLogs.staff_meal - itemLogs.other);
     const unexplainedImpact = Math.round(unexplainedGap * m.unit_price) || 0;
-    if (grade.status === "Verified") totalUnexplainedWaste += unexplainedImpact;
+    if (grade.status === "Verified") {
+      totalUnexplainedWaste += unexplainedImpact;
+      // Товч тайлан «Шаталсан Тайлан»-тай яг ижил нийлбэр харуулахын тулд мөр бүрийн хувь нэмрийг хадгална.
+      grade.unexplained_qty = Math.round(unexplainedGap * 100) / 100;
+      grade.unexplained_money = unexplainedImpact;
+    }
     totalLoggedSpoilage += Math.round(itemLogs.spoilage * m.unit_price) || 0;
     totalLoggedSpill += Math.round((itemLogs.spill || 0) * m.unit_price) || 0;
     totalLoggedTesting += Math.round(itemLogs.testing * m.unit_price) || 0;
