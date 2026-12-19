@@ -1682,13 +1682,18 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       }
 
       if (overwriteAudit) {
-        await supabase
-          .from("inventory_logs")
-          .delete()
-          .eq("client_id", activeClient)
-          .eq("type", "count")
-          .gte("date", ubDayStartIso(auditDate))
-          .lte("date", ubDayEndIso(auditDate));
+        // Зөвхөн энэ импортод орсон түүхий эдийн тооллогыг дарж бичнэ: ingredient_id null Kiosk мөр болон бусад бараа хөндөгдөхгүй.
+        const importedIds = [...new Set(countsToInsert.map((r) => r.ingredient_id).filter(Boolean))];
+        if (importedIds.length > 0) {
+          await supabase
+            .from("inventory_logs")
+            .delete()
+            .eq("client_id", activeClient)
+            .eq("type", "count")
+            .gte("date", ubDayStartIso(auditDate))
+            .lte("date", ubDayEndIso(auditDate))
+            .in("ingredient_id", importedIds);
+        }
       }
 
       if (countsToInsert.length > 0) {

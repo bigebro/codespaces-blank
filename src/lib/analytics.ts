@@ -106,7 +106,12 @@ export function selectCountBounds(history: CountSnap[], startDay: string, endDay
   // Хугацааны хоёр захын тооллого бүрэн биш үед [startDay, endDay] дотор >= 2 тооллоготой бол эхний → сүүлийн тооллогоор хэмжинэ.
   const insidePeriod = counts.filter((row) => day(row.date) >= startDay && day(row.date) <= endDay);
   if (insidePeriod.length >= 2) {
-    return { mode: "span" as const, start: insidePeriod[0], end: insidePeriod[insidePeriod.length - 1] };
+    const first = insidePeriod[0];
+    const last = insidePeriod[insidePeriod.length - 1];
+    // Нэг өдрийн ойролцоо давтан тооллогоор (12 цагаас бага, ижил өдөр) span үүсгэхгүй.
+    if (at(last.date) - at(first.date) >= 12 * 3600 * 1000 || day(first.date) !== day(last.date)) {
+      return { mode: "span" as const, start: first, end: last };
+    }
   }
 
   if (startPool.length === 0) {

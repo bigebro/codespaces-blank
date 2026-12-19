@@ -97,7 +97,14 @@ export function firstToLastCounts<T extends { date: string; created_at?: string 
     .filter((row) => row && Number.isFinite(time(row.date)))
     .sort((a, b) => time(b.date) - time(a.date) || (time(b.created_at) || 0) - (time(a.created_at) || 0));
   if (sorted.length < 2) return { start: null, end: sorted[0] || null, available: sorted.length ? 1 : 0 };
-  return { start: sorted[sorted.length - 1], end: sorted[0], available: 2 };
+  const first = sorted[sorted.length - 1];
+  const last = sorted[0];
+  // Нэг өдрийн ойролцоо давтан тооллогоор (12 цагаас бага, ижил УБ өдөр) хос үүсгэхгүй: хоёр дахь тооллого хүлээж буй гэж үзнэ.
+  const ubDayOf = (date: string) => new Date(time(date) + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  if (!(time(last.date) - time(first.date) >= 12 * 3600 * 1000 || ubDayOf(first.date) !== ubDayOf(last.date))) {
+    return { start: null, end: last, available: 1 };
+  }
+  return { start: first, end: last, available: 2 };
 }
 
 export function lastTwoCounts<T extends { date: string; created_at?: string | null }>(rows: T[]) {
