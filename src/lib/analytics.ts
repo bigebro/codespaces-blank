@@ -1356,17 +1356,25 @@ for (const key in master) {
     return !hasRecipe; // Жоргүй (Орц угсрах товчтой) цэсүүдийг тоолно!
   }).length;
 
-  const unmatchedSalesNames = Array.from(new Set(
-    (rawSales || [])
-      .filter((s: any) => (parseInt(s.quantity_sold) || 0) > 0)
-      .filter((s: any) => {
-        const cleanPos = cleanString(s.product_name).toLowerCase();
-        return !Object.keys(allRecipesMap).some(
-          (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(s.product_name, rName) >= 0.80
-        );
-      })
-            .map((s: any) => cleanString(s.product_name))
-  ));
+  // Том/жижиг үсгийн ялгаатай ижил нэрийг (ж.нь "Ginger lemon Tea" / "Ginger Lemon Tea") нэг мөр болгоно.
+  const unmatchedByKey = new Map<string, string>();
+  const unmatchedRevenueByKey = new Map<string, number>();
+  for (const sale of rawSales || []) {
+    if (!((parseInt(sale.quantity_sold) || 0) > 0)) continue;
+    const cleanPos = cleanString(sale.product_name).toLowerCase();
+    const hasRecipe = Object.keys(allRecipesMap).some(
+      (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(sale.product_name, rName) >= 0.80
+    );
+    if (hasRecipe || !cleanPos) continue;
+    if (!unmatchedByKey.has(cleanPos)) unmatchedByKey.set(cleanPos, cleanString(sale.product_name));
+    unmatchedRevenueByKey.set(cleanPos, (unmatchedRevenueByKey.get(cleanPos) || 0) + (parseFloat(sale.total_revenue) || 0));
+  }
+  // Тогтвортой эрэмбэ: орлогоор буурахаар, тэнцвэл нэрээр (ижил огноотой мөрүүдийн санамсаргүй дарааллаас хамаарахгүй).
+  const unmatchedSalesNames = Array.from(unmatchedByKey.entries())
+    .sort(([keyA, nameA], [keyB, nameB]) =>
+      (unmatchedRevenueByKey.get(keyB) || 0) - (unmatchedRevenueByKey.get(keyA) || 0) || nameA.localeCompare(nameB),
+    )
+    .map(([, name]) => name);
   const unmatchedSalesCount = unmatchedSalesNames.length;
   // Жоргүй зарагдсан POS мөрүүдийн орлого ба нийт орлогод эзлэх хувь (unmatchedSalesNames-тэй ижил шалгуур).
   const unmatchedSalesRevenue = Math.round(

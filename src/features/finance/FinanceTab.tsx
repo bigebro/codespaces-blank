@@ -158,6 +158,10 @@ export default function FinanceTab({
   const marginQ = marginSearch.toLowerCase().trim();
   const filteredMarginsAll = (liveAnalytics?.margin_guard_alerts || []).filter((item: any) => String(item.product_name || "").toLowerCase().includes(marginQ));
   const marginPager = usePagination(filteredMarginsAll, FINANCE_CARD_PAGE, marginQ);
+  const unmatchedNames: string[] = Array.isArray(liveAnalytics?.financial_ladder?.unmatched_sales_names)
+    ? liveAnalytics.financial_ladder.unmatched_sales_names
+    : [];
+  const unmatchedPager = usePagination(unmatchedNames, 10, startDate + "|" + endDate);
   const [customMarginPrices, setCustomMarginPrices] = useState<
     Record<string, number>
   >({});
@@ -638,10 +642,13 @@ export default function FinanceTab({
                 цэс жоргүй (технологийн картгүй) байна. Хуурамч 100% ашиг
                 харуулахаас сэргийлж өртөг ба ашгийн тооцоог түр түгжив.
               </p>
-             {(liveAnalytics.financial_ladder.unmatched_sales_names || []).length > 0 && (
-                <p className="text-xs text-zinc-400 mt-1">
-                  Жоргүй: {liveAnalytics.financial_ladder.unmatched_sales_names.slice(0, 10).join(", ")}
-                </p>
+             {unmatchedNames.length > 0 && (
+                <div className="mt-1 space-y-1">
+                  <p className="text-xs text-zinc-400">
+                    Жоргүй: {unmatchedPager.pageItems.join(", ")}
+                  </p>
+                  <Pagination page={unmatchedPager.page} totalPages={unmatchedPager.totalPages} total={unmatchedNames.length} onPage={unmatchedPager.setPage} unit="цэс" />
+                </div>
               )}
             </div>
             <button
