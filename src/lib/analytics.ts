@@ -356,6 +356,7 @@ export async function getAnalyticsData(
     { data: rawAfterLogs },
     { data: rawAfterSales },
     { data: phase4Shifts },
+    { data: rawFirstSale },
   ] = await Promise.all([
     // OPTIMIZATION: Select only needed columns to prevent Vercel Out-Of-Memory (OOM) errors
     supabaseAdmin.from("ingredients").select("id, name, unit, unit_price, current_stock, is_critical, is_suspicious_promoted, promoted_until, last_counted_at, par_level, lead_time_days, days_of_supply").eq("client_id", clientId.trim()),
@@ -427,6 +428,7 @@ export async function getAnalyticsData(
       .gte("start_time", new Date(new Date(finalEndDate).getTime() - 90 * 86400000).toISOString())
       .order("start_time", { ascending: false })
       .limit(400),
+    supabaseAdmin.from("sales_logs").select("date").eq("client_id", clientId.trim()).order("date", { ascending: true }).limit(1),
   ]);
 
   if (!rawIngredients || !rawRecipes || !rawInventoryLogs || !rawSales) {
@@ -479,7 +481,11 @@ export async function getAnalyticsData(
     salesDays.add(d);
   }
   const opexEndDay = lastSalesDay && lastSalesDay >= startDay ? lastSalesDay : endDay;
-  const costScale = rangeCostMultiplier(startDay, opexEndDay);
+  // Дунд сард нэгдсэн кафе: үйл ажиллагааны зардлын эхлэлийг клиентийн хамгийн анхны борлуулалтын өдрөөр хязгаарлана.
+  const earliestClientSaleDay: string | null = rawFirstSale?.[0]?.date ? ubDay(rawFirstSale[0].date) : firstSalesDay;
+  const opexStartDay =
+    earliestClientSaleDay && earliestClientSaleDay > startDay && earliestClientSaleDay <= opexEndDay ? earliestClientSaleDay : startDay;
+  const costScale = rangeCostMultiplier(opexStartDay, opexEndDay);
   const fixedOpexBase = (rawFixedOpex || []).reduce((sum: number, fo: any) => sum + (parseFloat(fo.monthly_cost) || 0), 0);
   const fixedOpexScaled = Math.round(fixedOpexBase * costScale.multiplier);
   dynamicOpexTotal += fixedOpexScaled;
