@@ -49,14 +49,24 @@ export default function CycleCount({
   dailyCount,
   totalCount,
   onModeChange,
+  totalItems,
+  drinksItems = [],
+  drinksDue = false,
+  drinksOldestDays = null,
 }: {
   items: CycleItem[];
   title: string;
   /** Ээлж хаах тооллого: «Өнөөдрийн 20%» / «Бүх бараа» сонголт. */
-  countMode?: "daily" | "all";
+  countMode?: "daily" | "drinks" | "all";
   dailyCount?: number;
   totalCount?: number;
-  onModeChange?: (mode: "daily" | "all") => void;
+  onModeChange?: (mode: "daily" | "drinks" | "all") => void;
+  /** Бүх бараа: хадгалах хүрээг тодорхойлно. */
+  totalItems?: CycleItem[];
+  /** Шилэн/лаазтай ундааны бүлэг (7 хоногт нэг удаа). */
+  drinksItems?: CycleItem[];
+  drinksDue?: boolean;
+  drinksOldestDays?: number | null;
   openerName?: string;
   showNight?: boolean;
   allowCancel?: boolean;
@@ -76,6 +86,12 @@ export default function CycleCount({
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
 
+  // Хадгалах хүрээ: бүх таб дээр оруулсан утга (зөвхөн оруулсан нь). Тоолоогүй бараа орохгүй.
+  const scopeItems = (() => {
+    const map = new Map<string, CycleItem>();
+    for (const row of [...items, ...(totalItems || []), ...drinksItems]) if (!map.has(row.id)) map.set(row.id, row);
+    return [...map.values()];
+  })();
   const nightPages = usePagination(items, 10, items.length);
   // Жагсаалт солигдоход (20% / Бүх бараа) аль хэдийн тоолсон барааг алгасаж, оруулсан утгыг хадгална.
   const prevItemsRef = useRef(items);
@@ -148,7 +164,7 @@ export default function CycleCount({
     if (!takeSaveLock(savingRef)) return;
     setSaving(true);
     Promise.resolve(onDone({
-      counts: items.filter((row) => nextCounts[row.id] != null && Number.isFinite(Number(nextCounts[row.id]))).map((row) => ({
+      counts: scopeItems.filter((row) => nextCounts[row.id] != null && Number.isFinite(Number(nextCounts[row.id]))).map((row) => ({
         ingredientId: row.id,
         name: row.name,
         unit: row.unit,
@@ -156,8 +172,8 @@ export default function CycleCount({
         countMethod: nextMethods[row.id]?.countMethod,
         countDetail: nextMethods[row.id]?.countDetail,
       })),
-      waste: nextWaste.filter((row) => items.some((item) => item.id === row.ingredientId)),
-      unexplained: nextGaps.filter((row) => items.some((item) => item.id === row.ingredientId)),
+      waste: nextWaste.filter((row) => scopeItems.some((item) => item.id === row.ingredientId)),
+      unexplained: nextGaps.filter((row) => scopeItems.some((item) => item.id === row.ingredientId)),
     })).catch(() => {
       releaseSaveLock(savingRef);
       setSaving(false);
@@ -242,19 +258,42 @@ export default function CycleCount({
   return (
     <div className="flex flex-col gap-3 h-full min-h-0">
       {onModeChange ? (
-        <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80">
-          {(["daily", "all"] as const).map((mode) => (
+        <div className={`grid ${drinksItems.length > 0 ? "grid-cols-3" : "grid-cols-2"} gap-1.5 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80`}>
+          {(drinksItems.length > 0 ? (["daily", "drinks", "all"] as const) : (["daily", "all"] as const)).map((mode) => (
             <button
               key={mode}
               type="button"
               onClick={() => {
                 if (mode !== countMode) onModeChange(mode);
               }}
-              className={`py-2 px-1 rounded-xl text-xs font-bold transition cursor-pointer ${countMode === mode ? "bg-white text-zinc-950 font-black shadow-sm" : "text-zinc-400 hover:text-zinc-200"}`}
+              className={`py-2 px-1 rounded-xl text-xs font-bold transition cursor-pointer flex flex-col items-center justify-center gap-0.5 ${countMode === mode ? "bg-white text-zinc-950 font-black shadow-sm" : "text-zinc-400 hover:text-zinc-200"}`}
             >
-              {mode === "daily" ? `Өнөөдрийн 20% (${dailyCount ?? 0} бараа)` : `Бүх бараа (${totalCount ?? 0} бараа)`}
+              <span>
+                {mode === "daily"
+                  ? `Өнөөдрийн 20% (${dailyCount ?? 0} бараа)`
+                  : mode === "drinks"
+                    ? `Ундаа (${drinksItems.length} бараа)`
+                    : `Бүх бараа (${totalCount ?? 0} бараа)`}
+              </span>
+              {mode === "drinks" && drinksDue ? (
+                <span className={`text-[10px] font-bold px-1.5 rounded ${countMode === mode ? "bg-zinc-200 text-zinc-700" : "bg-zinc-800 text-zinc-300"}`}>Тоолох болсон</span>
+              ) : null}
             </button>
           ))}
+        </div>
+      ) : null}
+      {onModeChange && drinksDue && countMode === "daily" && drinksItems.length > 0 ? (
+        <div className="flex items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2">
+          <p className="text-xs text-zinc-300">
+            {drinksOldestDays !== null ? `Ундаа тоолоод ${drinksOldestDays} хоног боллоо` : "Ундаа хараахан тоологдоогүй байна"}
+          </p>
+          <button
+            type="button"
+            onClick={() => onModeChange("drinks")}
+            className="shrink-0 text-xs font-black bg-white text-zinc-950 px-3 py-1.5 rounded-lg cursor-pointer"
+          >
+            Ундаа тоолох
+          </button>
         </div>
       ) : null}
       <div className="flex items-center justify-between gap-3">

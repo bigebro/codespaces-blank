@@ -4,6 +4,7 @@ import { countStreak, gapRecountRemaining, newestCount, sumBetween, type CycleIt
 import { movedSinceLastCount, recipeUsageEvents } from "@/lib/betweenCounts";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
+import { partitionBottledDrinks } from "@/lib/countGroups";
 
 type CountRow = {
   id: string;
@@ -226,7 +227,9 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     return vals.length ? Math.max(...vals) : null;
   };
   const activeRows = ingredients.filter((row) => row.id && row.name);
-  const dailyOrder = [...activeRows].sort((a, b) => {
+  // Шилэн/лаазтай ундаа тусдаа «Ундаа» бүлэгт: өдрийн 20% зөвхөн бусад бараанаас сонгогдоно.
+  const { drinks: drinkRows, others: regularRows } = partitionBottledDrinks(activeRows);
+  const dailyOrder = [...regularRows].sort((a, b) => {
     const la = lastSeen(a);
     const lb = lastSeen(b);
     if (la == null && lb != null) return -1;
@@ -234,7 +237,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     if (la != null && lb != null && la !== lb) return la - lb;
     return String(a.name).localeCompare(String(b.name)) || String(a.id).localeCompare(String(b.id));
   });
-  const dailySize = Math.min(dailyOrder.length, Math.max(3, Math.ceil(dailyOrder.length * 0.2)));
+  const dailySize = Math.min(dailyOrder.length, Math.min(5, Math.max(3, Math.ceil(dailyOrder.length * 0.2))));
   // Эзний сонгосон «Гол бараа» ээлж хаах бүрд заавал тоологдоно: 20%-д багтааж, хэтэрвэл бүгдийг нь үлдээнэ.
   const keyRows = dailyOrder.filter((row) => row.is_critical);
   const dailyRows = [...keyRows, ...dailyOrder.filter((row) => !row.is_critical).slice(0, Math.max(0, dailySize - keyRows.length))];
@@ -407,13 +410,25 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     ? []
     : openingIds.map((id) => toItem(id, lastCloseRows.find((row) => row.ingredient_id === id))).filter((row): row is CycleItem => Boolean(row));
 
-  const allItems = dailyOrder
+  const allItems = [...activeRows].sort((a, b) => String(a.name).localeCompare(String(b.name)) || String(a.id).localeCompare(String(b.id)))
     .map((row) => toItem(row.id))
     .filter((row): row is CycleItem => Boolean(row))
     .sort((a, b) => Number(Boolean(b.isKey)) - Number(Boolean(a.isKey)));
 
+  const drinksItems = drinkRows
+    .map((row) => toItem(row.id))
+    .filter((row): row is CycleItem => Boolean(row));
+  const drinkSeen = drinkRows.map((row) => lastSeen(row));
+  const anyDrinkNever = drinkSeen.some((seen) => seen == null);
+  const drinksOldestMs = anyDrinkNever || drinkSeen.length === 0 ? null : Math.min(...(drinkSeen as number[]));
+  const drinksOldestDays = drinksOldestMs == null ? null : Math.floor((now.getTime() - drinksOldestMs) / 86_400_000);
+  const drinksDue = drinksItems.length > 0 && (anyDrinkNever || (drinksOldestDays ?? 0) >= 7);
+
   return {
     streak,
+    drinksItems,
+    drinksDue,
+    drinksOldestDays,
     allItems,
     dailyCount: closeItems.filter((item) => pickedSet.has(item.id)).length,
     closeItems: closeItems.filter((item) => pickedSet.has(item.id)),

@@ -16,7 +16,7 @@ const PIECE_UNITS = new Set([
 
 /** Шилэн/лаазтай ундааны нэр (бренд, ерөнхий нэр). Жорны сироп, цай, аяга орохгүй. */
 const BOTTLED_DRINK_RE =
-  /(?:bonaqu[ae]|бонак(?:уа|ва)?|fanta|фанта|cola|кола|coca|кока|pepsi|пепси|sprite|спрайт|7\s*-?up|seven\s*up|mirinda|миринда|schweppes|швеппс|red\s*bull|ред\s*булл|calpis|калпис|tonic|тоник|soft\s*drink|ундаа|tymbark|тимбарк)/i;
+  /(?:bonaqu[ae]|бонак(?:уа|ва)?|fanta|фанта|cola|кола|coca|кока|pepsi|пепси|sprite|спрайт|7\s*-?up|seven\s*up|mirinda|миринда|schweppes|швеппс|red\s*bull|ред\s*булл|calpis|калпис|tonic|тоник|soft\s*drink|ундаа|tymbark|тимбарк|yummy|ямми|экос|ekos|fuze|фьюз)/i;
 
 export const BOTTLED_DRINK_GROUP_MN = "Ундаа";
 export const BOTTLED_DRINK_GROUP_EN = "Drinks";

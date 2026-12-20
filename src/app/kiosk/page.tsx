@@ -1165,7 +1165,10 @@ function KioskPage() {
   const [phase4Home, setPhase4Home] = useState<any>(null);
   const [closeItems, setCloseItems] = useState<CycleItem[]>([]);
   const [closeAllItems, setCloseAllItems] = useState<CycleItem[]>([]);
-  const [closeCountMode, setCloseCountMode] = useState<"daily" | "all">("daily");
+  const [closeCountMode, setCloseCountMode] = useState<"daily" | "drinks" | "all">("daily");
+  const [closeDrinksItems, setCloseDrinksItems] = useState<CycleItem[]>([]);
+  const [closeDrinksDue, setCloseDrinksDue] = useState(false);
+  const [closeDrinksOldestDays, setCloseDrinksOldestDays] = useState<number | null>(null);
   const [openingItems, setOpeningItems] = useState<CycleItem[]>([]);
   const [cycleResult, setCycleResult] = useState<CycleResult | null>(null);
   const [noteText, setNoteText] = useState<string | null>(null);
@@ -2193,13 +2196,17 @@ const initKioskContext = async () => {
     try {
       const plan = await kioskOps("cycle.plan", { activeShiftId: activeShift?.id || null });
       const items = plan.closeItems || [];
-      if (items.length === 0) {
+      const planDrinks: CycleItem[] = Array.isArray(plan.drinksItems) ? plan.drinksItems : [];
+      if (items.length === 0 && planDrinks.length === 0) {
         setMsg("Тоолох бараа алга.");
         return;
       }
       setCloseItems(items);
       setCloseAllItems(Array.isArray(plan.allItems) && plan.allItems.length ? plan.allItems : items);
-      setCloseCountMode("daily");
+      setCloseDrinksItems(planDrinks);
+      setCloseDrinksDue(plan.drinksDue === true);
+      setCloseDrinksOldestDays(typeof plan.drinksOldestDays === "number" ? plan.drinksOldestDays : null);
+      setCloseCountMode(items.length === 0 ? "drinks" : "daily");
       setCycleResult(null);
       setCountStreak(Number(plan.streak) || 0);
       setCounts({});
@@ -5166,11 +5173,15 @@ const handleCloseShift = async (skipRead = false) => {
           <div className="w-full h-full bg-zinc-900 p-4 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
             {!cycleResult ? (
               <CycleCount
-                items={closeCountMode === "all" ? closeAllItems : closeItems}
-                countMode={closeAllItems.length > closeItems.length ? closeCountMode : undefined}
+                items={closeCountMode === "all" ? closeAllItems : closeCountMode === "drinks" ? closeDrinksItems : closeItems}
+                countMode={closeAllItems.length > closeItems.length || closeDrinksItems.length > 0 ? closeCountMode : undefined}
                 dailyCount={closeItems.length}
                 totalCount={closeAllItems.length}
-                onModeChange={closeAllItems.length > closeItems.length ? setCloseCountMode : undefined}
+                totalItems={closeAllItems}
+                drinksItems={closeDrinksItems}
+                drinksDue={closeDrinksDue}
+                drinksOldestDays={closeDrinksOldestDays}
+                onModeChange={closeAllItems.length > closeItems.length || closeDrinksItems.length > 0 ? setCloseCountMode : undefined}
                 title="Ээлж хаах тооллого"
                 onCancel={() => setStep("menu")}
                 onDone={(result) => setCycleResult(result)}
