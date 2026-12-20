@@ -19,6 +19,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import SearchableSelect from "@/components/shared/SearchableSelect";
 import {
+  autoCategorizeProduct,
   sanitizeName,
   transliterate,
   getSimilarity,
@@ -93,19 +94,19 @@ export default function ProductsPanel({
   const [isAddingProdRow, setIsAddingProdRow] = useState(false);
   const [newProdDraft, setNewProdDraft] = useState({
     name: "",
-    category: "COFFEE",
+    category: "HOT_BEVERAGE",
     price: "",
   });
   const [editingProdId, setEditingProdId] = useState<string | null>(null);
   const [editingProdDraft, setEditingProdDraft] = useState({
     name: "",
-    category: "COFFEE",
+    category: "HOT_BEVERAGE",
     price: "",
   });
   const [showAddProdModal, setShowAddProdModal] = useState(false);
   const [newProdForm, setNewProdForm] = useState({
     name: "",
-    category: "COFFEE",
+    category: "HOT_BEVERAGE",
     price: "",
   });
 
@@ -145,7 +146,7 @@ export default function ProductsPanel({
         className={`px-2.5 py-1 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 shadow-sm ${found.color}`}
       >
         <span>{found.icon}</span>
-        <span>{found.name.replace(/^[^\s]+\s/, "")}</span>
+        <span>{found.name}</span>
       </span>
     );
   };
@@ -354,7 +355,10 @@ export default function ProductsPanel({
         {
           client_id: activeClient,
           name: newProdDraft.name.trim(),
-          category: newProdDraft.category || "General",
+          category:
+            newProdDraft.category ||
+            autoCategorizeProduct(newProdDraft.name) ||
+            "HOT_BEVERAGE",
           selling_price: parseFloat(newProdDraft.price) || 0,
         },
       ])
@@ -363,14 +367,17 @@ export default function ProductsPanel({
 
     if (data) setProductsList((prev: any[]) => [data, ...prev]);
     setIsAddingProdRow(false);
-    setNewProdDraft({ name: "", category: "COFFEE", price: "" });
+    setNewProdDraft({ name: "", category: "HOT_BEVERAGE", price: "" });
   };
 
   const handleSaveEditedProd = async (prod: any) => {
     const oldName = prod.name;
     const newName = editingProdDraft.name.trim() || prod.name;
     const newPrice = parseFloat(editingProdDraft.price) || 0;
-    const newCat = editingProdDraft.category || "General";
+    const newCat =
+      editingProdDraft.category ||
+      autoCategorizeProduct(newName) ||
+      "GENERAL";
 
     setProductsList((prev: any[]) =>
       prev.map((p) =>
@@ -627,7 +634,9 @@ export default function ProductsPanel({
                             selectedOldName.toLowerCase().trim(),
                         );
                         const preservedCategory =
-                          existingProd?.category || "General";
+                          existingProd?.category ||
+                          autoCategorizeProduct(posName) ||
+                          "GENERAL";
 
                         // 1. Хуучин бүтээгдэхүүний орцуудыг татаж авах
                         const { data: existingRecipeRows } = await supabase
@@ -745,7 +754,8 @@ export default function ProductsPanel({
                             {
                               client_id: activeClient,
                               name: item.name.trim(),
-                              category: "General",
+                              category:
+                                autoCategorizeProduct(item.name) || "GENERAL",
                               selling_price: item.unitPrice,
                             },
                           ],
@@ -812,7 +822,7 @@ export default function ProductsPanel({
             type="button"
             onClick={() => {
               setIsAddingProdRow(!isAddingProdRow);
-              setNewProdDraft({ name: "", category: "COFFEE", price: "" });
+              setNewProdDraft({ name: "", category: "HOT_BEVERAGE", price: "" });
             }}
             className={`${
               isAddingProdRow
@@ -920,7 +930,10 @@ export default function ProductsPanel({
                             {
                               client_id: activeClient,
                               name: newProdDraft.name.trim(),
-                              category: newProdDraft.category || "General",
+                              category:
+                                newProdDraft.category ||
+                                autoCategorizeProduct(newProdDraft.name) ||
+                                "HOT_BEVERAGE",
                               selling_price:
                                 parseFloat(newProdDraft.price) || 0,
                             },
@@ -931,7 +944,7 @@ export default function ProductsPanel({
                         setIsAddingProdRow(false);
                         setNewProdDraft({
                           name: "",
-                          category: "COFFEE",
+                          category: "HOT_BEVERAGE",
                           price: "",
                         });
                       }}
@@ -1028,7 +1041,9 @@ export default function ProductsPanel({
                               const newPrice =
                                 parseFloat(editingProdDraft.price) || 0;
                               const newCat =
-                                editingProdDraft.category || "General";
+                                editingProdDraft.category ||
+                                autoCategorizeProduct(newName) ||
+                                "GENERAL";
 
                               setProductsList((prev) =>
                                 prev.map((p) =>
@@ -1169,7 +1184,10 @@ export default function ProductsPanel({
                             setEditingProdId(prod.id);
                             setEditingProdDraft({
                               name: prod.name,
-                              category: prod.category || "General",
+                              category:
+                                prod.category ||
+                                autoCategorizeProduct(prod.name) ||
+                                "GENERAL",
                               price: (prod.selling_price || 0).toString(),
                             });
                           }}
@@ -1248,7 +1266,7 @@ export default function ProductsPanel({
                     category: e.target.value,
                   })
                 }
-                placeholder="Ангилал (COFFEE, FOOD)"
+                placeholder="Ангилал (хоосон бол автоматаар)"
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-sm text-white outline-none"
               />
               <input
@@ -1274,7 +1292,10 @@ export default function ProductsPanel({
                     {
                       client_id: activeClient,
                       name: newProdForm.name.trim(),
-                      category: newProdForm.category || "General",
+                      category:
+                        newProdForm.category ||
+                        autoCategorizeProduct(newProdForm.name) ||
+                        "HOT_BEVERAGE",
                       selling_price: parseFloat(newProdForm.price) || 0,
                     },
                   ])
@@ -1284,7 +1305,7 @@ export default function ProductsPanel({
                 setShowAddProdModal(false);
                 setNewProdForm({
                   name: "",
-                  category: "COFFEE",
+                  category: "HOT_BEVERAGE",
                   price: "",
                 });
               }}

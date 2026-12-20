@@ -177,6 +177,8 @@ export async function POST(request: Request) {
     CRITICAL RULES:
     - If a coffee/tea has the word "мөстэй", "iced", or "хүйтэн", you MUST classify it as "COLD_BEVERAGE".
     - If an item is totally unrecognizable or gibberish (e.g., "b123", "Тооцоо"), use "GENERAL".
+    - Fruit smoothies or fruit-only drinks (e.g., "Strawberry Banana", "Mango Pineapple") MUST be "COLD_BEVERAGE".
+    - Bottled or canned retail drinks (e.g., "calpis", "экос", "fuze") MUST be "RETAIL_FMCG", not "COLD_BEVERAGE".
     
     Respond ONLY with a valid JSON object mapping the exact product name to the category string.
     Example: { "Мөстэй Латте": "COLD_BEVERAGE", "Tymbark": "RETAIL_FMCG", "Chicken Sandwich": "FOOD_PREP" }

@@ -6,6 +6,7 @@ import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 const RECIPE_PAGE = 10;
 import { supabase } from "@/lib/supabase";
+import { autoCategorizeProduct } from "@/lib/autoReconcile";
 import { useRecipes } from "./useRecipes";
 import RecipeHistoryModal from "./RecipeHistoryModal";
 import InlineIngredientAdd from "../ingredients/InlineIngredientAdd";
@@ -130,7 +131,7 @@ export default function RecipeEditor({
     items: Array<{ ingredient_id: string; amount: string }>;
   }>({
     product_name: "",
-    category: "COFFEE",
+    category: "HOT_BEVERAGE",
     selling_price: "",
     items: [{ ingredient_id: "", amount: "" }],
   });
@@ -145,7 +146,7 @@ export default function RecipeEditor({
   const draftKey = `operlink_recipe_draft:${activeClient}`;
   const skipDraftSaveRef = useRef(true);
   const [draftRestored, setDraftRestored] = useState(false);
-  const emptyBuilder = { product_name: "", category: "COFFEE", selling_price: "", items: [{ ingredient_id: "", amount: "" }] };
+  const emptyBuilder = { product_name: "", category: "HOT_BEVERAGE", selling_price: "", items: [{ ingredient_id: "", amount: "" }] };
 
   const buildDraft = () => {
     const d: Record<string, any> = {};
@@ -274,7 +275,8 @@ export default function RecipeEditor({
     const menuData = productsList
       .filter((p: any) => p.client_id === activeClient)
       .map((p: any) => ({
-        "Ангилал (Category)": p.category || "General",
+        "Ангилал (Category)":
+          p.category || autoCategorizeProduct(p.name) || "GENERAL",
         "Бүтээгдэхүүний нэр (Product Name)": p.name,
         "Зарах үнэ ₮ (Selling Price)": parseFloat(p.selling_price) || 0,
       }));
@@ -365,7 +367,7 @@ export default function RecipeEditor({
         const cleanProducts = products.map((p: any) => ({
           client_id: activeClient,
           name: p.name,
-          category: p.category || "General",
+          category: p.category || autoCategorizeProduct(p.name) || "GENERAL",
           selling_price: p.selling_price || 0,
         }));
         await supabase
@@ -413,7 +415,10 @@ export default function RecipeEditor({
             {
               client_id: activeClient,
               name: matchedProd.name,
-              category: matchedProd.category || "General",
+              category:
+                matchedProd.category ||
+                autoCategorizeProduct(matchedProd.name) ||
+                "GENERAL",
               selling_price: matchedProd.selling_price || 0,
             },
           ],
@@ -788,7 +793,7 @@ export default function RecipeEditor({
                           {
                             client_id: activeClient,
                             name: pName,
-                            category: "COFFEE",
+                            category: autoCategorizeProduct(pName) || "GENERAL",
                             selling_price: price.value ?? 0,
                           },
                         ])
@@ -1533,7 +1538,7 @@ export default function RecipeEditor({
                       category: e.target.value,
                     })
                   }
-                  placeholder="Ангилал (COFFEE, FOOD)"
+                  placeholder="Ангилал (хоосон бол автоматаар)"
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-xl p-2 text-sm text-zinc-300 outline-none"
                 />
                 <input
@@ -1716,7 +1721,13 @@ export default function RecipeEditor({
                         {
                           client_id: activeClient,
                           name: pName,
-                          category: recipeBuilder.category || "COFFEE",
+                          category:
+                            recipeBuilder.category.trim() &&
+                            !["COFFEE", "General"].includes(
+                              recipeBuilder.category.trim(),
+                            )
+                              ? recipeBuilder.category
+                              : autoCategorizeProduct(pName) || "HOT_BEVERAGE",
                           selling_price: price.value ?? 0,
                         },
                       ])
@@ -1762,7 +1773,7 @@ export default function RecipeEditor({
                   setBuilderError(null);
                   setRecipeBuilder({
                     product_name: "",
-                    category: "COFFEE",
+                    category: "HOT_BEVERAGE",
                     selling_price: "",
                     items: [{ ingredient_id: "", amount: "" }],
                   });

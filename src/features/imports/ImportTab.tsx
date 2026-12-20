@@ -1410,9 +1410,12 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           let name = "";
           let price = 0;
           let categoryText = "";
+          const isPrice = (v: string) =>
+            /\d/.test(v || "") && !isNaN(Number((v || "").replace(/[^0-9.-]/g, "")));
 
           // Хэрэглэгч 2 багана эсвэл 3 багана хуулсан аль ч тохиолдолд нэр ба үнийг зөв олно:
-          if (cols.length >= 3 && isNaN(Number(cols[0]))) {
+          // Ангилал заавал биш: 3 багана (Ангилал, Нэр, Үнэ) эсвэл 2 багана (Нэр, Үнэ)
+          if (cols.length >= 3 && !isPrice(cols[1]) && isPrice(cols[2])) {
             categoryText = cols[0]?.trim() || "";
             name = cols[1]?.trim() || "";
             price = parseFloat(cols[2]?.replace(/[^0-9.-]/g, "")) || 0;
@@ -1432,7 +1435,10 @@ if (cols.length === 2 && costIdx > qtyIdx) {
               (lc: any) => sanitizeName(lc.product_name) === sanitizeName(name),
             );
             const smartCategory =
-              learned?.category || mapMenuCategoryName(categoryText) || autoCategorizeProduct(name) || "GENERAL";
+              learned?.category ||
+              (categoryText ? mapMenuCategoryName(categoryText) : null) ||
+              autoCategorizeProduct(name) ||
+              "GENERAL";
 
             productsToUpsert.push({
               client_id: activeClient,
@@ -1443,6 +1449,35 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           }
         }
       });
+
+      // Толь бичиг таниагүй («Бусад» болсон) мөрүүдийг AI-аар дахин ангилна
+      const needsAi = productsToUpsert.filter(
+        (p) => !p.category || p.category === "GENERAL",
+      );
+      if (needsAi.length > 0) {
+        try {
+          const res = await fetch("/api/kiosk-ai", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "categorize",
+              names: needsAi.map((p) => p.name),
+            }),
+          });
+          const aiData = await res.json();
+          if (aiData.success && aiData.categories) {
+            needsAi.forEach((p) => {
+              const detected = aiData.categories[p.name];
+              p.category =
+                detected && UNIVERSAL_CATEGORIES.some((c) => c.id === detected)
+                  ? detected
+                  : "GENERAL";
+            });
+          }
+        } catch (err) {
+          // AI ажиллахгүй бол «Бусад» хэвээр үлдэнэ
+        }
+      }
 
       if (productsToUpsert.length > 0) {
         const { error } = await supabase
@@ -2450,9 +2485,10 @@ if (cols.length === 2 && costIdx > qtyIdx) {
               <p className="text-sm text-zinc-400 mb-4 leading-relaxed">
                 Excel эсвэл Google Sheets-ээс{" "}
                 <strong>
-                  Ангилал, Бүтээгдэхүүний нэр, Зарах үнэ
+                  Бүтээгдэхүүний нэр, Зарах үнэ
                 </strong>{" "}
-                гэсэн 3 баганыг хуулаад доор буулгана уу.
+                гэсэн 2 баганыг хуулаад доор буулгана уу. Эхэнд нь{" "}
+                <strong>Ангилал</strong> багана нэмж болно (заавал биш).
               </p>
 
               {productsImportSuccess && (
@@ -2466,7 +2502,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                   rows={5}
                   value={productsPasteText}
                   onChange={(e) => setProductsPasteText(e.target.value)}
-                  placeholder="Жишээ:&#10;СЭНДВИЧ&#9;Тахианы сэндвич&#9;8900&#10;ХҮЙТЭН КОФЕ&#9;Американо /мөстэй/&#9;8500&#10;ХҮЙТЭН КОФЕ&#9;Кафе латте /мөстэй/&#9;9500"
+                  placeholder="Жишээ:&#10;Тахианы сэндвич&#9;8900&#10;СЭНДВИЧ&#9;Тахианы сэндвич&#9;8900&#10;ХҮЙТЭН КОФЕ&#9;Американо /мөстэй/&#9;8500&#10;ХҮЙТЭН КОФЕ&#9;Кафе латте /мөстэй/&#9;9500"
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-4 text-sm text-zinc-300 font-mono focus:outline-none focus:border-zinc-700"
                 />
                 <button
@@ -2887,7 +2923,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                 <div className="space-y-3">
                   <div className="border border-zinc-800 rounded-xl overflow-hidden font-mono text-sm text-center">
                     <div className="grid grid-cols-3 bg-zinc-950 p-2 font-black text-zinc-300 border-b border-zinc-800">
-                      <span>1. Ангилал</span>
+                      <span>1. Ангилал (заавал биш)</span>
                       <span>2. Бүтээгдэхүүний нэр</span>
                       <span>3. Зарах үнэ (₮)</span>
                     </div>
