@@ -213,10 +213,10 @@ export default function OwnerSummary({
   const stats: { label: string; value: string; sub?: string | null; muted?: boolean; key: string }[] = [
     { key: "revenue", label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
     { key: "cogs", label: "Өртөг (түүхий эд)", value: show ? money(cogs) : "—", sub: cogsBreakdown },
-    { key: "gross", label: "Нийт ашиг", value: show ? grossApprox + money(ladder.gross_profit) : "—" },
+    { key: "gross", label: "Нийт ашиг", value: show ? grossApprox + money(ladder.gross_profit) : "—", sub: show && Number(ladder.estimated_vat_10pct) > 0 ? "НӨАТ 10% хассан" : null },
     { key: "gross_margin", label: "Нийт ашгийн хувь", value: show && hasRevenue ? String(ladder.gross_margin || "—") : "—" },
     { key: "opex", label: "Үйл ажиллагааны зардал", value: opexDisplay, sub: opexSub, muted: show && opexValue === 0 },
-    { key: "net", label: "Цэвэр ашиг", value: show ? netApprox + money(ladder.net_profit) : "—" },
+       { key: "net", label: "Цэвэр ашиг", value: show ? netApprox + money(ladder.net_profit) : "—", sub: show && hasRevenue ? "НӨАТ ба татвар хассан" : null },
     { key: "net_margin", label: "Цэвэр ашгийн хувь", value: show && hasRevenue ? String(ladder.net_margin || "—") : "—" },
   ];
 
@@ -230,7 +230,12 @@ export default function OwnerSummary({
           <div className="min-w-0">
             <p className="text-xs font-bold text-zinc-500 uppercase tracking-widest">Товч тайлан</p>
             <h2 className="text-xl font-black text-white truncate">{cafeName || "—"}</h2>
-            <p className="text-sm text-zinc-400">{periodLabel(rangeMode, startDate, endDate)}</p>
+                      <p className="text-sm text-zinc-400">
+              {periodLabel(rangeMode, startDate, endDate)}
+              {show && ladder.opex_end_day && String(ladder.opex_end_day) < endDate
+                ? ` (борлуулалт: ${String(ladder.opex_end_day).slice(5)} хүртэл)`
+                : ""}
+            </p>
           </div>
           <button type="button" onClick={onClose} className="shrink-0 min-h-[40px] bg-zinc-900 border border-zinc-800 text-zinc-300 px-3 py-2 rounded-xl text-xs font-bold cursor-pointer">
             Хаах
