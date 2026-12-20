@@ -20,6 +20,23 @@ async function latestLogStamp(clientId: string): Promise<string> {
   return data?.created_at ? String(data.created_at) : "";
 }
 
+/** Owner confirmations of Check gaps change the numbers, so they are part of the freshness stamp. Missing table = "". */
+async function overrideStamp(clientId: string): Promise<string> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("verified_gap_overrides")
+      .select("ingredient_id, period_start, period_end, created_at")
+      .eq("client_id", String(clientId || "").trim());
+    if (error || !data) return "";
+    return data
+      .map((row: any) => [row.ingredient_id, row.period_start, row.period_end, row.created_at].join(":"))
+      .sort()
+      .join(",");
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Same numbers as the dashboard: reuse a result only when the latest inventory log
  * is unchanged. A 5-minute cache was serving stale milk waste (2100 vs 2200).
@@ -30,7 +47,7 @@ export async function getCachedAnalytics(
   end?: string,
 ) {
   const key = cacheKey(clientId, start, end);
-  const stamp = await latestLogStamp(clientId);
+  const stamp = (await latestLogStamp(clientId)) + "|" + (await overrideStamp(clientId));
   const cached = cache.get(key);
   if (cached && cached.stamp === stamp && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return cached.data;

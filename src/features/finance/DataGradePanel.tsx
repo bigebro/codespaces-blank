@@ -44,6 +44,7 @@ type Grade = {
   waste_other?: number | null;
   unexplained_event_qty?: number | null;
   unexplained_event_money?: number | null;
+  owner_confirmed?: boolean;
 };
 
 type LogRow = { id: string; qty: number; cost: number; date: string; notes?: string };
@@ -86,9 +87,11 @@ export default function DataGradePanel({
   const gap = Number(liveAnalytics?.verified_gap ?? liveAnalytics?.financial_ladder?.verified_gap ?? 0);
   const actual = Number(liveAnalytics?.financial_ladder?.actual_cogs || 0);
   const theo = Number(liveAnalytics?.financial_ladder?.theo_cogs || 0);
-  const allRows: Grade[] = liveAnalytics?.fix_list || [];
-  const rows = allRows.filter((row) => row.fixable !== false);
-  const lockedRows = allRows.filter((row) => row.fixable === false);
+  // Эзэн баталсан бараа fix_list-ээс гарсан тул «Буцаах» товч харагдахын тулд grades-ээс нэмнэ.
+  const confirmedRows: Grade[] = (Array.isArray(liveAnalytics?.grades) ? liveAnalytics.grades : []).filter((row: Grade) => row?.owner_confirmed);
+  const allRows: Grade[] = [...(liveAnalytics?.fix_list || []), ...confirmedRows];
+  const rows = allRows.filter((row) => row.fixable !== false || row.owner_confirmed);
+  const lockedRows = allRows.filter((row) => row.fixable === false && !row.owner_confirmed);
   const lockedPager = usePagination(lockedRows, GRADE_CAP);
   const gradedTotal = Number(trust?.total ?? (liveAnalytics?.grades || []).length ?? 0);
   const losses = Number(liveAnalytics?.total_waste_loss || 0);
@@ -103,6 +106,63 @@ export default function DataGradePanel({
   const [date, setDate] = useState("");
   const [pairFor, setPairFor] = useState<Grade | null>(null);
   const [gradeQuery, setGradeQuery] = useState("");
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const periodStart = String(liveAnalytics?.period_start || "");
+  const periodEnd = String(liveAnalytics?.period_end || "");
+
+  async function confirmGap(row: Grade, undo: boolean) {
+    if (!periodStart || !periodEnd) return;
+    setSavingId(row.ingredient_id);
+    setError("");
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const res = await fetch("/api/inventory/confirm-gap", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + (sessionData.session?.access_token || ""),
+        },
+        body: JSON.stringify({ ingredient_id: row.ingredient_id, period_start: periodStart, period_end: periodEnd, undo }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.ok === false) throw new Error(json.message || "Хадгалагдсангүй.");
+      await onChanged();
+    } catch (err: any) {
+      setError(err.message || "Хадгалагдсангүй.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  const confirmControl = (row: Grade) => {
+    if (!periodStart || !periodEnd) return null;
+    if (row.owner_confirmed) {
+      return (
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-xs font-bold px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300">Эзэн баталсан</span>
+          <button
+            type="button"
+            disabled={savingId !== null}
+            onClick={() => confirmGap(row, true)}
+            className="text-xs font-bold px-3 py-2 rounded-xl border border-zinc-700 text-zinc-300 disabled:opacity-50"
+          >
+            {savingId === row.ingredient_id ? "Хадгалж байна" : "Буцаах"}
+          </button>
+        </div>
+      );
+    }
+    if (row.status !== "Check" || row.gap_qty === null || row.gap_qty === undefined) return null;
+    return (
+      <button
+        type="button"
+        disabled={savingId !== null}
+        onClick={() => confirmGap(row, false)}
+        className="shrink-0 text-xs font-bold px-3 py-2 rounded-xl border border-amber-500/40 text-amber-200 disabled:opacity-50"
+      >
+        {savingId === row.ingredient_id ? "Хадгалж байна" : "Бодит зөрүү мөн — тайланд оруулах"}
+      </button>
+    );
+  };
 
   async function callFix(body: Record<string, unknown>) {
     setError("");
@@ -369,7 +429,12 @@ export default function DataGradePanel({
                 </p>
                 {guideBlock(row)}
               </div>
-              {actionButton(row)}
+              {row.owner_confirmed ? confirmControl(row) : (
+                <>
+                  {actionButton(row)}
+                  {confirmControl(row)}
+                </>
+              )}
             </div>
           ))}
           </div>

@@ -972,6 +972,10 @@ for (const key in master) {
       : (loggedEvents[m.name] || { spoilage: 0, spill: 0, testing: 0, staff_meal: 0, other: 0, notes: [] });
     const unexplainedGap = Math.max(0, rawGap - itemLogs.spoilage - (itemLogs.spill || 0) - itemLogs.testing - itemLogs.staff_meal - itemLogs.other);
     const unexplainedImpact = Math.round(unexplainedGap * m.unit_price) || 0;
+    // Эзэн баталбал «Шалгах» мөрийг яг ижил тоогоор баталгаажуулахын тулд хадгална.
+    grade.confirm_raw_gap = rawGap;
+    grade.confirm_unexplained_qty = Math.round(unexplainedGap * 100) / 100;
+    grade.confirm_unexplained_money = unexplainedImpact;
     if (grade.status === "Verified") {
       totalUnexplainedWaste += unexplainedImpact;
       // Товч тайлан «Шаталсан Тайлан»-тай яг ижил нийлбэр харуулахын тулд мөр бүрийн хувь нэмрийг хадгална.
@@ -1050,6 +1054,53 @@ for (const key in master) {
         cause: "Тээвэрлэлт, хадгалалт, хөргөлтийн ууршилт, технологийн хорогдол"
       });
     }
+  }
+
+  // Эзэн «Бодит зөрүү мөн» гэж баталсан «Шалгах» барааг энэ хугацаанд баталгаажсан болгоно.
+  let confirmedIds = new Set<string>();
+  try {
+    const { data: overrides, error: overridesError } = await supabaseAdmin
+      .from("verified_gap_overrides")
+      .select("ingredient_id")
+      .eq("client_id", clientId.trim())
+      .eq("period_start", startDay)
+      .eq("period_end", endDay);
+    if (!overridesError) confirmedIds = new Set((overrides || []).map((row: any) => String(row.ingredient_id)));
+  } catch {
+    confirmedIds = new Set<string>();
+  }
+  if (confirmedIds.size > 0) {
+    for (const grade of grades) {
+      if (grade.status !== "Check" || grade.gap_qty === null || grade.gap_qty === undefined) continue;
+      if (!confirmedIds.has(String(grade.ingredient_id))) continue;
+      grade.status = "Verified";
+      grade.owner_confirmed = true;
+      grade.action = null;
+      const actualMoney = Math.round(grade.actual_money) || 0;
+      const theoMoney = Math.round(grade.theo_money) || 0;
+      rawActualCogs += actualMoney;
+      totalTheoCogs += theoMoney;
+      if ((grade.gap_money || 0) > 1) totalWasteLoss += grade.gap_money || 0;
+      else if ((grade.gap_money || 0) < -1) totalSurplusSavings += Math.abs(grade.gap_money || 0);
+      if (grade.confirm_unexplained_qty !== undefined) {
+        totalUnexplainedWaste += grade.confirm_unexplained_money || 0;
+        grade.unexplained_qty = grade.confirm_unexplained_qty;
+        grade.unexplained_money = grade.confirm_unexplained_money;
+      }
+      const rawGap = Number(grade.confirm_raw_gap) || 0;
+      for (const inv of fullInventory) {
+        if (String(inv.id) !== String(grade.ingredient_id)) continue;
+        inv.count_status = "Баталгаажсан";
+        inv.grade = "Verified";
+        inv.is_waste = rawGap > 0.1;
+        inv.is_under = rawGap < -0.1;
+      }
+    }
+  }
+  for (const grade of grades) {
+    delete grade.confirm_raw_gap;
+    delete grade.confirm_unexplained_qty;
+    delete grade.confirm_unexplained_money;
   }
 
   // ABC Эрэмбэлэлт
@@ -1563,6 +1614,8 @@ logged_spoilage_items: (rawInventoryLogs || [])
     recent_shifts: formattedShifts,
     recent_worker_logs: timelineNewest.slice(0, 40),
     grades,
+    period_start: startDay,
+    period_end: endDay,
     fix_list: fixList,
     data_trust: dataTrust,
     unexplained_gaps: phase4.gaps,
