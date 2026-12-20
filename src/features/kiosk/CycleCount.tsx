@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Pagination, usePagination } from "@/components/shared/ListSearch";
 import CountPad from "@/features/kiosk/CountPad";
 import BottleCountFields from "@/features/kiosk/BottleCountFields";
 import RoughCountTaps from "@/features/kiosk/RoughCountTaps";
@@ -44,9 +45,18 @@ export default function CycleCount({
   allowCancel = true,
   onCancel,
   onDone,
+  countMode,
+  dailyCount,
+  totalCount,
+  onModeChange,
 }: {
   items: CycleItem[];
   title: string;
+  /** Ээлж хаах тооллого: «Өнөөдрийн 20%» / «Бүх бараа» сонголт. */
+  countMode?: "daily" | "all";
+  dailyCount?: number;
+  totalCount?: number;
+  onModeChange?: (mode: "daily" | "all") => void;
   openerName?: string;
   showNight?: boolean;
   allowCancel?: boolean;
@@ -65,6 +75,29 @@ export default function CycleCount({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+
+  const nightPages = usePagination(items, 10, items.length);
+  // Жагсаалт солигдоход (20% / Бүх бараа) аль хэдийн тоолсон барааг алгасаж, оруулсан утгыг хадгална.
+  const prevItemsRef = useRef(items);
+  useEffect(() => {
+    if (prevItemsRef.current === items) return;
+    prevItemsRef.current = items;
+    setValue("");
+    setRecounting(false);
+    setReason(null);
+    setError("");
+    const next = items.findIndex((row) => counts[row.id] == null);
+    if (next === -1) {
+      if (items.length === 0) return;
+      setIndex(items.length - 1);
+      if (showNight) setPhase("night");
+      else finish(counts, waste, unexplained);
+      return;
+    }
+    setIndex(next);
+    setPhase("count");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
 
   const item = items[index];
   if (!item) {
@@ -115,7 +148,7 @@ export default function CycleCount({
     if (!takeSaveLock(savingRef)) return;
     setSaving(true);
     Promise.resolve(onDone({
-      counts: items.map((row) => ({
+      counts: items.filter((row) => nextCounts[row.id] != null && Number.isFinite(Number(nextCounts[row.id]))).map((row) => ({
         ingredientId: row.id,
         name: row.name,
         unit: row.unit,
@@ -123,8 +156,8 @@ export default function CycleCount({
         countMethod: nextMethods[row.id]?.countMethod,
         countDetail: nextMethods[row.id]?.countDetail,
       })),
-      waste: nextWaste,
-      unexplained: nextGaps,
+      waste: nextWaste.filter((row) => items.some((item) => item.id === row.ingredientId)),
+      unexplained: nextGaps.filter((row) => items.some((item) => item.id === row.ingredientId)),
     })).catch(() => {
       releaseSaveLock(savingRef);
       setSaving(false);
@@ -208,6 +241,22 @@ export default function CycleCount({
 
   return (
     <div className="flex flex-col gap-3 h-full min-h-0">
+      {onModeChange ? (
+        <div className="grid grid-cols-2 gap-1.5 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80">
+          {(["daily", "all"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => {
+                if (mode !== countMode) onModeChange(mode);
+              }}
+              className={`py-2 px-1 rounded-xl text-xs font-bold transition cursor-pointer ${countMode === mode ? "bg-white text-zinc-950 font-black shadow-sm" : "text-zinc-400 hover:text-zinc-200"}`}
+            >
+              {mode === "daily" ? `Өнөөдрийн 20% (${dailyCount ?? 0} бараа)` : `Бүх бараа (${totalCount ?? 0} бараа)`}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-black text-white">{title}</h2>
@@ -355,8 +404,8 @@ export default function CycleCount({
       )}
 
       {phase === "night" && (
-        <div className="space-y-3 overflow-y-auto">
-          {items.map((row) => {
+        <div className="space-y-3">
+          {nightPages.pageItems.map((row) => {
             const openQty = counts[row.id];
             const closeQty = row.closeQty;
             const night = closeQty == null || openQty == null ? null : nightDifference(closeQty, openQty);
@@ -373,6 +422,7 @@ export default function CycleCount({
               </div>
             );
           })}
+          <Pagination page={nightPages.page} totalPages={nightPages.totalPages} total={nightPages.total} onPage={nightPages.setPage} unit="бараа" />
           <button
             type="button"
             disabled={saving}

@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateMatchScore } from "@/lib/autoReconcile";
-import { countStreak, gapRecountRemaining, newestCount, pickCloseItems, sumBetween, type CycleCandidate, type CycleItem } from "@/lib/shiftCycle";
+import { countStreak, gapRecountRemaining, newestCount, sumBetween, type CycleItem } from "@/lib/shiftCycle";
 import { movedSinceLastCount, recipeUsageEvents } from "@/lib/betweenCounts";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
@@ -50,7 +50,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         return await fetchRows((from, to) =>
           supabaseAdmin
             .from("ingredients")
-            .select("id, name, unit, unit_price, bottle_count_enabled, density_g_per_ml, par_level, allow_rough_count, is_critical")
+            .select("id, name, unit, unit_price, bottle_count_enabled, density_g_per_ml, par_level, allow_rough_count, is_critical, last_counted_at")
             .eq("client_id", clientId)
             .order("name", { ascending: true })
             .range(from, to),
@@ -118,7 +118,6 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     closeGroups.set(row.shift_id, group);
   }
   const closeShifts = [...closeGroups.entries()].sort((a, b) => b[1].at - a[1].at || b[1].created - a[1].created);
-  const previousIds = closeShifts[0]?.[1].ids || [];
 
   // Бүх идэвхтэй барааны сүүлийн тооллого (ямар ч төрлийн). Хөдөлгөөнийг түүнээс хойш хайна.
   const lastCountAt = new Map<string, string>();
@@ -218,48 +217,29 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     closeRowsByIngredient.set(row.ingredient_id, list);
   }
 
-  const candidates: CycleCandidate[] = ingredients
-    .filter((row) => row.id && row.name)
-    .map((row) => {
-      const index = closeShifts.findIndex((group) => group[1].ids.includes(row.id));
-      const price = Number(row.unit_price);
-      return {
-        id: row.id,
-        purchaseValue30d: purchaseValue.get(row.id) || 0,
-        shiftsSinceCount: index === -1 ? closeShifts.length + 1 : index,
-        // Өмнөх хаалтад дөнгөж тоологдсон бараа: борлуулалтаар «хөдөлсөн» ч дараагийн хаалтад дахин түрүүлэхгүй.
-        movedSinceCount: moved.has(row.id) && index !== 0,
-        neverCounted: !lastCountAt.has(row.id),
-        allowRoughCount: Boolean(row.allow_rough_count),
-        key: Boolean(row.is_critical),
-        gapRecountRemaining: gapRecountRemaining(
-          (closeRowsByIngredient.get(row.id) || []).map((item) => ({
-            qty: Number(item.quantity) || 0,
-            date: item.date,
-            created_at: item.created_at,
-            shift_id: item.shift_id,
-          })),
-          {
-            allCounts: (allRowsByIngredient.get(row.id) || []).map((item) => ({
-              qty: Number(item.quantity) || 0,
-              date: item.date,
-              created_at: item.created_at,
-            })),
-            purchases: gapPurchases
-              .filter((item) => item.ingredient_id === row.id)
-              .map((item) => ({ qty: Number(item.quantity) || 0, date: item.date })),
-            usage: gapUsage
-              .filter((item) => item.ingredient_id === row.id)
-              .map((item) => ({ qty: Number(item.qty) || 0, date: item.date })),
-            unitPrice: Number.isFinite(price) && price > 0 ? price : null,
-            unexplained: gapLogs
-              .filter((item) => item.ingredient_id === row.id)
-              .map((item) => ({ date: item.date, shift_id: item.shift_id || null })),
-          },
-        ),
-      };
-    });
-  const pickedIds = pickCloseItems(candidates, previousIds);
+  // Өнөөдрийн 20%: нийт идэвхтэй барааны 20% (хамгийн багадаа 3). Хэзээ ч тоологдоогүй нь эхэнд, дараа нь хамгийн эрт тоологдсон нь.
+  const lastSeen = (row: any) => {
+    const col = row.last_counted_at ? new Date(row.last_counted_at).getTime() : NaN;
+    const log = lastCountAt.get(row.id);
+    const lg = log ? new Date(log).getTime() : NaN;
+    const vals = [col, lg].filter(Number.isFinite);
+    return vals.length ? Math.max(...vals) : null;
+  };
+  const activeRows = ingredients.filter((row) => row.id && row.name);
+  const dailyOrder = [...activeRows].sort((a, b) => {
+    const la = lastSeen(a);
+    const lb = lastSeen(b);
+    if (la == null && lb != null) return -1;
+    if (la != null && lb == null) return 1;
+    if (la != null && lb != null && la !== lb) return la - lb;
+    return String(a.name).localeCompare(String(b.name)) || String(a.id).localeCompare(String(b.id));
+  });
+  const dailySize = Math.min(dailyOrder.length, Math.max(3, Math.ceil(dailyOrder.length * 0.2)));
+  // Эзний сонгосон «Гол бараа» ээлж хаах бүрд заавал тоологдоно: 20%-д багтааж, хэтэрвэл бүгдийг нь үлдээнэ.
+  const keyRows = dailyOrder.filter((row) => row.is_critical);
+  const dailyRows = [...keyRows, ...dailyOrder.filter((row) => !row.is_critical).slice(0, Math.max(0, dailySize - keyRows.length))];
+  const dailyIds = new Set(dailyRows.map((row) => row.id));
+  const pickedIds = dailyOrder.filter((row) => dailyIds.has(row.id)).map((row) => row.id);
   const pickedSet = new Set(pickedIds);
 
   const closedShifts = [...shifts]
@@ -284,7 +264,8 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     (row) => row.incident_type === "opening_recount" && new Date(row.date).getTime() > lastCloseAt,
   );
 
-  const focusIds = [...new Set([...pickedIds, ...(alreadyOpened ? [] : openingIds)])];
+  // «Бүх бараа» горимд ч өмнөх тооллого, хөдөлгөөнийг харуулахын тулд бүх барааны суурийг тооцно.
+  const focusIds = [...new Set([...activeRows.map((row) => row.id), ...(alreadyOpened ? [] : openingIds)])];
   const baselines = focusIds.map((id) => {
     const history = (byIngredient.get(id) || []).map((row) => ({
       ...row,
@@ -426,8 +407,15 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     ? []
     : openingIds.map((id) => toItem(id, lastCloseRows.find((row) => row.ingredient_id === id))).filter((row): row is CycleItem => Boolean(row));
 
+  const allItems = dailyOrder
+    .map((row) => toItem(row.id))
+    .filter((row): row is CycleItem => Boolean(row))
+    .sort((a, b) => Number(Boolean(b.isKey)) - Number(Boolean(a.isKey)));
+
   return {
     streak,
+    allItems,
+    dailyCount: closeItems.filter((item) => pickedSet.has(item.id)).length,
     closeItems: closeItems.filter((item) => pickedSet.has(item.id)),
     opening: openingItems.length
       ? { shiftId: lastCloseId, staffName: openingItems.find((item) => item.closeStaff)?.closeStaff || null, items: openingItems }

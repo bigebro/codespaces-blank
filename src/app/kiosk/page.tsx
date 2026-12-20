@@ -1164,6 +1164,8 @@ function KioskPage() {
   const [countStreak, setCountStreak] = useState<number | null>(null);
   const [phase4Home, setPhase4Home] = useState<any>(null);
   const [closeItems, setCloseItems] = useState<CycleItem[]>([]);
+  const [closeAllItems, setCloseAllItems] = useState<CycleItem[]>([]);
+  const [closeCountMode, setCloseCountMode] = useState<"daily" | "all">("daily");
   const [openingItems, setOpeningItems] = useState<CycleItem[]>([]);
   const [cycleResult, setCycleResult] = useState<CycleResult | null>(null);
   const [noteText, setNoteText] = useState<string | null>(null);
@@ -2196,6 +2198,8 @@ const initKioskContext = async () => {
         return;
       }
       setCloseItems(items);
+      setCloseAllItems(Array.isArray(plan.allItems) && plan.allItems.length ? plan.allItems : items);
+      setCloseCountMode("daily");
       setCycleResult(null);
       setCountStreak(Number(plan.streak) || 0);
       setCounts({});
@@ -5162,7 +5166,11 @@ const handleCloseShift = async (skipRead = false) => {
           <div className="w-full h-full bg-zinc-900 p-4 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
             {!cycleResult ? (
               <CycleCount
-                items={closeItems}
+                items={closeCountMode === "all" ? closeAllItems : closeItems}
+                countMode={closeAllItems.length > closeItems.length ? closeCountMode : undefined}
+                dailyCount={closeItems.length}
+                totalCount={closeAllItems.length}
+                onModeChange={closeAllItems.length > closeItems.length ? setCloseCountMode : undefined}
                 title="Ээлж хаах тооллого"
                 onCancel={() => setStep("menu")}
                 onDone={(result) => setCycleResult(result)}
