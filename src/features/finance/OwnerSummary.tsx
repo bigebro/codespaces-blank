@@ -387,11 +387,14 @@ export default function OwnerSummary({
                   )}
                 </p>
               </div>
-              {show && (
-                <p className="text-[11px] text-zinc-500 leading-snug break-words">
-                  Бүртгэгдсэн хаягдал: {money(loggedWasteTotal)} · Нийт алдагдал: {money(loggedWasteTotal + Math.max(0, Number(shownTotal) || 0))}
-                </p>
-              )}
+               {show && (() => {
+                const totalLoss = loggedWasteTotal + Math.max(0, Number(shownTotal) || 0);
+                return (
+                  <p className="text-[11px] text-zinc-500 leading-snug break-words">
+                    Бүртгэгдсэн хаягдал: {money(loggedWasteTotal)} · Нийт алдагдал: {money(totalLoss)} ({lossPctLabel(lossPct(totalLoss, countedCost))})
+                  </p>
+                );
+              })()}
               {!show ? (
                 <p className="text-xs text-zinc-500">—</p>
               ) : useFallback && betweenLoading ? (
