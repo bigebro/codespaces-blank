@@ -6,7 +6,8 @@ import { supabase } from "@/lib/supabase";
 import type { BetweenRow, BetweenSummary } from "@/lib/betweenCounts";
 import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
-type Gap = { name?: string; unit?: string; qty?: number; money?: number | null };
+type Gap = { name?: string; unit?: string; qty?: number; money?: number | null; ingredientId?: string | null };
+type GapView = { name: string; unit: string; qty: number; money: number | null; pct?: number | null };
 
 /** «Тоолсон: 97% (512,137 ₮) · Жороор: 3% (15,080 ₮)». Нийт 0 бол хувь харуулахгүй; хувь нь 100%-д нийлнэ. */
 export function cogsShareLine(counted: unknown, recipe: unknown) {
@@ -37,6 +38,22 @@ function gapQtyLabel(qty: number, unit: string) {
   if (!Number.isFinite(rounded) || rounded === 0) return "—";
   const dir = rounded > 0 ? "дутуу" : "илүү";
   return Math.abs(rounded).toLocaleString() + (unit ? " " + unit : "") + " " + dir;
+}
+
+const num = (v: unknown) => {
+  const n = Number(v);
+  return v === null || v === undefined || v === "" || !Number.isFinite(n) ? null : n;
+};
+
+/** Зөрүү ÷ тоолсон бодит зарцуулалт × 100 (нэг төрлийн нэгж/₮). Хуваагч 0 буюу сөрөг бол null. */
+function lossPct(gap: unknown, actual: unknown) {
+  const g = num(gap);
+  const a = num(actual);
+  return g === null || a === null || !(a > 0) ? null : (g / a) * 100;
+}
+
+function lossPctLabel(pct: number | null | undefined) {
+  return pct === null || pct === undefined || !Number.isFinite(pct) ? "—" : Math.abs(pct).toFixed(1) + "%";
 }
 
 function periodLabel(mode: RangeMode | undefined, start: string, end: string) {
@@ -158,6 +175,8 @@ export default function OwnerSummary({
       unit: String(g.unit || ""),
       qty: Number(g.unexplained_qty) || 0,
       money: Number(g.unexplained_money) || 0,
+      // Барааны тайлбаргүй зөрүү ÷ тухайн барааны тоолсон бодит зарцуулалт.
+      pct: lossPct(g.unexplained_qty, g.actual_qty),
     }))
     .sort((a, b) => Math.abs(b.money) - Math.abs(a.money));
   const verifiedGapTotal = Number(liveAnalytics?.total_unexplained_waste) || 0;
@@ -202,12 +221,32 @@ export default function OwnerSummary({
       unit: String(row.unit || ""),
       qty: Number(row.unexplainedGap) || 0,
       money: row.gapMoney != null && Number.isFinite(Number(row.gapMoney)) ? Number(row.gapMoney) : null,
+      pct: lossPct(row.unexplainedGap, row.actualUsage),
     }))
     .sort((a, b) => Math.abs(b.money || 0) - Math.abs(a.money || 0));
   const betweenSummary = between?.summary || null;
   const betweenTotal = betweenSummary && betweenSummary.pricedItems > 0 ? Number(betweenSummary.gapMoney) || 0 : betweenRows.length === 0 && between ? 0 : null;
-  const gaps = useVerifiedGrades ? verifiedGapRows : useFallback ? betweenRows : eventGaps;
+  // Ээлжийн бүртгэлээс ирсэн зөрүү: тухайн барааны grades.actual_qty-тай (ingredientId эсвэл нэрээр) харьцуулна.
+  const eventGapRows: GapView[] = eventGaps.map((g) => {
+    const ids = new Set(gapRows.filter((row) => String(row?.name || "").trim() === g.name && row?.ingredientId).map((row) => String(row.ingredientId)));
+    const grade = gradeRows.find((row) => ids.has(String(row?.ingredient_id))) || gradeRows.find((row) => String(row?.name || "").trim() === g.name);
+    return { ...g, pct: grade ? lossPct(g.qty, grade.actual_qty) : null };
+  });
+  const gaps: GapView[] = useVerifiedGrades ? verifiedGapRows : useFallback ? betweenRows : eventGapRows;
+
+  // Нийт хувь = тайлбаргүй зөрүү ₮ ÷ тоолсон (баталгаажсан) орцын бодит өртөг ₮. Зөвхөн тоолсон бараагаар.
+  const positiveSum = (values: unknown[]) => values.reduce<number>((sum, v) => sum + Math.max(0, num(v) || 0), 0);
+  const countedCost = useVerifiedGrades
+    ? positiveSum(gradeRows.filter((g) => g?.status === "Verified").map((g) => g?.actual_money))
+    : useFallback
+      ? positiveSum((between?.rows || []).filter((row) => row.countsAvailable >= 2 && row.gapMoney != null).map((row) => row.actualMoney))
+      : positiveSum(
+          gradeRows
+            .filter((g) => g?.status === "Verified" || gapRows.some((row) => row?.ingredientId && String(row.ingredientId) === String(g?.ingredient_id)))
+            .map((g) => g?.actual_money),
+        );
   const shownTotal = useVerifiedGrades ? verifiedGapTotal : useFallback ? betweenTotal : gapTotal;
+  const overallLossPct = lossPct(shownTotal, countedCost);
   const gapPager = usePagination(gaps, 5);
 
   const stats: { label: string; value: string; sub?: string | null; muted?: boolean; key: string }[] = [
@@ -343,6 +382,9 @@ export default function OwnerSummary({
                 </p>
                 <p className="text-sm font-black text-amber-200 tabular-nums">
                   {show ? (useFallback && betweenLoading ? "…" : gapSignLabel(shownTotal)) : "—"}
+                  {show && !(useFallback && betweenLoading) && shownTotal !== null && (
+                    <span className="ml-1 text-xs font-normal text-zinc-400">· Орцын {lossPctLabel(overallLossPct)}</span>
+                  )}
                 </p>
               </div>
               {show && (
@@ -364,7 +406,7 @@ export default function OwnerSummary({
                         {(gapPager.page - 1) * 5 + i + 1}. {g.name}
                       </span>
                       <span className="shrink-0 ml-auto text-zinc-300 tabular-nums">
-                        {gapQtyLabel(g.qty, g.unit)} · {gapSignLabel(g.money)}
+                        {gapQtyLabel(g.qty, g.unit)} · {gapSignLabel(g.money)} · {lossPctLabel(g.pct)}
                       </span>
                     </div>
                   ))}
