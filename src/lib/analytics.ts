@@ -467,12 +467,16 @@ export async function getAnalyticsData(
   // Тогтмол зардал ба элэгдэл: сарын дүнг сонгосон хугацааны урттай тааруулна (1 сар = ×1, жил = ×12, бусад = хоног/30).
   // Үйл ажиллагааны зардлыг хувь тэнцүүлэх хугацааг [startDay, endDay] доторх борлуулалттай хамгийн сүүлийн УБ өдрөөр хязгаарлана.
   let lastSalesDay: string | null = null;
+  let firstSalesDay: string | null = null;
+  const salesDays = new Set<string>();
   for (const s of rawSales || []) {
     if (!s?.date) continue;
     if (!((Number(s.quantity_sold) || 0) > 0 || (Number(s.total_revenue) || 0) > 0)) continue;
     const d = ubDay(s.date);
     if (d < startDay || d > endDay) continue;
     if (!lastSalesDay || d > lastSalesDay) lastSalesDay = d;
+    if (!firstSalesDay || d < firstSalesDay) firstSalesDay = d;
+    salesDays.add(d);
   }
   const opexEndDay = lastSalesDay && lastSalesDay >= startDay ? lastSalesDay : endDay;
   const costScale = rangeCostMultiplier(startDay, opexEndDay);
@@ -1468,6 +1472,9 @@ for (const key in master) {
       missing_recipe_revenue_pct: missingRecipeRevenuePct,
       opex_days: costScale.days,
       opex_end_day: opexEndDay,
+      sales_first_day: firstSalesDay,
+      sales_last_day: lastSalesDay,
+      sales_day_count: salesDays.size,
       unmapped_recipes_count: Math.max(unmappedCount, unmatchedSalesCount),
       gross_margin: effectiveNetRevenue > 0 ? ((effectiveGrossProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%",
       opex: adjustedOpex,

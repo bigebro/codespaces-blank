@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import type { RangeMode } from "@/lib/ubDate";
+import { useEffect, useRef, useState } from "react";
+import { addDaysStr, mondayOf, ubDay, ubDayEndIso, ubDayStartIso, type RangeMode } from "@/lib/ubDate";
 import { supabase } from "@/lib/supabase";
 import type { BetweenRow, BetweenSummary } from "@/lib/betweenCounts";
 import { Pagination, usePagination } from "@/components/shared/ListSearch";
@@ -92,6 +92,7 @@ export default function OwnerSummary({
   ready,
   loading,
   onThisWeek,
+  onLastWeek,
   onThisMonth,
   onClose,
 }: {
@@ -103,10 +104,41 @@ export default function OwnerSummary({
   ready: boolean;
   loading: boolean;
   onThisWeek: () => void;
+  onLastWeek: () => void;
   onThisMonth: () => void;
   onClose: () => void;
 }) {
   const ladder = liveAnalytics?.financial_ladder || {};
+  const todayUb = ubDay(new Date());
+  const thisMonday = mondayOf(todayUb);
+  const lastMonday = addDaysStr(thisMonday, -7);
+  const isThisWeek = rangeMode === "week" && startDate === thisMonday;
+  const isLastWeek = rangeMode === "week" && startDate === lastMonday;
+  // Нээхэд «Энэ 7 хоног» дээр борлуулалт 0 байвал «Өнгөрсөн 7 хоног»-т борлуулалт байгаа эсэхийг нэг удаа шалгана.
+  const autoLastWeek = useRef<"pending" | "done">("pending");
+  const userPicked = useRef(false);
+  useEffect(() => {
+    if (autoLastWeek.current === "done" || !ready || loading) return;
+    if (!isThisWeek || Number(ladder.revenue || 0) > 0) {
+      autoLastWeek.current = "done";
+      return;
+    }
+    if (!cafeName) return;
+    autoLastWeek.current = "done";
+    (async () => {
+      const { data, error } = await supabase
+        .from("sales_logs")
+        .select("quantity_sold, total_revenue")
+        .eq("client_id", cafeName.trim())
+        .gte("date", ubDayStartIso(lastMonday))
+        .lte("date", ubDayEndIso(addDaysStr(lastMonday, 6)))
+        .or("quantity_sold.gt.0,total_revenue.gt.0")
+        .limit(1);
+      // Гараар өөр хугацаа сонгосон бол автоматаар солихгүй.
+      if (!error && Array.isArray(data) && data.length > 0 && autoLastWeek.current === "done" && !userPicked.current) onLastWeek();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, loading, isThisWeek, ladder.revenue, cafeName]);
   const loggedWasteTotal =
     (Number(liveAnalytics?.total_logged_spoilage) || 0) +
     (Number(liveAnalytics?.total_logged_spill) || 0) +
@@ -292,8 +324,12 @@ export default function OwnerSummary({
             <h2 className="text-xl font-black text-white truncate">{cafeName || "—"}</h2>
                       <p className="text-sm text-zinc-400">
               {periodLabel(rangeMode, startDate, endDate)}
-              {show && ladder.opex_end_day && String(ladder.opex_end_day) < endDate
-                ? ` (борлуулалт: ${String(ladder.opex_end_day).slice(5)} хүртэл)`
+              {show && Number(ladder.sales_day_count) > 0 && ladder.sales_first_day && ladder.sales_last_day
+                ? ` (борлуулалт: ${
+                    Number(ladder.sales_day_count) === 1
+                      ? String(ladder.sales_first_day).slice(5)
+                      : String(ladder.sales_first_day).slice(5) + " – " + String(ladder.sales_last_day).slice(5)
+                  } (${Number(ladder.sales_day_count)} өдөр))`
                 : ""}
             </p>
           </div>
@@ -305,14 +341,30 @@ export default function OwnerSummary({
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={onThisWeek}
-            className={"flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "week" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
+            onClick={() => {
+              userPicked.current = true;
+              onThisWeek();
+            }}
+            className={"flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (isThisWeek ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
           >
             Энэ 7 хоног
           </button>
           <button
             type="button"
-            onClick={onThisMonth}
+            onClick={() => {
+              userPicked.current = true;
+              onLastWeek();
+            }}
+            className={"flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (isLastWeek ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
+          >
+            Өнгөрсөн 7 хоног
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              userPicked.current = true;
+              onThisMonth();
+            }}
             className={"flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold cursor-pointer " + (rangeMode === "month" ? "bg-white text-zinc-950" : "bg-zinc-900 text-zinc-300 border border-zinc-800")}
           >
             Энэ сар

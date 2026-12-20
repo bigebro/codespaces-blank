@@ -233,6 +233,7 @@ export default function FinanceTab({
             ready={showMoney}
             loading={loading}
             onThisWeek={() => goWeek(mondayOf(todayUb))}
+            onLastWeek={() => goWeek(addDaysStr(mondayOf(todayUb), -7))}
             onThisMonth={() => handleMonthChange(todayUb.slice(0, 7))}
             onClose={() => setShowSummary(false)}
           />
