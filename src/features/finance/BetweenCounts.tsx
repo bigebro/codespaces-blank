@@ -90,6 +90,11 @@ export default function BetweenCounts({
   const visible = pager.pageItems;
   const waiting = (data?.rows || []).filter((row) => row.countsAvailable < 2);
   const summary = data?.summary;
+  // Бүртгэсэн хаягдал ₮: үнэтэй, хоёр тооллоготой мөрүүдийн loggedWaste × unitPrice (зөрүүний тооцоог өөрчлөхгүй).
+  const loggedWasteMoney = measured
+    .filter((row) => row.unitPrice != null && row.loggedWaste != null)
+    .reduce((sum, row) => sum + Math.round((Number(row.loggedWaste) || 0) * (Number(row.unitPrice) || 0)), 0);
+  const totalLossMoney = loggedWasteMoney + Math.max(0, Number(summary?.lossMoney) || 0);
 
   return (
     <section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-5 space-y-4">
@@ -124,10 +129,16 @@ export default function BetweenCounts({
                   Дутсан {money(summary.lossMoney)} · Илүүдсэн {money(Math.abs(summary.surplusMoney))}
                 </p>
               )}
+              <p className="text-xs text-zinc-400 mt-1">Нийт алдагдал: {money(totalLossMoney)}</p>
             </div>
             <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800">
-              <p className="text-zinc-400">Үнэ алга, дүнд ороогүй</p>
-              <p className="text-lg font-black text-white font-mono">{summary.noPriceItems}</p>
+              <p className="text-zinc-400">Бүртгэсэн хаягдал</p>
+              <p className="text-lg font-black text-white font-mono">{money(loggedWasteMoney)}</p>
+              {summary.noPriceItems > 0 && (
+                <span className="mt-1 inline-flex rounded-full bg-amber-950/70 border border-amber-800/70 px-2 py-0.5 text-[11px] font-bold text-amber-200">
+                  Үнэ алга, дүнд ороогүй: {summary.noPriceItems}
+                </span>
+              )}
             </div>
           </div>
 

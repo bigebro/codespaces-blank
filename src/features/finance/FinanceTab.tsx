@@ -26,7 +26,7 @@ import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 const FINANCE_CARD_PAGE = 8;
 import TruthMeter from "./TruthMeter";
-import OwnerSummary from "./OwnerSummary";
+import OwnerSummary, { cogsShareLine } from "./OwnerSummary";
 import { IMPOSSIBLE_TITLE, dashboardTrust, impossibleReasons, isTrustReady, parsePct, trustConfirmedLine, trustEstimateDisplay } from "@/lib/honestDashboard";
 import { staffDisplayName, wasteFeedDetail } from "@/lib/shiftCycle";
 import { sortLogsNewestFirst } from "@/lib/logSort";
@@ -828,7 +828,24 @@ export default function FinanceTab({
           liveAnalytics={liveAnalytics}
           onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
         />
-        <UnexplainedGaps rows={liveAnalytics?.unexplained_gaps} />
+        <UnexplainedGaps
+          rows={
+            Array.isArray(liveAnalytics?.grades) && liveAnalytics.grades.some((g: any) => g?.status === "Verified" && g?.unexplained_money !== undefined)
+              ? liveAnalytics.grades
+                  .filter((g: any) => g?.status === "Verified" && Number(g?.unexplained_money) > 0)
+                  .map((g: any) => ({
+                    id: String(g.ingredient_id || g.name),
+                    name: String(g.name || "—"),
+                    unit: String(g.unit || ""),
+                    qty: Number(g.unexplained_qty) || 0,
+                    money: Number(g.unexplained_money) || 0,
+                    staff: "",
+                    shift: "",
+                    cause: { title: "Тооллогоор баталгаажсан тайлбаргүй дутагдал", why: "Бүртгэгдсэн хаягдлыг хассаны дараах зөрүү." },
+                  }))
+              : liveAnalytics?.unexplained_gaps
+          }
+        />
   
         {/* ========================================================================= */}
         {/* БҮС 3: ДЭЛГЭРЭНГҮЙ ДҮН ШИНЖИЛГЭЭ (P&L LADDER + LIVE FEED БҮТЭЦ)             */}
@@ -864,7 +881,7 @@ export default function FinanceTab({
                     2. Борлуулсан Бүтээгдэхүүний Өртөг
                   </span>
                   <span className="text-xs text-zinc-500">
-                    Тоолсон: {Math.round(verifiedActual).toLocaleString()} ₮ · Жороор: {Math.round(unverifiedTheo).toLocaleString()} ₮
+                    {cogsShareLine(verifiedActual, unverifiedTheo)}
                   </span>
                 </div>
                 <span className="font-bold text-rose-400 font-mono">
@@ -875,17 +892,6 @@ export default function FinanceTab({
                 </span>
               </div>
 
-              <div className="flex justify-between pt-3">
-                <div>
-                  <span className="text-zinc-400 block">
-                    Жороор тооцсон өртөг
-                  </span>
-                  <span className="text-xs text-zinc-500">{estimateText}</span>
-                </div>
-                <span className="font-bold text-amber-200 font-mono">
-                  {Math.round(unverifiedTheo).toLocaleString()} ₮
-                </span>
-              </div>
 
               <div className="flex justify-between pt-3">
                 <div>
@@ -1013,6 +1019,33 @@ export default function FinanceTab({
             </div>
 
             <div className="flex-1 space-y-6 pr-1">
+              {liveAnalytics && (() => {
+                const logged =
+                  (Number(liveAnalytics.total_logged_spoilage) || 0) +
+                  (Number(liveAnalytics.total_logged_spill) || 0) +
+                  (Number(liveAnalytics.total_logged_testing) || 0) +
+                  (Number(liveAnalytics.total_logged_staff_meal) || 0) +
+                  (Number(liveAnalytics.total_logged_other) || 0);
+                const unexplained = Math.max(0, Number(liveAnalytics.total_unexplained_waste) || 0);
+                const fmt = (n: number) => Math.round(n).toLocaleString() + " ₮";
+                return (
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-2">
+                      <p className="text-zinc-500">Бүртгэгдсэн хаягдал</p>
+                      <p className="font-mono font-black text-zinc-200 mt-0.5">{fmt(logged)}</p>
+                    </div>
+                    <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-2">
+                      <p className="text-zinc-500">Тайлбаргүй зөрүү</p>
+                      <p className="font-mono font-black text-rose-300 mt-0.5">{fmt(unexplained)}</p>
+                    </div>
+                    <div className="bg-zinc-950/60 border border-zinc-800/80 rounded-xl p-2">
+                      <p className="text-zinc-500">Нийт алдагдал</p>
+                      <p className="font-mono font-black text-white mt-0.5">{fmt(logged + unexplained)}</p>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* ХАМГИЙН ИХ АЛДАГДАЛТАЙ БАРААНУУД (TOP 3) */}
               <div>
                 <p className="text-xs font-black uppercase text-zinc-500 mb-2.5 tracking-widest">

@@ -8,6 +8,17 @@ import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
 type Gap = { name?: string; unit?: string; qty?: number; money?: number | null };
 
+/** «Тоолсон: 97% (512,137 ₮) · Жороор: 3% (15,080 ₮)». Нийт 0 бол хувь харуулахгүй; хувь нь 100%-д нийлнэ. */
+export function cogsShareLine(counted: unknown, recipe: unknown) {
+  const a = Math.round(Number(counted) || 0);
+  const b = Math.round(Number(recipe) || 0);
+  const total = a + b;
+  const fmt = (n: number) => n.toLocaleString("mn-MN") + " ₮";
+  if (!(total > 0)) return "Тоолсон: " + fmt(a) + " · Жороор: " + fmt(b);
+  const aPct = Math.round((a / total) * 100);
+  return "Тоолсон: " + aPct + "% (" + fmt(a) + ") · Жороор: " + (100 - aPct) + "% (" + fmt(b) + ")";
+}
+
 const money = (v: unknown) => {
   const n = Number(v);
   return v === null || v === undefined || !Number.isFinite(n) ? "—" : Math.round(n).toLocaleString("mn-MN") + " ₮";
@@ -79,6 +90,12 @@ export default function OwnerSummary({
   onClose: () => void;
 }) {
   const ladder = liveAnalytics?.financial_ladder || {};
+  const loggedWasteTotal =
+    (Number(liveAnalytics?.total_logged_spoilage) || 0) +
+    (Number(liveAnalytics?.total_logged_spill) || 0) +
+    (Number(liveAnalytics?.total_logged_testing) || 0) +
+    (Number(liveAnalytics?.total_logged_staff_meal) || 0) +
+    (Number(liveAnalytics?.total_logged_other) || 0);
   const hasRevenue = Number(ladder.revenue || 0) > 0;
   const show = ready && !loading;
   const eventGaps = topGaps(liveAnalytics?.unexplained_gaps);
@@ -87,11 +104,7 @@ export default function OwnerSummary({
   const actualCogs = Number(ladder.actual_cogs || 0);
   const unverifiedTheo = Number(ladder.unverified_theo || 0);
   const cogs = ladder.est_cogs ?? actualCogs + unverifiedTheo;
-  const cogsBreakdown = !show
-    ? null
-    : unverifiedTheo === 0 && actualCogs > 0
-      ? "100% тооллогоор баталгаажсан"
-      : "Тоолсон: " + money(actualCogs) + " · Жороор: " + money(unverifiedTheo);
+  const cogsBreakdown = !show ? null : cogsShareLine(actualCogs, unverifiedTheo);
 
   // Жоргүй зарагдсан POS бүтээгдэхүүнүүд
   const unmatchedNames: string[] = Array.isArray(ladder.unmatched_sales_names)
@@ -327,6 +340,11 @@ export default function OwnerSummary({
                   {show ? (useFallback && betweenLoading ? "…" : gapSignLabel(shownTotal)) : "—"}
                 </p>
               </div>
+              {show && (
+                <p className="text-[11px] text-zinc-500 leading-snug break-words">
+                  Бүртгэгдсэн хаягдал: {money(loggedWasteTotal)} · Нийт алдагдал: {money(loggedWasteTotal + Math.max(0, Number(shownTotal) || 0))}
+                </p>
+              )}
               {!show ? (
                 <p className="text-xs text-zinc-500">—</p>
               ) : useFallback && betweenLoading ? (
