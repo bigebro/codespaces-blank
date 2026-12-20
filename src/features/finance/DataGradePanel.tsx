@@ -303,7 +303,7 @@ export default function DataGradePanel({
   }
 
   return (
-    <section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+    <section id="data-grade-panel" className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
       <div>
         <h3 className="text-base font-black text-white">Өгөгдлийн итгэл</h3>
         <p className="text-sm text-zinc-300 mt-1">

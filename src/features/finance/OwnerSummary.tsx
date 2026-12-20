@@ -33,11 +33,11 @@ function gapSignLabel(v: number | null) {
   return Math.abs(rounded).toLocaleString("mn-MN") + " ₮ " + dir;
 }
 
-function gapQtyLabel(qty: number, unit: string) {
+/** Тоо хэмжээ чиглэлийн үггүй (340 гр). Чиглэлийг ₮-ийн ард л харуулна. */
+function gapQtyAbs(qty: number, unit: string) {
   const rounded = Math.round(qty * 100) / 100;
   if (!Number.isFinite(rounded) || rounded === 0) return "—";
-  const dir = rounded > 0 ? "дутуу" : "илүү";
-  return Math.abs(rounded).toLocaleString() + (unit ? " " + unit : "") + " " + dir;
+  return Math.abs(rounded).toLocaleString() + (unit ? " " + unit : "");
 }
 
 const num = (v: unknown) => {
@@ -249,6 +249,27 @@ export default function OwnerSummary({
   const overallLossPct = lossPct(shownTotal, countedCost);
   const gapPager = usePagination(gaps, 5);
 
+  // Шар «Шалгах» (status "Check") бараа: баталгаажсан нийлбэрт ороогүй. Тайлбаргүй зөрүү = gap_qty − бүртгэсэн хаягдал (тэмдэгтэй, gradeGuide-тай ижил).
+  const reviewRows = (useVerifiedGrades ? gradeRows.filter((g) => g?.status === "Check") : [])
+    .map((g) => {
+      const gap = num(g.gap_qty);
+      const logged = [g.waste_spoilage, g.waste_spill, g.waste_testing, g.waste_staff_meal, g.waste_other].reduce<number>((sum, v) => sum + (num(v) || 0), 0);
+      const unexpl = num(g.unexplained_qty) ?? (gap === null ? null : gap - logged);
+      const surplus = unexpl !== null && unexpl < 0;
+      const price = num(g.unit_price) ?? num(g.price);
+      const moneyAbs = num(g.unexplained_money) ?? (unexpl !== null && price !== null ? unexpl * price : null);
+      return {
+        name: String(g.name || "").trim() || "—",
+        unit: String(g.unit || ""),
+        qty: unexpl,
+        surplus,
+        money: moneyAbs === null ? null : Math.abs(moneyAbs),
+        pct: unexpl === null ? null : surplus ? lossPct(Math.abs(unexpl), g.theoretical_qty) : lossPct(unexpl, g.actual_qty),
+      };
+    })
+    .sort((a, b) => (b.money || 0) - (a.money || 0));
+  const reviewPager = usePagination(reviewRows, 5);
+
   const stats: { label: string; value: string; sub?: string | null; muted?: boolean; key: string }[] = [
     { key: "revenue", label: "Нийт орлого", value: show ? money(ladder.revenue) : "—" },
     { key: "cogs", label: "Өртөг (түүхий эд)", value: show ? money(cogs) : "—", sub: cogsBreakdown },
@@ -387,14 +408,12 @@ export default function OwnerSummary({
                   )}
                 </p>
               </div>
-               {show && (() => {
-                const totalLoss = loggedWasteTotal + Math.max(0, Number(shownTotal) || 0);
-                return (
-                  <p className="text-[11px] text-zinc-500 leading-snug break-words">
-                    Бүртгэгдсэн хаягдал: {money(loggedWasteTotal)} · Нийт алдагдал: {money(totalLoss)} ({lossPctLabel(lossPct(totalLoss, countedCost))})
-                  </p>
-                );
-              })()}
+              {show && (
+                <p className="text-[11px] text-zinc-500 leading-snug break-words">
+                  Бүртгэгдсэн хаягдал: {money(loggedWasteTotal)} · Нийт алдагдал: {money(loggedWasteTotal + Math.max(0, Number(shownTotal) || 0))}{" "}
+                    (орцын {lossPctLabel(lossPct(loggedWasteTotal + Math.max(0, Number(shownTotal) || 0), countedCost))})
+                </p>
+              )}
               {!show ? (
                 <p className="text-xs text-zinc-500">—</p>
               ) : useFallback && betweenLoading ? (
@@ -409,12 +428,40 @@ export default function OwnerSummary({
                         {(gapPager.page - 1) * 5 + i + 1}. {g.name}
                       </span>
                       <span className="shrink-0 ml-auto text-zinc-300 tabular-nums">
-                        {gapQtyLabel(g.qty, g.unit)} · {gapSignLabel(g.money)} · {lossPctLabel(g.pct)}
+                        {gapQtyAbs(g.qty, g.unit)} ({lossPctLabel(g.pct)}) · {gapSignLabel(g.money)}
                       </span>
                     </div>
                   ))}
                   <Pagination page={gapPager.page} totalPages={gapPager.totalPages} total={gaps.length} unit="бараа" onPage={gapPager.setPage} />
                 </>
+              )}
+              {show && reviewRows.length > 0 && (
+                <div className="border-t border-zinc-800 pt-2 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                    <p className="text-xs font-bold text-amber-300">Шалгах {reviewRows.length} бараа (тайланд ороогүй)</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        setTimeout(() => document.getElementById("data-grade-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+                      }}
+                      className="text-xs font-bold text-zinc-300 underline underline-offset-2 cursor-pointer"
+                    >
+                      Өгөгдлийн итгэл →
+                    </button>
+                  </div>
+                  {reviewPager.pageItems.map((r) => (
+                    <div key={r.name + r.unit} className="flex flex-wrap justify-between gap-x-2 gap-y-0.5 text-sm">
+                      <span className="min-w-0 break-words text-zinc-200">{r.name} —</span>
+                      <span className={"shrink-0 ml-auto tabular-nums " + (r.surplus ? "text-sky-300" : "text-amber-300")}>
+                        {r.qty === null ? "—" : gapQtyAbs(r.qty, r.unit)} ({lossPctLabel(r.pct)}) ·{" "}
+                        {r.money === null ? "—" : Math.round(r.money).toLocaleString("mn-MN") + " ₮"}
+                        {r.qty === null || Math.round(r.qty * 100) === 0 ? "" : r.surplus ? " илүүдэл" : " дутуу"}
+                      </span>
+                    </div>
+                  ))}
+                  <Pagination page={reviewPager.page} totalPages={reviewPager.totalPages} total={reviewRows.length} unit="бараа" onPage={reviewPager.setPage} />
+                </div>
               )}
             </div>
           </>
