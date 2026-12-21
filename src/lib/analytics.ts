@@ -876,17 +876,15 @@ for (const key in master) {
     const suggestedOrder = (avgDailyUsage * m.days_of_supply) + activeParLevel - m.live_stock;
     const finalSuggestion = Math.max(0, Math.round(suggestedOrder * 100) / 100);
 
-    let weightedPrice = m.unit_price; 
-    const ingredientPurchases = rawInventoryLogs.filter((log: any) => log.ingredient_id === m.id && log.type === 'purchase');
-    let totalPurchaseCost = 0;
-    ingredientPurchases.forEach((p: any) => {
-      totalPurchaseCost += parseFloat(p.total_cost) || 0;
-    });
-
-    const startQty = m.has_start ? Number(m.start) : 0;
+ let weightedPrice = m.unit_price;
+    const totalPurchaseCost = m.purchase_value || 0;
+    const startQty = m.has_start ? Math.max(0, Number(m.start) || 0) : 0;
     const totalAvailableQty = startQty + m.purchased;
-    if (totalAvailableQty > 0 && totalPurchaseCost > 0) {
-      weightedPrice = ((startQty * m.unit_price) + totalPurchaseCost) / totalAvailableQty;
+    if (m.purchased > 0 && totalPurchaseCost > 0 && totalAvailableQty > 0) {
+      weightedPrice =
+        m.unit_price > 0 && startQty > 0
+          ? ((startQty * m.unit_price) + totalPurchaseCost) / totalAvailableQty
+          : totalPurchaseCost / m.purchased;
     }
 
     if (m.in_period_span && m.start_count_date && m.end_count_date) {
