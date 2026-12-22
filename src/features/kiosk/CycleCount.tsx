@@ -256,9 +256,9 @@ export default function CycleCount({
     : null;
 
   return (
-    <div className="flex flex-col gap-3 h-full min-h-0">
+    <div className="flex flex-1 flex-col gap-2 h-full min-h-0">
       {onModeChange ? (
-        <div className={`grid ${drinksItems.length > 0 ? "grid-cols-3" : "grid-cols-2"} gap-1.5 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80`}>
+        <div className={`shrink-0 grid ${drinksItems.length > 0 ? "grid-cols-3" : "grid-cols-2"} gap-1.5 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80`}>
           {(drinksItems.length > 0 ? (["daily", "drinks", "all"] as const) : (["daily", "all"] as const)).map((mode) => (
             <button
               key={mode}
@@ -283,7 +283,7 @@ export default function CycleCount({
         </div>
       ) : null}
       {onModeChange && drinksDue && countMode === "daily" && drinksItems.length > 0 ? (
-        <div className="flex items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2">
+        <div className="hidden sm:flex shrink-0 items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2">
           <p className="text-xs text-zinc-300">
             {drinksOldestDays !== null ? `Ундаа тоолоод ${drinksOldestDays} хоног боллоо` : "Ундаа хараахан тоологдоогүй байна"}
           </p>
@@ -296,7 +296,7 @@ export default function CycleCount({
           </button>
         </div>
       ) : null}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 shrink-0">
         <div>
           <h2 className="text-lg font-black text-white">{title}</h2>
           <p className="text-xs text-zinc-400">
@@ -313,44 +313,46 @@ export default function CycleCount({
 
       {phase === "count" && (
         <>
-          {showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
-            <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
-              <p className="text-lg font-black text-white">{item.name}</p>
-              <BottleCountFields
-                sizes={item.bottleSizes || []}
-                density={item.densityGPerMl}
-                value={value}
-                onChange={setValue}
-              />
-            </div>
-          ) : showRoughCount({
-              allowRoughCount: item.allowRoughCount,
-              parLevel: item.parLevel,
-              lastPurchaseQty: item.lastPurchaseQty,
-            }, false) ? (
-            <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
-              <p className="text-lg font-black text-white">{item.name}</p>
-              <p className="text-xs text-zinc-400">{item.unit}</p>
-              <RoughCountTaps
-                key={item.id}
-                item={item}
-                unit={item.unit}
-                value={value}
-                onChange={setValue}
-              />
-            </div>
-          ) : (
-          <CountPad
-            name={item.name}
-            unit={item.bottleCountEnabled ? "мл" : item.unit}
-            value={value}
-            onChange={setValue}
-            hint={item.bottleCountEnabled ? BOTTLE_SETUP_FALLBACK : recounting ? "Дахин тоолно уу" : "Ойролцоогоор 2 минут"}
-          />
-          )}
-          {item.unitPrice == null ? <p className="text-sm text-zinc-400">Үнэ алга</p> : null}
-          {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
-          <button type="button" onClick={submitCount} className="h-14 rounded-2xl bg-white text-zinc-950 font-black">
+          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y">
+            {showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
+              <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+                <p className="text-lg font-black text-white">{item.name}</p>
+                <BottleCountFields
+                  sizes={item.bottleSizes || []}
+                  density={item.densityGPerMl}
+                  value={value}
+                  onChange={setValue}
+                />
+              </div>
+            ) : showRoughCount({
+                allowRoughCount: item.allowRoughCount,
+                parLevel: item.parLevel,
+                lastPurchaseQty: item.lastPurchaseQty,
+              }, false) ? (
+              <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+                <p className="text-lg font-black text-white">{item.name}</p>
+                <p className="text-xs text-zinc-400">{item.unit}</p>
+                <RoughCountTaps
+                  key={item.id}
+                  item={item}
+                  unit={item.unit}
+                  value={value}
+                  onChange={setValue}
+                />
+              </div>
+            ) : (
+            <CountPad
+              name={item.name}
+              unit={item.bottleCountEnabled ? "мл" : item.unit}
+              value={value}
+              onChange={setValue}
+              hint={item.bottleCountEnabled ? BOTTLE_SETUP_FALLBACK : recounting ? "Дахин тоолно уу" : "Ойролцоогоор 2 минут"}
+            />
+            )}
+            {item.unitPrice == null ? <p className="text-sm text-zinc-400">Үнэ алга</p> : null}
+            {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
+          </div>
+          <button type="button" onClick={submitCount} className="shrink-0 h-14 rounded-2xl bg-white text-zinc-950 font-black">
             {index + 1 === items.length ? "Дуусгах" : "Дараах"}
           </button>
         </>
@@ -358,7 +360,7 @@ export default function CycleCount({
 
 
       {phase === "confirm" && (
-        <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
           <p className="text-sm text-zinc-200">{IMPLAUSIBLE_COUNT_MESSAGE}</p>
           <p className="text-sm text-zinc-400 font-mono">Оруулсан тоо: {counts[item.id]} {displayUnit(item.unit)}</p>
@@ -386,7 +388,7 @@ export default function CycleCount({
       )}
 
       {phase === "waste" && gapNow && (
-        <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
           <p className="text-sm text-zinc-200">{WASTE_QUESTION}</p>
           <p className="text-sm text-zinc-400">
@@ -418,14 +420,16 @@ export default function CycleCount({
 
       {phase === "wasteQty" && reason && gapNow && (
         <>
-          <CountPad
-            name={item.name}
-            unit={item.unit}
-            value={value}
-            onChange={setValue}
-            hint={`${reason.label}. Хаягдлын тоо. Зөрүү: ${Math.round((gapNow.gapQty || 0) * 1000) / 1000} ${displayUnit(item.unit)}`}
-          />
-          {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
+          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y">
+            <CountPad
+              name={item.name}
+              unit={item.unit}
+              value={value}
+              onChange={setValue}
+              hint={`${reason.label}. Хаягдлын тоо. Зөрүү: ${Math.round((gapNow.gapQty || 0) * 1000) / 1000} ${displayUnit(item.unit)}`}
+            />
+            {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -435,7 +439,7 @@ export default function CycleCount({
               }
               acceptWaste(Number(value));
             }}
-            className="h-14 rounded-2xl bg-white text-zinc-950 font-black"
+            className="shrink-0 h-14 rounded-2xl bg-white text-zinc-950 font-black"
           >
             Хадгалах
           </button>
@@ -443,8 +447,9 @@ export default function CycleCount({
       )}
 
       {phase === "night" && (
-        <div className="space-y-3">
-          {nightPages.pageItems.map((row) => {
+        <>
+          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y space-y-3">
+            {nightPages.pageItems.map((row) => {
             const openQty = counts[row.id];
             const closeQty = row.closeQty;
             const night = closeQty == null || openQty == null ? null : nightDifference(closeQty, openQty);
@@ -462,18 +467,19 @@ export default function CycleCount({
             );
           })}
           <Pagination page={nightPages.page} totalPages={nightPages.totalPages} total={nightPages.total} onPage={nightPages.setPage} unit="бараа" />
+          </div>
           <button
             type="button"
             disabled={saving}
             onClick={() => finish(counts, waste, unexplained)}
-            className="h-14 w-full rounded-2xl bg-white text-zinc-950 font-black disabled:opacity-40"
+            className="shrink-0 h-14 w-full rounded-2xl bg-white text-zinc-950 font-black disabled:opacity-40"
           >
             {saving ? "Хадгалж байна..." : "Хадгалах"}
           </button>
           {unexplained.length > 0 ? (
-            <p className="text-xs text-zinc-400">{UNEXPLAINED_LABEL}: {unexplained.length}</p>
+            <p className="shrink-0 text-xs text-zinc-400">{UNEXPLAINED_LABEL}: {unexplained.length}</p>
           ) : null}
-        </div>
+        </>
       )}
     </div>
   );

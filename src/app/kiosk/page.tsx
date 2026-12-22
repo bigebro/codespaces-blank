@@ -2421,7 +2421,7 @@ const handleCloseShift = async (skipRead = false) => {
   }
 
   return (
-    <div className="h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2.5 sm:p-4 select-none overflow-hidden touch-none">
+    <div className="h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden">
       {/* HEADER */}
       <header className="w-full max-w-2xl lg:max-w-3xl flex justify-between items-center border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
         <div className="flex items-center gap-2.5">
@@ -2443,7 +2443,7 @@ const handleCloseShift = async (skipRead = false) => {
           <div>
             {/* Салбарын нэр */}
             {tenantClientId ? (
-              <h1 className="text-sm sm:text-base font-black tracking-tight text-white uppercase leading-none">
+              <h1 className="text-sm sm:text-base font-black tracking-tight text-white uppercase leading-none truncate max-w-[140px] sm:max-w-none">
                 {tenantClientId} · Таблет
               </h1>
             ) : (
@@ -2464,7 +2464,7 @@ const handleCloseShift = async (skipRead = false) => {
           >
             {lang === "mn" ? "MN" : "EN"}
           </button>
-          <span className="text-[10px] sm:text-xs text-zinc-400 font-bold leading-tight max-w-[8.5rem]">
+          <span className="hidden sm:inline text-xs text-zinc-400 font-bold leading-tight max-w-[8.5rem]">
             {lang === "mn" ? "Одоо MN · EN рүү солих" : "Now EN, tap for MN"}
           </span>
           <button
@@ -5170,7 +5170,7 @@ const handleCloseShift = async (skipRead = false) => {
         )}
         {/* 8. CLOSE SHIFT & POS Z-REPORT */}
         {step === "close_shift" && (
-          <div className="w-full h-full bg-zinc-900 p-4 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
+          <div className="w-full h-full bg-zinc-900 p-3 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
             {!cycleResult ? (
               <CycleCount
                 items={closeCountMode === "all" ? closeAllItems : closeCountMode === "drinks" ? closeDrinksItems : closeItems}
@@ -5192,7 +5192,7 @@ const handleCloseShift = async (skipRead = false) => {
                   <h2 className="text-lg font-black text-zinc-200">Z-тайлан ба касс</h2>
                   <p className="text-xs text-zinc-400">Тооллого дууссан. Зураг ба бэлэн мөнгийг оруулна уу.</p>
                 </div>
-                <div className="space-y-2 py-1 flex-1 overflow-y-auto pr-1">
+                <div className="space-y-2 py-1 flex-1 min-h-0 overflow-y-auto touch-pan-y pr-1">
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
                     <p className="text-xs font-bold text-white mb-1.5">ПОС-ын Z-тайлангийн зураг</p>
                     {posZFile ? (

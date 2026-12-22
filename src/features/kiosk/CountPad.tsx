@@ -29,22 +29,22 @@ export default function CountPad({
   }
 
   return (
-    <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-4">
+    <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-3 space-y-2.5 sm:p-4 sm:space-y-4">
       <div>
-        <p className="text-lg font-black text-white">{name}</p>
-        {hint ? <p className="text-sm text-zinc-400 mt-1">{hint}</p> : null}
+        <p className="text-base sm:text-lg font-black text-white leading-tight">{name}</p>
+        {hint ? <p className="text-xs sm:text-sm text-zinc-400 mt-0.5">{hint}</p> : null}
       </div>
-      <div className="bg-zinc-900 rounded-2xl px-4 py-5 flex items-end justify-between gap-3">
-        <p className="text-4xl font-black text-white font-mono min-h-[48px]">{value || "0"}</p>
-        <p className="text-lg font-bold text-zinc-300 pb-1">{displayUnit(unit)}</p>
+      <div className="bg-zinc-900 rounded-2xl px-3 py-2.5 sm:px-4 sm:py-5 flex items-end justify-between gap-3">
+        <p className="text-3xl sm:text-4xl font-black text-white font-mono min-h-[36px] sm:min-h-[48px]">{value || "0"}</p>
+        <p className="text-base sm:text-lg font-bold text-zinc-300 pb-0.5">{displayUnit(unit)}</p>
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
         {KEYS.map((key) => (
           <button
             key={key}
             type="button"
             onClick={() => press(key)}
-            className={`h-16 rounded-2xl bg-zinc-800 text-white font-black active:bg-zinc-700 ${key === "del" ? "text-sm" : "text-2xl"}`}
+            className={`h-12 sm:h-16 rounded-xl sm:rounded-2xl bg-zinc-800 text-white font-black active:bg-zinc-700 ${key === "del" ? "text-xs sm:text-sm" : "text-xl sm:text-2xl"}`}
           >
             {key === "del" ? "Устгах" : key}
           </button>
