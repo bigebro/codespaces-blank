@@ -82,7 +82,7 @@ export async function POST(request: Request) {
 
     const [{ data: translations }, { data: staff }, worker, { data: recentShifts }] = await Promise.all([
       supabaseAdmin.from("learned_translations").select("original_text, translated_text").eq("client_id", device.clientId),
-      supabaseAdmin.from("profiles").select("id, full_name, role, email, client_id").eq("client_id", device.clientId).order("full_name", { ascending: true }),
+      supabaseAdmin.from("profiles").select("id, full_name, role, email, client_id, pin_code").eq("client_id", device.clientId).order("full_name", { ascending: true }),
       body.workerToken ? requireKioskWorker(body.deviceToken, body.workerToken, device) : Promise.resolve(null),
       supabaseAdmin
         .from("shifts")
@@ -95,13 +95,15 @@ export async function POST(request: Request) {
     const base = {
       ok: true,
       clientId: device.clientId,
-      staff: (staff || []).map((row) => ({
-        id: row.id,
-        full_name: row.full_name,
-        role: row.role,
-        email: row.email,
-        client_id: row.client_id,
-      })),
+        staff: (staff || [])
+        .filter((row) => row.role !== "owner" || Boolean(String(row.pin_code || "").trim()))
+        .map((row) => ({
+          id: row.id,
+          full_name: row.full_name,
+          role: row.role,
+          email: row.email,
+          client_id: row.client_id,
+        })),
       translations: translations || [],
       shiftStatus: computeShiftStatus(recentShifts || []),
     };
