@@ -37,6 +37,20 @@ async function overrideStamp(clientId: string): Promise<string> {
   }
 }
 
+/** Tax mode lives on client_settings. Without this, a new mode can stay hidden for 20 seconds. */
+async function settingsStamp(clientId: string): Promise<string> {
+  try {
+    const { data } = await supabaseAdmin
+      .from("client_settings")
+      .select("updated_at, tax_mode")
+      .eq("client_id", String(clientId || "").trim())
+      .maybeSingle();
+    return data ? `${data.updated_at || ""}:${data.tax_mode || ""}` : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * Same numbers as the dashboard: reuse a result only when the latest inventory log
  * is unchanged. A 5-minute cache was serving stale milk waste (2100 vs 2200).
@@ -47,7 +61,12 @@ export async function getCachedAnalytics(
   end?: string,
 ) {
   const key = cacheKey(clientId, start, end);
-  const stamp = (await latestLogStamp(clientId)) + "|" + (await overrideStamp(clientId));
+  const stamp =
+    (await latestLogStamp(clientId)) +
+    "|" +
+    (await overrideStamp(clientId)) +
+    "|" +
+    (await settingsStamp(clientId));
   const cached = cache.get(key);
   if (cached && cached.stamp === stamp && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return cached.data;

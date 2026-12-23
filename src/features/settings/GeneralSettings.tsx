@@ -565,13 +565,19 @@ export default function GeneralSettings({
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-zinc-200 text-sm font-bold"
               >
                 <option value="auto">
-                  Автомат (300 сая хүртэл 1%, давбал 10%)
+                  Автомат (НӨАТ хасаад 1%, 300 саяас дээш 10%)
                 </option>
                 <option value="simplified_1pct">
-                  Зөвхөн Хялбаршуулсан 1% (Орлогоос)
+                  Хялбаршуулсан 1% (НӨАТ-гүй, орлогоос 1%)
+                </option>
+                <option value="simplified_1pct_vat">
+                  Хялбаршуулсан 1% + НӨАТ 10%
                 </option>
                 <option value="standard_10pct">
-                  Энгийн 10% (Цэвэр ашгаас + НӨАТ)
+                  Энгийн 10% (цэвэр ашгаас 10% + НӨАТ 10%)
+                </option>
+                <option value="none">
+                  Татвар тооцоогүй (0%)
                 </option>
               </select>
             </div>

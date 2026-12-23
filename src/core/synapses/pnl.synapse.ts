@@ -1,3 +1,5 @@
+import { resolveCafeTax } from "@/lib/taxMode";
+
 export interface FixedAssetInput {
   name: string;
   code?: string;
@@ -58,10 +60,6 @@ export function calculateDepreciation(
 }
 
 export function calculatePnlLadder(input: PnlSummaryInput) {
-  const isAbove300M = input.totalRevenue * 12 > 300_000_000;
-  const netRevenue = Math.round(input.totalRevenue / 1.1);
-  const estimatedVat10Pct = input.totalRevenue - netRevenue;
-
   const adjustedCogs = Math.max(
     0,
     input.rawActualCogs -
@@ -79,19 +77,15 @@ export function calculatePnlLadder(input: PnlSummaryInput) {
       input.depreciationTotal
   );
 
-  const ebit = netRevenue - adjustedCogs - adjustedOpex;
-
-  const simplifiedTax1Pct = Math.round(netRevenue * 0.01);
-  const standardTax10Pct = ebit > 0 ? Math.round(ebit * 0.1) : 0;
-
-  let activeTaxAmount = simplifiedTax1Pct;
-  if (
-    input.taxMode === "standard_10pct" ||
-    (input.taxMode === "auto" && isAbove300M)
-  ) {
-    activeTaxAmount = standardTax10Pct;
-  }
-
+  const cafeTax = resolveCafeTax({
+    mode: input.taxMode,
+    totalRevenue: input.totalRevenue,
+    annualizedRevenue: input.totalRevenue * 12,
+    costs: adjustedCogs + adjustedOpex,
+  });
+  const netRevenue = cafeTax.netRevenue;
+  const ebit = cafeTax.ebit;
+  const activeTaxAmount = cafeTax.activeTaxAmount;
   const netProfit = ebit - activeTaxAmount;
   const grossProfit = Math.max(0, netRevenue - adjustedCogs);
 
@@ -112,16 +106,12 @@ export function calculatePnlLadder(input: PnlSummaryInput) {
     netMarginPct:
       netRevenue > 0 ? Number(((netProfit / netRevenue) * 100).toFixed(2)) : 0,
     taxSummary: {
-      isAbove300M,
-      taxMode:
-        input.taxMode === "standard_10pct" ||
-        (input.taxMode === "auto" && isAbove300M)
-          ? "Энгийн 10%"
-          : "Хялбаршуулсан 1%",
-      simplifiedTax1Pct,
-      standardTax10Pct,
+      isAbove300M: cafeTax.isAbove300M,
+      taxMode: cafeTax.label,
+      simplifiedTax1Pct: cafeTax.simplifiedTax1Pct,
+      standardTax10Pct: cafeTax.standardTax10Pct,
       activeTaxAmount,
-      estimatedVat10Pct,
+      estimatedVat10Pct: cafeTax.estimatedVat10Pct,
     },
   };
 }

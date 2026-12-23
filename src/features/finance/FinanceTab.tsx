@@ -27,6 +27,7 @@ import { Pagination, usePagination } from "@/components/shared/ListSearch";
 const FINANCE_CARD_PAGE = 8;
 import TruthMeter from "./TruthMeter";
 import OwnerSummary, { cogsShareLine } from "./OwnerSummary";
+import TaxModeSwitch from "./TaxModeSwitch";
 import { IMPOSSIBLE_TITLE, dashboardTrust, impossibleReasons, isTrustReady, parsePct, trustConfirmedLine, trustEstimateDisplay } from "@/lib/honestDashboard";
 import { staffDisplayName, wasteFeedDetail } from "@/lib/shiftCycle";
 import { sortLogsNewestFirst } from "@/lib/logSort";
@@ -236,6 +237,7 @@ export default function FinanceTab({
             onLastWeek={() => goWeek(addDaysStr(mondayOf(todayUb), -7))}
             onThisMonth={() => handleMonthChange(todayUb.slice(0, 7))}
             onClose={() => setShowSummary(false)}
+            onTaxChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
           />
         )}
         {teamVisited && (
@@ -625,6 +627,12 @@ export default function FinanceTab({
           )}
         </div>
 
+        <TaxModeSwitch
+          clientId={activeClient}
+          currentMode={String(liveAnalytics?.financial_ladder?.tax_mode || "auto")}
+          onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
+        />
+
         {/* ТОХИОЛДОЛ 1: ХЭРЭВ БОРЛУУЛСАН ЦЭС ДҮНД ЖОРГҮЙ БАРАА БАЙВАЛ ШУУД ТҮГЖИНЭ */}
         {liveAnalytics?.financial_ladder?.has_unmapped_recipes ? (
           <div className="bg-zinc-800/60 border-2 border-zinc-700 p-6 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl">
@@ -900,7 +908,10 @@ export default function FinanceTab({
                     3. БОХИР АШИГ
                   </span>
                   <span className="text-xs text-zinc-500">
-                    НӨАТ хассан орлогоос{unverifiedTheo > 0 ? ", онолын өртөг орсон тул тооцоолсон дүн" : ""}
+                    {Number(liveAnalytics?.financial_ladder?.estimated_vat_10pct) > 0
+                      ? "НӨАТ хассан орлогоос"
+                      : "НӨАТ хасаагүй орлогоос"}
+                    {unverifiedTheo > 0 ? ", онолын өртөг орсон тул тооцоолсон дүн" : ""}
                   </span>
                 </div>
                 <span className="font-black text-zinc-200 font-mono">

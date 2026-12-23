@@ -10,6 +10,7 @@ import { formatUbTime } from './formatUbTime';
 import { assemblePhase4 } from './phase4';
 import { isMissingSchemaError } from './countSchema';
 import { ROUGH_REASON, isRoughCountMethod } from './roughCount';
+import { resolveCafeTax } from './taxMode';
 
 function addCalendarDays(day: string, days: number) {
   const [year, month, date] = day.split("-").map(Number);
@@ -1244,10 +1245,6 @@ for (const key in master) {
   });
 
   const scaledMonthlyDepreciation = Math.round(totalMonthlyDepreciation * costScale.multiplier);
-  const isAbove300M = ((totalRevenue / costScale.multiplier) * 12) > 300000000;
-  const netRevenue = Math.round(totalRevenue / 1.1); 
-  const estimatedVat10Pct = totalRevenue - netRevenue; 
-  
   const verifiedRows = grades.filter((row) => row.status === "Verified");
   const verifiedActual = verifiedRows.reduce((sum, row) => sum + (Number(row.actual_money) || 0), 0);
   const verifiedTheo = verifiedRows.reduce((sum, row) => sum + (Number(row.theo_money) || 0), 0);
@@ -1261,17 +1258,22 @@ for (const key in master) {
 
   const adjustedCogs = verifiedActual + unverifiedTheo;
   const adjustedOpex = (dynamicOpexTotal + scaledMonthlyDepreciation) || 0;
-  
-  const finalEbit = (netRevenue - adjustedCogs - adjustedOpex) || 0; 
-  const simplifiedTax1Pct = Math.round(netRevenue * 0.01);
-  const standardTax10Pct = finalEbit > 0 ? Math.round(finalEbit * 0.10) : 0;
-
-  let activeTaxAmount = simplifiedTax1Pct;
-  let activeTaxPct = 1;
-  if (rawSettings?.tax_mode === 'standard_10pct' || (rawSettings?.tax_mode === 'auto' && isAbove300M)) {
-    activeTaxAmount = standardTax10Pct;
-    activeTaxPct = 10;
-  }
+  const annualizedRevenue = costScale.multiplier > 0
+    ? (totalRevenue / costScale.multiplier) * 12
+    : totalRevenue * 12;
+  const cafeTax = resolveCafeTax({
+    mode: rawSettings?.tax_mode,
+    totalRevenue,
+    annualizedRevenue,
+    costs: adjustedCogs + adjustedOpex,
+  });
+  const isAbove300M = cafeTax.isAbove300M;
+  const netRevenue = cafeTax.netRevenue;
+  const estimatedVat10Pct = cafeTax.estimatedVat10Pct;
+  const simplifiedTax1Pct = cafeTax.simplifiedTax1Pct;
+  const standardTax10Pct = cafeTax.standardTax10Pct;
+  const activeTaxAmount = cafeTax.activeTaxAmount;
+  const activeTaxPct = cafeTax.activeTaxPct;
 
   const cashInitial = parseFloat(rawSettings?.initial_cash) || 0;
   const bankInitial = parseFloat(rawSettings?.initial_bank) || 0;
@@ -1543,12 +1545,15 @@ for (const key in master) {
       ebit: effectiveEbit,
       tax: activeTaxAmount,
       tax_pct: activeTaxPct,
+      tax_mode: cafeTax.mode,
+      tax_label: cafeTax.label,
+      estimated_vat_10pct: estimatedVat10Pct,
       net_profit: effectiveNetProfit,
       net_margin: effectiveNetRevenue > 0 ? ((effectiveNetProfit / effectiveNetRevenue) * 100).toFixed(2) + "%" : "0%"
     },
     tax_summary: {
       is_above_300m: isAbove300M,
-      tax_mode: isAbove300M ? "Энгийн 10% (300М-ээс дээш)" : "Хялбаршуулсан 1% (300М хүртэл)",
+      tax_mode: cafeTax.label,
       simplified_1pct: simplifiedTax1Pct,
       standard_10pct: standardTax10Pct,
       active_tax_amount: activeTaxAmount,
