@@ -15,11 +15,13 @@ const CIT_OPTIONS: { value: CitKind; label: string }[] = [
 export default function TaxModeSwitch({
   clientId,
   currentMode,
+  resolvedLabel,
   onChanged,
   compact = false,
 }: {
   clientId: string;
   currentMode: string;
+  resolvedLabel?: string;
   onChanged: () => Promise<void> | void;
   compact?: boolean;
 }) {
@@ -47,6 +49,12 @@ export default function TaxModeSwitch({
     }
   }
 
+ const pickVat = (nextVat: boolean) => {
+    const baseCit: CitKind =
+      cit === "none" || (nextVat && cit === "rev_1") ? "profit_1" : cit;
+    return saveMode(joinTaxMode(nextVat, baseCit));
+  };
+
   const btnCls = (on: boolean) =>
     (compact ? "px-2.5 py-1 rounded-lg text-[11px]" : "px-3 py-1.5 rounded-xl text-xs") +
     " font-bold cursor-pointer disabled:opacity-50 " +
@@ -60,17 +68,17 @@ export default function TaxModeSwitch({
         </span>
         <button
           type="button"
-          disabled={saving || cit === "none" || cit === "auto"}
-          onClick={() => saveMode(joinTaxMode(false, cit))}
-          className={btnCls(!vat && cit !== "none" && cit !== "auto")}
+          disabled={saving}
+          onClick={() => pickVat(false)}
+          className={btnCls(!vat && cit !== "none")}
         >
           Үгүй
         </button>
         <button
           type="button"
-          disabled={saving || cit === "none" || cit === "auto"}
-          onClick={() => saveMode(joinTaxMode(true, cit === "rev_1" ? "profit_1" : cit))}
-          className={btnCls(vat)}
+          disabled={saving}
+          onClick={() => pickVat(true)}
+          className={btnCls(vat && cit !== "none")}
         >
           Тийм (10%)
         </button>
@@ -84,8 +92,7 @@ export default function TaxModeSwitch({
           <button
             key={opt.value}
             type="button"
-            disabled={saving || (vat && opt.value === "rev_1")}
-            title={vat && opt.value === "rev_1" ? "НӨАТ төлөгч орлогоос 1% горимд орохгүй" : undefined}
+            disabled={saving}
             onClick={() => saveMode(joinTaxMode(vat, opt.value))}
             className={btnCls(cit === opt.value)}
           >
@@ -94,6 +101,12 @@ export default function TaxModeSwitch({
         ))}
       </div>
 
+      {cit === "auto" && (
+        <p className="text-xs text-zinc-400">
+          Автомат: НӨАТ-ыг дээрх сонголтоор, татварыг ашгаар (1% эсвэл 10%) бодно
+          {resolvedLabel ? ` (Одоо: ${resolvedLabel})` : ""}.
+        </p>
+      )}
       {error ? <p className="text-xs font-bold text-rose-300">{error}</p> : null}
     </div>
   );

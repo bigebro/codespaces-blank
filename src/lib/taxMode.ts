@@ -26,7 +26,8 @@ export const TAX_MODE_OPTIONS = [
   { value: "profit_10", label: "10% ашгаас (НӨАТ-гүй)" },
   { value: "standard_10pct", label: "10% ашгаас + НӨАТ 10%" },
   { value: "none", label: "0% Татваргүй" },
-  { value: "auto", label: "Автомат (Хуулийн дагуу)" },
+  { value: "auto", label: "Автомат (НӨАТ-гүй)" },
+  { value: "auto_vat", label: "Автомат + НӨАТ 10%" },
 ] as const;
 
 export type TaxMode = (typeof TAX_MODE_OPTIONS)[number]["value"];
@@ -36,7 +37,6 @@ const TAX_MODE_SET = new Set<string>(TAX_MODE_OPTIONS.map((row) => row.value));
 
 export function normalizeTaxMode(value: unknown): TaxMode {
   const mode = String(value || "").trim();
-  // Хуучин 'simplified_1pct_vat' нь хуулиар боломжгүй тул ашгаас 1% + НӨАТ руу хөрвүүлнэ
   if (mode === "simplified_1pct_vat") return "profit_1_vat";
   return TAX_MODE_SET.has(mode) ? (mode as TaxMode) : "auto";
 }
@@ -44,6 +44,10 @@ export function normalizeTaxMode(value: unknown): TaxMode {
 export function splitTaxMode(raw: unknown): { vat: boolean; cit: CitKind } {
   const mode = normalizeTaxMode(raw);
   switch (mode) {
+    case "auto_vat":
+      return { vat: true, cit: "auto" };
+    case "auto":
+      return { vat: false, cit: "auto" };
     case "profit_1_vat":
       return { vat: true, cit: "profit_1" };
     case "standard_10pct":
@@ -54,8 +58,6 @@ export function splitTaxMode(raw: unknown): { vat: boolean; cit: CitKind } {
       return { vat: false, cit: "profit_10" };
     case "none":
       return { vat: false, cit: "none" };
-    case "auto":
-      return { vat: false, cit: "auto" };
     case "profit_1":
     default:
       return { vat: false, cit: "profit_1" };
@@ -63,9 +65,9 @@ export function splitTaxMode(raw: unknown): { vat: boolean; cit: CitKind } {
 }
 
 export function joinTaxMode(vat: boolean, cit: CitKind): TaxMode {
-  if (cit === "auto") return "auto";
+  if (cit === "auto") return vat ? "auto_vat" : "auto";
   if (cit === "none") return "none";
-  if (cit === "rev_1") return "simplified_1pct"; // Хялбаршуулсан 1% орлогоос зөвхөн НӨАТ-гүй үед
+  if (cit === "rev_1") return "simplified_1pct";
   if (cit === "profit_10") return vat ? "standard_10pct" : "profit_10";
   return vat ? "profit_1_vat" : "profit_1";
 }
@@ -90,27 +92,28 @@ export function resolveCafeTax(input: {
   annualizedRevenue: number;
   costs: number;
   asOfDate?: string;
+  annualizer?: number;
 }): CafeTax {
   const mode = normalizeTaxMode(input.mode);
   const rules = taxRulesForDate(input.asOfDate);
   const revenue = Math.round(Number(input.totalRevenue) || 0);
-  const annualized = Number(input.annualizedRevenue) || 0;
   const costs = Number(input.costs) || 0;
+  const annualizer = Number.isFinite(input.annualizer) ? Number(input.annualizer) : 12;
 
   const isNoTax = mode === "none";
-  const isAuto = mode === "auto";
+  const isAuto = mode === "auto" || mode === "auto_vat";
+
+  // Автомат нь НӨАТ-ыг тааж асаахгүй — зөвхөн эзэн НӨАТ "Тийм" сонгосон үед л НӨАТ тооцно
   const chargesVat =
     !isNoTax &&
-    (mode === "profit_1_vat" ||
-      mode === "standard_10pct" ||
-      (isAuto && annualized >= rules.vatMandatoryThreshold));
+    (mode === "auto_vat" || mode === "profit_1_vat" || mode === "standard_10pct");
 
   const netRevenue = chargesVat ? Math.round(revenue / 1.1) : revenue;
   const estimatedVat10Pct = revenue - netRevenue;
   const ebit = netRevenue - costs;
 
   const isRev1 = mode === "simplified_1pct";
-  const isAboveLimit = ebit > 0 && ebit * 12 > rules.sme1PctProfitCeiling;
+  const isAboveLimit = ebit > 0 && ebit * annualizer > rules.sme1PctProfitCeiling;
   const isStandard10 =
     !isNoTax &&
     (mode === "standard_10pct" || mode === "profit_10" || (isAuto && isAboveLimit));

@@ -627,11 +627,12 @@ export default function FinanceTab({
           )}
         </div>
 
-        <TaxModeSwitch
-          clientId={activeClient}
-          currentMode={String(liveAnalytics?.financial_ladder?.tax_mode || "auto")}
-          onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
-        />
+       <TaxModeSwitch
+        clientId={activeClient}
+        currentMode={String(liveAnalytics?.financial_ladder?.tax_mode || "auto")}
+        resolvedLabel={String(liveAnalytics?.financial_ladder?.tax_label || "")}
+        onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
+      />
 
         {/* ТОХИОЛДОЛ 1: ХЭРЭВ БОРЛУУЛСАН ЦЭС ДҮНД ЖОРГҮЙ БАРАА БАЙВАЛ ШУУД ТҮГЖИНЭ */}
         {liveAnalytics?.financial_ladder?.has_unmapped_recipes ? (

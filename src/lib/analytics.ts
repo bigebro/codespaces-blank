@@ -1262,11 +1262,12 @@ for (const key in master) {
     ? (totalRevenue / costScale.multiplier) * 12
     : totalRevenue * 12;
   const cafeTax = resolveCafeTax({
-    mode: rawSettings?.tax_mode,
-    totalRevenue,
-    annualizedRevenue,
-    costs: adjustedCogs + adjustedOpex,
-    asOfDate: endDay,
+  mode: rawSettings?.tax_mode,
+  totalRevenue,
+  annualizedRevenue,
+  costs: adjustedCogs + adjustedOpex,
+  asOfDate: endDay,
+  annualizer: costScale.multiplier > 0 ? 12 / costScale.multiplier : 12,
   });
   const isAbove300M = cafeTax.isAbove300M;
   const netRevenue = cafeTax.netRevenue;
