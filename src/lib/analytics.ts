@@ -1266,6 +1266,7 @@ for (const key in master) {
     totalRevenue,
     annualizedRevenue,
     costs: adjustedCogs + adjustedOpex,
+    asOfDate: endDay,
   });
   const isAbove300M = cafeTax.isAbove300M;
   const netRevenue = cafeTax.netRevenue;

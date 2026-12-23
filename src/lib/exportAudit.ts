@@ -43,7 +43,7 @@ export function exportAuditExcel(
     [
       `3. ${tax.tax_mode || "Хялбаршуулсан ААНОАТ"}`,
       `${Math.round(tax.active_tax_amount || 0).toLocaleString()} ₮`,
-      tax.is_above_300m ? "10.0%" : "1.0%",
+     `${tax.active_tax_pct ?? (tax.is_above_300m ? 10 : 1)}.0%`
     ],
     [],
     ["ДАНС БА ЗАРДЛЫН НЭР", "ДҮН (₮)", "ОРЛОГОД ЭЗЛЭХ %"],
@@ -124,7 +124,7 @@ export function exportAuditExcel(
     [
       "VI. ТАТВАРЫН ДҮН",
       `${Math.round(tax.active_tax_amount || tax.simplified_1pct || 0).toLocaleString()} ₮`,
-      tax.is_above_300m ? "10.0%" : "1.0%",
+   `${tax.active_tax_pct ?? (tax.is_above_300m ? 10 : 1)}.0%`
     ],
     [
       "VII. ЦЭВЭР АШИГ / (АЛДАГДАЛ)",

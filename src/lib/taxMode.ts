@@ -1,18 +1,73 @@
+export const MONGOLIA_TAX_RULES = [
+  {
+    effectiveFrom: "2027-01-01",
+    vatMandatoryThreshold: 400_000_000,  // НӨАТ босго: 400 сая ₮ (2027.01.01-ээс)
+    sme1PctProfitCeiling: 2_500_000_000, // 90% хөнгөлөлт (1% ашгаас): 2.5 тэрбум ₮ хүртэл
+  },
+  {
+    effectiveFrom: "2020-01-01",
+    vatMandatoryThreshold: 50_000_000,   // НӨАТ босго: 50 сая ₮ (2026.12.31 хүртэл)
+    sme1PctProfitCeiling: 1_500_000_000, // 90% хөнгөлөлт (1% ашгаас): 1.5 тэрбум ₮ хүртэл
+  },
+] as const;
+
+export function taxRulesForDate(day?: string) {
+  const target = (day || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  return (
+    MONGOLIA_TAX_RULES.find((r) => target >= r.effectiveFrom) ||
+    MONGOLIA_TAX_RULES[MONGOLIA_TAX_RULES.length - 1]
+  );
+}
+
 export const TAX_MODE_OPTIONS = [
-  { value: "simplified_1pct", label: "1% (НӨАТ-гүй)" },
-  { value: "simplified_1pct_vat", label: "1% + НӨАТ 10%" },
-  { value: "standard_10pct", label: "10% + НӨАТ 10%" },
+  { value: "profit_1", label: "1% ашгаас (НӨАТ-гүй)" },
+  { value: "profit_1_vat", label: "1% ашгаас + НӨАТ 10%" },
+  { value: "simplified_1pct", label: "1% орлогоос (Хялбаршуулсан, НӨАТ-гүй)" },
+  { value: "profit_10", label: "10% ашгаас (НӨАТ-гүй)" },
+  { value: "standard_10pct", label: "10% ашгаас + НӨАТ 10%" },
   { value: "none", label: "0% Татваргүй" },
-  { value: "auto", label: "Автомат" },
+  { value: "auto", label: "Автомат (Хуулийн дагуу)" },
 ] as const;
 
 export type TaxMode = (typeof TAX_MODE_OPTIONS)[number]["value"];
+export type CitKind = "profit_1" | "rev_1" | "profit_10" | "none" | "auto";
 
 const TAX_MODE_SET = new Set<string>(TAX_MODE_OPTIONS.map((row) => row.value));
 
 export function normalizeTaxMode(value: unknown): TaxMode {
   const mode = String(value || "").trim();
+  // Хуучин 'simplified_1pct_vat' нь хуулиар боломжгүй тул ашгаас 1% + НӨАТ руу хөрвүүлнэ
+  if (mode === "simplified_1pct_vat") return "profit_1_vat";
   return TAX_MODE_SET.has(mode) ? (mode as TaxMode) : "auto";
+}
+
+export function splitTaxMode(raw: unknown): { vat: boolean; cit: CitKind } {
+  const mode = normalizeTaxMode(raw);
+  switch (mode) {
+    case "profit_1_vat":
+      return { vat: true, cit: "profit_1" };
+    case "standard_10pct":
+      return { vat: true, cit: "profit_10" };
+    case "simplified_1pct":
+      return { vat: false, cit: "rev_1" };
+    case "profit_10":
+      return { vat: false, cit: "profit_10" };
+    case "none":
+      return { vat: false, cit: "none" };
+    case "auto":
+      return { vat: false, cit: "auto" };
+    case "profit_1":
+    default:
+      return { vat: false, cit: "profit_1" };
+  }
+}
+
+export function joinTaxMode(vat: boolean, cit: CitKind): TaxMode {
+  if (cit === "auto") return "auto";
+  if (cit === "none") return "none";
+  if (cit === "rev_1") return "simplified_1pct"; // Хялбаршуулсан 1% орлогоос зөвхөн НӨАТ-гүй үед
+  if (cit === "profit_10") return vat ? "standard_10pct" : "profit_10";
+  return vat ? "profit_1_vat" : "profit_1";
 }
 
 export type CafeTax = {
@@ -29,44 +84,64 @@ export type CafeTax = {
   label: string;
 };
 
-/**
- * Shelf price is what the POS recorded.
- * Автомат stays the old rule: always take 10% VAT out, then 1% of what's left
- * (or 10% of profit after VAT once a year of sales is over 300M).
- * The other buttons do exactly what they say. 1% (НӨАТ-гүй) does not also cut 10%.
- */
 export function resolveCafeTax(input: {
   mode: unknown;
   totalRevenue: number;
   annualizedRevenue: number;
   costs: number;
+  asOfDate?: string;
 }): CafeTax {
   const mode = normalizeTaxMode(input.mode);
+  const rules = taxRulesForDate(input.asOfDate);
   const revenue = Math.round(Number(input.totalRevenue) || 0);
   const annualized = Number(input.annualizedRevenue) || 0;
   const costs = Number(input.costs) || 0;
-  const isAbove300M = annualized > 300_000_000;
+
   const isNoTax = mode === "none";
-  const isStandard10 = !isNoTax && (mode === "standard_10pct" || (mode === "auto" && isAbove300M));
-  const chargesVat = !isNoTax && (mode === "auto" || mode === "simplified_1pct_vat" || mode === "standard_10pct");
+  const isAuto = mode === "auto";
+  const chargesVat =
+    !isNoTax &&
+    (mode === "profit_1_vat" ||
+      mode === "standard_10pct" ||
+      (isAuto && annualized >= rules.vatMandatoryThreshold));
+
   const netRevenue = chargesVat ? Math.round(revenue / 1.1) : revenue;
   const estimatedVat10Pct = revenue - netRevenue;
   const ebit = netRevenue - costs;
-  const simplifiedTax1Pct = isNoTax ? 0 : Math.round(netRevenue * 0.01);
+
+  const isRev1 = mode === "simplified_1pct";
+  const isAboveLimit = ebit > 0 && ebit * 12 > rules.sme1PctProfitCeiling;
+  const isStandard10 =
+    !isNoTax &&
+    (mode === "standard_10pct" || mode === "profit_10" || (isAuto && isAboveLimit));
+
+  const profitTax1Pct = ebit > 0 ? Math.round(ebit * 0.01) : 0;
+  const revTax1Pct = Math.round(netRevenue * 0.01);
   const standardTax10Pct = !isNoTax && ebit > 0 ? Math.round(ebit * 0.1) : 0;
-  const activeTaxAmount = isNoTax ? 0 : isStandard10 ? standardTax10Pct : simplifiedTax1Pct;
+  const simplifiedTax1Pct = isNoTax ? 0 : isRev1 ? revTax1Pct : profitTax1Pct;
+
+  const activeTaxAmount = isNoTax
+    ? 0
+    : isStandard10
+      ? standardTax10Pct
+      : isRev1
+        ? revTax1Pct
+        : profitTax1Pct;
+
   const activeTaxPct = isNoTax ? 0 : isStandard10 ? 10 : 1;
+  const vatTag = chargesVat ? "НӨАТ 10% + " : "";
   const label = isNoTax
     ? "Татваргүй (0%)"
     : isStandard10
-      ? "Энгийн 10% (ашгаас + НӨАТ)"
-      : chargesVat
-        ? "Хялбаршуулсан 1% + НӨАТ 10%"
-        : "Хялбаршуулсан 1% (НӨАТ-гүй)";
+      ? `${vatTag}10% (ашгаас)`
+      : isRev1
+        ? "1% (орлогоос)"
+        : `${vatTag}1% (ашгаас)`;
+
   return {
     mode,
     chargesVat,
-    isAbove300M,
+    isAbove300M: isAboveLimit,
     netRevenue,
     estimatedVat10Pct,
     ebit,

@@ -237,7 +237,7 @@ export default function FinanceTab({
             onLastWeek={() => goWeek(addDaysStr(mondayOf(todayUb), -7))}
             onThisMonth={() => handleMonthChange(todayUb.slice(0, 7))}
             onClose={() => setShowSummary(false)}
-            onTaxChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
+            // onTaxChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
           />
         )}
         {teamVisited && (
