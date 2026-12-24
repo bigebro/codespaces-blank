@@ -1,6 +1,7 @@
 import { dashboardItemFactsText, gradeFactLines, gradeGuide, itemVarianceFacts, type GradeGuideInput } from "@/lib/gradeGuide";
 import { dashboardTrust, overviewStatusBlock, purchasePctLabel, STATUS_LABEL, normalizeStatus } from "@/lib/honestDashboard";
 import { itemDisplayName, localizedItemName } from "@/lib/itemDisplayName";
+import { ebitText, grossProfitText, netProfitText, profitMissingNotes, taxText } from "@/lib/profitLock";
 
 export type GradeRow = GradeGuideInput & {
   name?: string;
@@ -145,8 +146,10 @@ export function profitFactLine(fin: any): string {
   const tax = n(fin?.tax);
   const taxPct = n(fin?.tax_pct);
   const ebitPart = ebit != null ? `; Татварын өмнөх ашиг: ${mnt(ebit)}` : "";
-  const taxPart = tax != null ? `; Татвар${taxPct != null ? ` (${taxPct}%)` : ""}: ${mnt(tax)}` : "";
-  return `Бохир ашиг: ${mnt(gross)}${tag}; OPEX: ${mnt(fin?.opex)}${scaleTag}${ebitPart}${taxPart}; Цэвэр ашиг (татварын дараа, санхүүгийн табтай ижил): ${mnt(net)}${tag}`;
+  const taxPart = tax != null ? `; Татвар${taxPct != null ? ` (${taxPct}%)` : ""}: ${taxText(fin, mnt(tax))}` : "";
+  const notes = profitMissingNotes(fin);
+  const notePart = notes.length > 0 ? `; ${notes.join(" ")}` : "";
+  return `Бохир ашиг: ${grossProfitText(fin, mnt(gross))}${tag}; OPEX: ${mnt(fin?.opex)}${scaleTag}${ebitPart ? `; Татварын өмнөх ашиг: ${ebitText(fin, mnt(ebit))}` : ""}${taxPart}; Цэвэр ашиг (татварын дараа, санхүүгийн табтай ижил): ${netProfitText(fin, mnt(net))}${tag}${notePart}`;
 }
 
 /** Хугацааны баталгаажсан нийт дүн + барааны мөр. Шар мөрийг нийт дүнгээс 0 гэж үзэхгүй. */
