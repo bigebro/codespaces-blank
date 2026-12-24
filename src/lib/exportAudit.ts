@@ -1,4 +1,5 @@
 import { countMethodLabel } from "@/lib/roughCount";
+import { ebitText, grossProfitText, netProfitText, taxText } from "@/lib/profitLock";
 import * as XLSX from "xlsx";
 
 export function exportAuditExcel(
@@ -21,6 +22,12 @@ export function exportAuditExcel(
   const ym = startDate.substring(0, 7);
   const wb = XLSX.utils.book_new();
 
+  // Санхүүгийн табтай ижил тоо: өртөг = est_cogs, бохир ашиг = gross_profit.
+  // Санхүү ашгийг түгжсэн үед (жоргүй цэс) болон өртөг 0 ₮ үед ашиг, ашгаас бодогдсон татварыг чаттай ижил «—» гэж харуулна.
+  const money = (v: unknown) => `${Math.round(Number(v) || 0).toLocaleString()} ₮`;
+  const cogsShown = fin.est_cogs ?? (Number(fin.actual_cogs) || 0) + (Number(fin.unverified_theo) || 0);
+  const chargesVat = ["profit_1_vat", "standard_10pct", "auto_vat", "simplified_1pct_vat"].includes(String(fin.tax_mode || ""));
+
   // =========================================================================
   // 1. ОРЛОГО_ҮР_ДҮН (P&L - MTA & САНГИЙН ЯАМ СТ-2 МАЯГТ)
   // =========================================================================
@@ -31,7 +38,9 @@ export function exportAuditExcel(
     [],
     ["[ E-TAX.MTA.MN ТАТВАРЫН ТАЙЛАНД ШИВЭХ ДҮН ]", "", ""],
     [
-      "1. Нийт борлуулалтын орлого (ПОС, НӨАТ-тай дүн)",
+      chargesVat
+        ? "1. Нийт борлуулалтын орлого (ПОС, НӨАТ-тай дүн)"
+        : "1. Нийт борлуулалтын орлого (ПОС, НӨАТ-гүй дүн)",
       `${Math.round(fin.revenue || 0).toLocaleString()} ₮`,
       "-",
     ],
@@ -42,7 +51,7 @@ export function exportAuditExcel(
     ],
     [
       `3. ${tax.tax_mode || "Хялбаршуулсан ААНОАТ"}`,
-      `${Math.round(tax.active_tax_amount || 0).toLocaleString()} ₮`,
+      taxText(fin, money(tax.active_tax_amount)),
      `${tax.active_tax_pct ?? (tax.is_above_300m ? 10 : 1)}.0%`
     ],
     [],
@@ -55,9 +64,9 @@ export function exportAuditExcel(
     [],
     [
       "II. БОРЛУУЛСАН БҮТЭЭГДЭХҮҮНИЙ ӨРТӨГ (COGS)",
-      `${Math.round(fin.actual_cogs || 0).toLocaleString()} ₮`,
+      money(cogsShown),
       fin.revenue > 0
-        ? `${((fin.actual_cogs / fin.revenue) * 100).toFixed(2)}%`
+        ? `${((cogsShown / fin.revenue) * 100).toFixed(2)}%`
         : "0%",
     ],
     [
@@ -85,7 +94,7 @@ export function exportAuditExcel(
     [],
     [
       "III. БОХИР АШИГ (GROSS PROFIT)",
-      `${Math.round(fin.revenue - fin.actual_cogs || 0).toLocaleString()} ₮`,
+      grossProfitText(fin, money(fin.gross_profit)),
       fin.gross_margin || "0%",
     ],
     [],
@@ -116,19 +125,19 @@ export function exportAuditExcel(
     [],
     [
       "V. ТАТВАРЫН ӨМНӨХ АШИГ (EBIT)",
-      `${Math.round(fin.ebit || 0).toLocaleString()} ₮`,
+      ebitText(fin, money(fin.ebit)),
       fin.revenue > 0
         ? `${((fin.ebit / fin.revenue) * 100).toFixed(2)}%`
         : "0%",
     ],
     [
       "VI. ТАТВАРЫН ДҮН",
-      `${Math.round(tax.active_tax_amount || tax.simplified_1pct || 0).toLocaleString()} ₮`,
+      taxText(fin, money(tax.active_tax_amount || tax.simplified_1pct)),
    `${tax.active_tax_pct ?? (tax.is_above_300m ? 10 : 1)}.0%`
     ],
     [
       "VII. ЦЭВЭР АШИГ / (АЛДАГДАЛ)",
-      `${Math.round(fin.net_profit || 0).toLocaleString()} ₮`,
+      netProfitText(fin, money(fin.net_profit)),
       fin.net_margin || "0%",
     ],
   );
