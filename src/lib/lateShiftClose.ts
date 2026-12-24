@@ -1,0 +1,149 @@
+// Өмнөх өдрийн ээлжийг маргааш өглөө хаах: тооллогын огноо, ээлжийн дуусах цаг, таблетын энгийн асуулт.
+// Цэвэр функцууд: өгөгдлийн сангаас уншихгүй, бичихгүй.
+import { addDaysStr, ubDay, ubDayEndIso } from "./ubDate";
+
+/** Ээлжийн бизнесийн өдөр: ээлж эхэлсэн Улаанбаатарын өдөр (Z тайлангийн өдөртэй ижил). */
+export function shiftBusinessDay(startTime: string): string {
+  return ubDay(startTime);
+}
+
+/** Ээлж өмнөх бизнесийн өдөр эхэлсэн бөгөөд өнөөдөр хаагдаж байна уу. */
+export function isLateClose(startTime: string | null | undefined, nowIso: string): boolean {
+  if (!startTime) return false;
+  const start = new Date(startTime).getTime();
+  const now = new Date(nowIso).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(now)) return false;
+  return shiftBusinessDay(startTime) < ubDay(nowIso);
+}
+
+/**
+ * Хаалтын тооллого, хаягдал, зөрүү, кассын огноо.
+ * Өмнөх өдрийн ээлж бол тухайн бизнесийн өдрийн төгсгөл (УБ 23:59:59.999):
+ * тухайн өдрийн тайлан үүнийг эцсийн тооллогоор, дараагийн өдөр эхлэлийн тооллогоор авна.
+ * Тухайн өдөртөө хаавал одоогийн агшин хэвээр.
+ */
+export function closeLogDate(startTime: string | null | undefined, nowIso: string): string {
+  if (!isLateClose(startTime, nowIso)) return nowIso;
+  return new Date(ubDayEndIso(shiftBusinessDay(String(startTime)))).toISOString();
+}
+
+function monthDayText(day: string): string {
+  return `${Number(day.slice(5, 7))}-р сарын ${Number(day.slice(8, 10))}`;
+}
+
+/** Таблет дээрх энгийн асуулт. Өмнөх өдрийн нээлттэй ээлж байхгүй бол null. */
+export function lateClosePrompt(startTime: string | null | undefined, nowIso: string): string | null {
+  if (!isLateClose(startTime, nowIso)) return null;
+  const day = shiftBusinessDay(String(startTime));
+  if (day === addDaysStr(ubDay(nowIso), -1)) return "Өчигдрийн ээлжээ тоолоод хаах уу?";
+  return `${monthDayText(day)}-ны ээлжээ тоолоод хаах уу?`;
+}
+
+/** Цагийн ажилтнаас дууссан цагийг асуух текст. */
+export function endTimeQuestion(startTime: string, nowIso: string): string {
+  const day = shiftBusinessDay(startTime);
+  if (day === addDaysStr(ubDay(nowIso), -1)) return "Өчигдөр хэдэн цагт ажлаа дуусгасан бэ?";
+  return `${monthDayText(day)}-нд хэдэн цагт ажлаа дуусгасан бэ?`;
+}
+
+/** УБ цагаар «HH:MM». */
+export function ubClock(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ulaanbaatar",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(iso));
+  const h = parts.find((p) => p.type === "hour")?.value || "00";
+  const m = parts.find((p) => p.type === "minute")?.value || "00";
+  return `${h}:${m}`;
+}
+
+/**
+ * Оруулсан «HH:MM»-г ээлжийн бизнесийн өдрийн УБ цаг болгоно.
+ * Эхэлснээс хойш, тухайн өдрийн төгсгөлөөс өмнө байх ёстой. Буруу бол null (таамаг цаг хадгалахгүй).
+ */
+export function answeredEndIso(startTime: string, hhmm: string): string | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  const day = shiftBusinessDay(startTime);
+  const iso = new Date(`${day}T${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:00+08:00`).toISOString();
+  const t = new Date(iso).getTime();
+  if (!(t > new Date(startTime).getTime())) return null;
+  if (t > new Date(ubDayEndIso(day)).getTime()) return null;
+  return iso;
+}
+
+type ShiftTimes = {
+  character_role?: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  is_active?: boolean | null;
+};
+
+/**
+ * Урьдчилан бөглөх цаг: тухайн хүний хамгийн сүүлийн хэвийн хаалт (эхэлсэн өдөртөө хаасан),
+ * эсвэл өмнө нь өөрөө оруулсан дуусах цаг (end_time нь ээлжийн бизнесийн өдөртөө байгаа).
+ * Маргааш нь хаасан, цаг нь оруулаагүй ээлжийн end_time-г ашиглахгүй.
+ */
+export function prefillEndClock(shifts: ShiftTimes[], workerName: string): string | null {
+  const mine = (shifts || [])
+    .filter((s) => s && s.end_time && s.start_time && s.is_active === false)
+    .filter((s) => String(s.character_role || "") === workerName)
+    .filter((s) => ubDay(String(s.end_time)) === ubDay(String(s.start_time)))
+    .filter((s) => new Date(String(s.end_time)).getTime() > new Date(String(s.start_time)).getTime())
+    .sort((a, b) => new Date(String(b.start_time)).getTime() - new Date(String(a.start_time)).getTime());
+  return mine[0]?.end_time ? ubClock(String(mine[0].end_time)) : null;
+}
+
+export type HoursAsk = { ask: boolean; question: string | null; prefill: string | null };
+
+/**
+ * Хэзээ асуух вэ: өмнөх өдрийн ээлж, ээлжийн хүн цагийн хөлстэй, эзэн биш, ээлжид ганц хүн ажилласан,
+ * урьдчилан бөглөх цаг байгаа. Бусад үед асуухгүй.
+ */
+export function hoursAsk(input: {
+  startTime: string | null | undefined;
+  nowIso: string;
+  salaryType: string | null | undefined;
+  role: string | null | undefined;
+  staffCount: number;
+  prefill: string | null;
+  /** Хааж байгаа хүн ээлжийн хүн мөн эсэх. */
+  samePerson: boolean;
+}): HoursAsk {
+  const none = { ask: false, question: null, prefill: null };
+  if (!input.startTime || !isLateClose(input.startTime, input.nowIso)) return none;
+  if (!input.samePerson) return none;
+  if (String(input.role || "").toLowerCase() === "owner") return none;
+  if (String(input.salaryType || "hourly") !== "hourly") return none;
+  if (input.staffCount !== 1) return none;
+  if (!input.prefill) return none;
+  return { ask: true, question: endTimeQuestion(input.startTime, input.nowIso), prefill: input.prefill };
+}
+
+export const CHECK_MOVED_NOTE = " · Шалгах: тооллогын өмнө орлого эсвэл хөдөлгөөн бүртгэгдсэн";
+export const CHECK_SALES_NOTE = " · Шалгах: тооллогын өмнө борлуулалт бүртгэгдсэн";
+
+/**
+ * Хожуу хаалтад бараа бүрийн огноо: logDate-ээс хойш (тоолохоос өмнө) бүртгэлтэй бараа nowIso,
+ * бусад нь logDate. Тооллого аль хэдийн багтаасан өглөөний орлого/хөдөлгөөнийг нөөц хоёр дахин тоолохгүй.
+ */
+export function lateCloseRowDate(late: boolean, ingredientId: string | null | undefined, movedIds: Set<string>, logDate: string, nowIso: string): string {
+  if (!late) return nowIso;
+  if (ingredientId && movedIds.has(String(ingredientId))) return nowIso;
+  return logDate;
+}
+
+/** Нөөцийн trigger-ийн дүрэм: хамгийн сүүлийн тооллого (date, created_at) + түүнээс хойшхи бусад мөр. */
+export function stockByTriggerRule(rows: { type: string; quantity: number; date: string; created_at?: string | null }[]): number | null {
+  const t = (v: string | null | undefined) => new Date(String(v || "")).getTime();
+  const counts = rows.filter((r) => r.type === "count").sort((a, b) => t(b.date) - t(a.date) || t(b.created_at) - t(a.created_at));
+  if (!counts.length) return null;
+  const latest = counts[0];
+  const movement = rows.filter((r) => r.type !== "count" && t(r.date) > t(latest.date)).reduce((s, r) => s + (Number(r.quantity) || 0), 0);
+  return (Number(latest.quantity) || 0) + movement;
+}

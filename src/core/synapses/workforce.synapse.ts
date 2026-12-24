@@ -1,5 +1,6 @@
 export interface ShiftLogInput {
   id: string;
+  is_active?: boolean | null;
   character_role?: string;
   start_time: string;
   end_time?: string | null;
@@ -26,6 +27,12 @@ export function calculateStaffPayroll(
   > = {};
 
   shifts.forEach((shift) => {
+    // Хожуу хаагдсан, дуусах цаг нь тодорхойгүй ээлж: хүнийг жагсаалтад үлдээж, 0 минут нэмнэ.
+    if (shift.start_time && !shift.end_time && shift.is_active === false) {
+      const workerKey = shift.character_role || "Ажилтан";
+      if (!staffHoursMap[workerKey]) staffHoursMap[workerKey] = { role: workerKey, totalMinutes: 0, shiftCount: 0 };
+      staffHoursMap[workerKey].shiftCount += 1;
+    }
     if (shift.start_time && shift.end_time) {
       const workerKey = shift.character_role || "Ажилтан";
       const start = new Date(shift.start_time).getTime();

@@ -1283,6 +1283,12 @@ for (const key in master) {
   const staffHoursMap: Record<string, { role: string; totalMinutes: number; shiftCount: number }> = {};
 
   (rawShifts || []).forEach((shift: any) => {
+    // Хожуу хаагдсан, дуусах цаг нь тодорхойгүй ээлж: хүнийг жагсаалтад үлдээж, 0 минут нэмнэ.
+    if (shift.start_time && !shift.end_time && shift.is_active === false) {
+      const workerKey = shift.character_role || "Ажилтан";
+      if (!staffHoursMap[workerKey]) staffHoursMap[workerKey] = { role: workerKey, totalMinutes: 0, shiftCount: 0 };
+      staffHoursMap[workerKey].shiftCount += 1;
+    }
     if (shift.start_time && shift.end_time) {
       const workerKey = shift.character_role || "Ажилтан";
       const durationMs = new Date(shift.end_time).getTime() - new Date(shift.start_time).getTime();
@@ -1365,7 +1371,7 @@ for (const key in master) {
   const formattedShifts = (rawShifts || []).map((s: any) => ({
     worker: s.character_role || "Ерөнхий ажилтан",
     start_time: s.start_time ? new Date(s.start_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : "-",
-    end_time: s.end_time ? new Date(s.end_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : "Хаагдаагүй (Идэвхтэй)",
+    end_time: s.end_time ? new Date(s.end_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : s.is_active === false ? "—" : "Хаагдаагүй (Идэвхтэй)",
     is_active: s.is_active,
     tasks_done: s.daily_tasks_checklist || [],
     pos_z_image_url: s.pos_z_image_url || null,
@@ -1458,7 +1464,7 @@ for (const key in master) {
       let shiftLabel = log.date ? `Тоолсон цаг ${stamp(log.date)}` : "Ээлж алга";
       if (shift?.start_time) {
         const start = stamp(shift.start_time);
-        shiftLabel = shift.end_time ? `${start} – ${stamp(shift.end_time)}` : start;
+        shiftLabel = shift.end_time ? `${start} – ${stamp(shift.end_time)}` : shift.is_active === false ? `${start} – —` : start;
       }
       return {
         id: log.id,

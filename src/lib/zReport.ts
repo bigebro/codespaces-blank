@@ -346,3 +346,126 @@ export function businessDateIso(day: string): string {
 export function zSidecarPath(imagePath: string): string {
   return imagePath.replace(/\.[a-z0-9]+$/i, "") + ".z.json";
 }
+
+// ===== Нэг өдрийн хоёр дахь Z тайлан =====
+
+export type ZCompareLine = { name: string; qty: number; amount?: number | null };
+export type ZCompareRead = { lines: ZCompareLine[]; total: number | null };
+
+export type ZSecondDecision =
+  | { kind: "duplicate" }
+  | { kind: "review"; reason: "cumulative" | "different" | "no_saved_reading" | "unclear"; suggested: ZSaveLine[] };
+
+export const Z_SECOND_MSG = {
+  duplicate: "Энэ Z тайлан өмнө нь бүртгэгдсэн тул дахин хадгалсангүй.",
+  review: "Энэ өдрийн борлуулалт өмнө нь орсон тул Z тайланг эзний шалгалтад үлдээлээ.",
+  cumulative: "Хоёр дахь Z тайлан өдрийн нийлбэр байж магадгүй. Зөвхөн зөрүүг нь эзэн шалгана.",
+  noSaved: "Энэ өдрийн борлуулалт өөр замаар орсон тул Z тайланг эзний шалгалтад үлдээлээ.",
+} as const;
+
+function sumLines(lines: ZCompareLine[]): Map<string, { name: string; qty: number; amount: number | null }> {
+  const map = new Map<string, { name: string; qty: number; amount: number | null }>();
+  for (const l of lines || []) {
+    const k = key(String(l?.name || ""));
+    if (!k) continue;
+    const prev = map.get(k);
+    const amount = l.amount === null || l.amount === undefined || !Number.isFinite(Number(l.amount)) ? null : Number(l.amount);
+    if (!prev) map.set(k, { name: String(l.name), qty: Number(l.qty) || 0, amount });
+    else {
+      prev.qty += Number(l.qty) || 0;
+      prev.amount = prev.amount === null || amount === null ? null : prev.amount + amount;
+    }
+  }
+  return map;
+}
+
+/**
+ * Хоёр дахь Z тайланг эхний хадгалсан уншилттай тулгана.
+ * Ижил баримт: мөр бүрийн нэр (цэвэрлэсэн) ба тоо ижил, нийт дүн 10₮ дотор ижил, мөрийн дүн байвал 1₮ дотор ижил.
+ * Өдрийн нийлбэр: нийт дүн нь эхнийхээс их, эхний мөр бүр хоёр дахид байгаа, тоо бүр эхнийхээс багагүй,
+ * дор хаяж нэг тоо их. Зөрүү = хоёр дахь − эхний (тоогоор).
+ * Бусад, эргэлзээтэй тохиолдол, хадгалсан уншилтгүй бол эзний шалгалт.
+ */
+export function compareSecondZ(
+  first: ZCompareRead | null,
+  second: ZCompareRead,
+  secondLines: ZSaveLine[],
+): ZSecondDecision {
+  if (!first || !first.lines?.length || first.total === null || first.total === undefined) {
+    return { kind: "review", reason: "no_saved_reading", suggested: [] };
+  }
+  if (!second.lines?.length || second.total === null || second.total === undefined) {
+    return { kind: "review", reason: "unclear", suggested: [] };
+  }
+  const a = sumLines(first.lines);
+  const b = sumLines(second.lines);
+  const totalsSame = Math.abs(first.total - second.total) <= TOTAL_TOLERANCE;
+
+  let same = totalsSame && a.size === b.size;
+  if (same) {
+    for (const [k, fa] of a) {
+      const sb = b.get(k);
+      if (!sb || sb.qty !== fa.qty) {
+        same = false;
+        break;
+      }
+      if (fa.amount !== null && sb.amount !== null && Math.abs(fa.amount - sb.amount) > LINE_TOLERANCE) {
+        same = false;
+        break;
+      }
+    }
+  }
+  if (same) return { kind: "duplicate" };
+
+  let cumulative = second.total > first.total + TOTAL_TOLERANCE;
+  let grew = false;
+  if (cumulative) {
+    for (const [k, fa] of a) {
+      const sb = b.get(k);
+      if (!sb || sb.qty < fa.qty) {
+        cumulative = false;
+        break;
+      }
+      if (sb.qty > fa.qty) grew = true;
+    }
+    for (const [k, sb] of b) if (!a.has(k) && sb.qty > 0) grew = true;
+  }
+  if (cumulative && grew) {
+    // Зөрүүг хоёр дахь уншилтын хадгалах мөрүүдээс тоогоор гаргана.
+    const remaining = new Map<string, number>();
+    for (const [k, fa] of a) remaining.set(k, fa.qty);
+    const suggested: ZSaveLine[] = [];
+    for (const line of secondLines || []) {
+      const k = key(line.zName);
+      const used = remaining.get(k) || 0;
+      const take = Math.min(used, line.qty);
+      remaining.set(k, used - take);
+      const diff = line.qty - take;
+      if (diff > 0) {
+        const unit = line.qty > 0 ? line.revenue / line.qty : 0;
+        suggested.push({ ...line, qty: diff, revenue: Math.round(unit * diff * 100) / 100 });
+      }
+    }
+    return { kind: "review", reason: "cumulative", suggested };
+  }
+  return { kind: "review", reason: totalsSame ? "unclear" : "different", suggested: [] };
+}
+
+/**
+ * Тухайн өдрийн бусад бүх уншилттай тулгана (хадгалсан, хэсэгчилсэн, шалгалтад үлдсэн, давхардсан).
+ * Аль нэгтэй нь ижил баримт бол давхардал. Зөрүүг зөвхөн хадгалсан мөртэй өөр уншилт яг нэг байвал санал болгоно;
+ * олон бол «unclear», зөрүүгүй. Бусад уншилт байхгүй бол хадгалсан уншилтгүй гэж үзнэ.
+ */
+export function compareAgainstDayReadings(
+  others: { read: ZCompareRead; hasSavedLines: boolean }[],
+  second: ZCompareRead,
+  secondLines: ZSaveLine[],
+): ZSecondDecision {
+  const withLines = (others || []).filter((o) => o.read && Array.isArray(o.read.lines) && o.read.lines.length);
+  if (!withLines.length) return { kind: "review", reason: "no_saved_reading", suggested: [] };
+  const results = withLines.map((o) => compareSecondZ(o.read, second, secondLines));
+  if (results.some((r) => r.kind === "duplicate")) return { kind: "duplicate" };
+  const savedOnes = withLines.filter((o) => o.hasSavedLines);
+  if (savedOnes.length !== 1) return { kind: "review", reason: savedOnes.length === 0 ? "no_saved_reading" : "unclear", suggested: [] };
+  return compareSecondZ(savedOnes[0].read, second, secondLines);
+}
