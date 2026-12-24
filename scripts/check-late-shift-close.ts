@@ -10,6 +10,10 @@ import {
   prefillEndClock,
   lateCloseRowDate,
   stockByTriggerRule,
+  ownerCanFillEnd,
+  ownerEndIso,
+  shiftClosedAt,
+  missingHoursNote,
 } from "../src/lib/lateShiftClose";
 import { selectCountBounds } from "../src/lib/analytics";
 import { computeBetweenCounts, lastTwoCounts } from "../src/lib/betweenCounts";
@@ -321,6 +325,78 @@ check("third cumulative receipt: more than one saved reading, review as unclear 
   }, [save("Латте", 14, 112000), save("Американо", 5, 30000), save("Круассан", 2, 12000)]);
   assert.equal(one.kind, "review");
   if (one.kind === "review") assert.equal(one.reason, "cumulative");
+});
+
+// Эзэн дуусах цаг оруулах
+const payProfiles = [
+  { id: "1", full_name: "Болд", role: "manager", salary_type: "fixed", base_rate: 1200000 },
+  { id: "2", full_name: "Сараа", role: "barista", salary_type: "hourly", base_rate: 6500 },
+  { id: "3", full_name: "Эзэн", role: "owner", salary_type: "hourly", base_rate: 0 },
+];
+const known0 = { id: "b", character_role: "barista (Сараа)", start_time: ub("2026-12-20T08:00:00"), end_time: ub("2026-12-20T16:00:00"), is_active: false };
+const unknownSaraa = { id: "u1", character_role: "barista (Сараа)", start_time: ub("2026-12-21T08:00:00"), end_time: null, is_active: false };
+
+check("no answer: hourly shift adds 0 minutes and the notice names the count", () => {
+  const rows = calculateStaffPayroll([known0, unknownSaraa, { ...unknownSaraa, id: "u2", start_time: ub("2026-12-22T08:00:00") }], payProfiles);
+  const saraa = rows.find((r) => r.worker_name === "barista (Сараа)")!;
+  assert.equal(saraa.total_hours, 8);
+  assert.equal(saraa.base_salary, 52000);
+  assert.equal(saraa.missing_end_count, 2);
+  assert.equal(saraa.hours_note, "Дуусах цаг нь ороогүй 2 ээлжийн цаг цалинд ороогүй байна.");
+  assert.equal(missingHoursNote(1), "Дуусах цаг нь ороогүй 1 ээлжийн цаг цалинд ороогүй байна.");
+  assert.equal(missingHoursNote(0), null);
+});
+
+check("owner enters a time: pay equals the existing formula's result", () => {
+  const end = ownerEndIso(unknownSaraa.start_time, "17:00", ub("2026-12-22T09:00:00"));
+  assert.equal(end, ub("2026-12-21T17:00:00"));
+  const filled = { ...unknownSaraa, end_time: end };
+  const rows = calculateStaffPayroll([known0, filled], payProfiles);
+  const expected = calculateStaffPayroll([known0, { ...unknownSaraa, end_time: ub("2026-12-21T17:00:00") }], payProfiles);
+  assert.deepEqual(rows, expected);
+  const saraa = rows.find((r) => r.worker_name === "barista (Сараа)")!;
+  assert.equal(saraa.total_hours, 17);
+  assert.equal(saraa.base_salary, Math.round(17 * 6500));
+  assert.equal(saraa.hours_note, null);
+  assert.equal(ownerCanFillEnd(filled, payProfiles), false);
+});
+
+check("fixed salary and the owner get neither input nor notice", () => {
+  const fixed = { id: "f", character_role: "manager (Болд)", start_time: ub("2026-12-21T08:00:00"), end_time: null, is_active: false };
+  const owner = { id: "o", character_role: "owner (Эзэн)", start_time: ub("2026-12-21T08:00:00"), end_time: null, is_active: false };
+  assert.equal(ownerCanFillEnd(fixed, payProfiles), false);
+  assert.equal(ownerCanFillEnd(owner, payProfiles), false);
+  assert.equal(ownerCanFillEnd(unknownSaraa, payProfiles), true);
+  // Профайл олдохгүй бол цалинтай адил цагийн хөлс гэж үзнэ.
+  assert.equal(ownerCanFillEnd({ ...unknownSaraa, character_role: "barista (Хэн ч биш)" }, payProfiles), true);
+  assert.equal(ownerCanFillEnd({ ...unknownSaraa, is_active: true }, payProfiles), false);
+  const rows = calculateStaffPayroll([fixed, owner], payProfiles);
+  for (const r of rows) assert.equal(r.hours_note, null);
+});
+
+check("an existing end time is never overwritten", () => {
+  const filled = { ...unknownSaraa, end_time: ub("2026-12-21T17:00:00") };
+  assert.equal(ownerCanFillEnd(filled, payProfiles), false);
+  // UPDATE өөрөө зөвхөн хоосон end_time, хаагдсан ээлжид үйлчилнэ.
+  const route = readFileSync("src/app/api/dashboard/shift-end/route.ts", "utf8");
+  assert.ok(route.includes('.eq("is_active", false)') && route.includes('.is("end_time", null)'));
+  assert.ok(route.includes('.eq("client_id", clientId)'));
+});
+
+check("a time before the start is rejected", () => {
+  assert.equal(ownerEndIso(unknownSaraa.start_time, "07:00", ub("2026-12-22T09:00:00")), null);
+  assert.equal(ownerEndIso(unknownSaraa.start_time, "08:00", null), null);
+  assert.equal(ownerEndIso(unknownSaraa.start_time, "abc", null), null);
+  // Жинхэнэ хаасан агшнаас хойшхи цаг хүлээж авахгүй.
+  assert.equal(ownerEndIso(unknownSaraa.start_time, "10:00", ub("2026-12-21T09:30:00")), null);
+  assert.equal(shiftClosedAt([{ counted_at: ub("2026-12-22T09:00:00") }, { counted_at: ub("2026-12-22T09:05:00") }]), ub("2026-12-22T09:05:00"));
+  assert.equal(shiftClosedAt([]), null);
+});
+
+check("after midnight: cannot be entered, because it would move the shift to the next day in phase4", () => {
+  const evening = ub("2026-12-21T18:00:00");
+  assert.equal(ownerEndIso(evening, "01:00", ub("2026-12-22T09:00:00")), null);
+  assert.equal(ownerEndIso(evening, "23:30", ub("2026-12-22T09:00:00")), ub("2026-12-21T23:30:00"));
 });
 
 console.log(`late shift close checks passed (${passed})`);
