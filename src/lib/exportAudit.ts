@@ -236,7 +236,7 @@ export function exportAuditExcel(
         p.worker_name,
         p.role || "Ажилтан",
         p.salary_type === "fixed" ? "Тогтмол сар" : "Цагийн хөлс",
-        p.salary_type === "fixed" ? "1 сар" : `${p.total_hours} цаг`,
+        p.salary_type === "fixed" ? "1 сар" : `${p.total_hours} цаг${p.hours_note ? ` (${p.hours_note})` : ""}`,
         `${p.base_salary.toLocaleString()} ₮`,
         `-${p.ndsh_deduction.toLocaleString()} ₮`,
         `-${p.hhoat_deduction.toLocaleString()} ₮`,
@@ -262,7 +262,9 @@ export function exportAuditExcel(
     ],
   );
 
-  const wsPayroll = XLSX.utils.aoa_to_sheet([...payrollHeader, ...payrollRows]);
+  // Дуусах цаг нь ороогүй ээлж байвал нийт дүн эцсийн биш гэдгийг харуулна.
+  const payrollNoteRows = analyticsData.payroll_hours_note ? [["", analyticsData.payroll_hours_note]] : [];
+  const wsPayroll = XLSX.utils.aoa_to_sheet([...payrollHeader, ...payrollRows, ...payrollNoteRows]);
   wsPayroll["!cols"] = [
     { wch: 5 },
     { wch: 25 },

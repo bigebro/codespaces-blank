@@ -463,6 +463,8 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
 
   const [logCost, setLogCost] = useState(""); // NEW: Holds the total purchase cost
   const [workersList, setWorkersList] = useState<any[]>([]);
+  // Эзнийг оролцуулсан бүх профайл: эзний өөрийн ээлжид дуусах цаг асуухгүй.
+  const [payProfiles, setPayProfiles] = useState<any[]>([]);
   const [companyRoles, setCompanyRoles] = useState<any[]>([]);
 
   const [myPin, setMyPin] = useState("");
@@ -1769,6 +1771,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
     const targetClient = (clientId || activeClient || userClient || "").trim();
     if (!targetClient) {
       setWorkersList([]);
+      setPayProfiles([]);
       return;
     }
     setLoading(true);
@@ -1840,8 +1843,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         supabase
           .from("profiles")
           .select("*")
-          .eq("client_id", targetClient)
-          .neq("role", "owner"),
+          .eq("client_id", targetClient),
         supabase
           .from("client_settings")
           .select("*")
@@ -1869,7 +1871,10 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         .limit(1000);
       if (periodShifts) setShifts(periodShifts);
       if (saleData) setSalesLogs(saleData);
-      if (staffData) setWorkersList(staffData);
+      if (staffData) {
+        setPayProfiles(staffData);
+        setWorkersList(staffData.filter((p: any) => p.role && p.role !== "owner"));
+      }
       if (settData) {
         setInitialCash(settData.initial_cash?.toString() || "0");
         setInitialBank(settData.initial_bank?.toString() || "0");
@@ -3206,6 +3211,7 @@ salesLogs
                     <TasksTab
                       activeClient={activeClient}
                       workersList={workersList}
+                      payProfiles={payProfiles}
                       companyRoles={companyRoles}
                       tasks={tasks}
                       shifts={shifts}
