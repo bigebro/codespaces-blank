@@ -265,9 +265,17 @@ export async function getShiftHandoversPackage(clientId: string, limit = 10) {
   // 3. Map over shifts and correlate counts
   const enrichedShifts = shifts.map((shift) => {
     const shiftStart = new Date(shift.start_time).getTime();
+    // Хаагдсан боловч дуусах цаг нь тодорхойгүй ээлж: хаалтын тооллогын жинхэнэ оруулсан цаг (counted_at), үгүй бол ээлжийн өдрийн төгсгөл.
+    const countedAt = (Array.isArray(shift.closing_checklist) ? shift.closing_checklist : [])
+      .map((row: any) => new Date(row?.counted_at || "").getTime())
+      .filter((t: number) => Number.isFinite(t));
     const shiftEnd = shift.end_time
       ? new Date(shift.end_time).getTime()
-      : Date.now();
+      : shift.is_active === false
+        ? countedAt.length
+          ? Math.max(...countedAt)
+          : new Date(`${ubDay(shift.start_time)}T23:59:59.999+08:00`).getTime()
+        : Date.now();
 
     // Correlate inventory_logs within shift timeframe + 1 hour buffer
     const logsInShift = (countLogs || [])
@@ -316,7 +324,7 @@ export async function getShiftHandoversPackage(clientId: string, limit = 10) {
       id: shift.id,
       worker: shift.character_role || "Ажилтан",
       start_time: shift.start_time,
-      end_time: shift.end_time || "Идэвхтэй (Хаагдаагүй)",
+      end_time: shift.end_time || (shift.is_active === false ? "—" : "Идэвхтэй (Хаагдаагүй)"),
       is_active: shift.is_active,
       pos_z_image_url: shift.pos_z_image_url,
       start_notes: shift.start_notes,

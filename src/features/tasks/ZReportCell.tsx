@@ -114,12 +114,14 @@ const STATUS: Record<string, string> = {
   retake: "Зураг уншигдаагүй",
   no_lines: "Бүтээгдэхүүний мөргүй тайлан",
   duplicate: "Тухайн өдөр борлуулалт орсон байсан",
+  review: "Эзний шалгалт хүлээж байна",
 };
 
 const NOTE: Record<string, string> = {
   retake: "Z тайланг уншиж чадсангүй. Борлуулалтыг «Борлуулалт Импортлох» хэсгээр оруулна уу.",
   no_lines: "Z тайланд бүтээгдэхүүн тус бүрийн мөр алга. Борлуулалтыг «Борлуулалт Импортлох» хэсгээр оруулна уу.",
   duplicate: "Энэ өдрийн борлуулалт аль хэдийн орсон байсан тул Z тайлангаас хадгалаагүй.",
+  review: "Энэ өдрийн борлуулалт өмнө нь орсон тул автоматаар хадгалаагүй. Доорх мөрийг шалгаад шийднэ үү.",
 };
 
 /** Эзний ээлжийн жагсаалт: Z зураг + уншсан мөрүүд. Төлөв үргэлж серверийн JSON-оос уншигдана (хуудас шинэчилсэн, өөр төхөөрөмжөөс ч хэвээр). */
@@ -185,7 +187,7 @@ export default function ZReportCell({
     };
   }, [load]);
 
-  const needsReview = data?.status === "partial" && (data.uncertain || []).length > 0;
+  const needsReview = (data?.status === "partial" || data?.status === "review") && (data.uncertain || []).length > 0;
   const aliasMatches = Array.isArray(data?.aliasMatches) ? data!.aliasMatches! : [];
 
   // Хянах мөр нээгдэхэд одоогийн цэс болон жортой бүтээгдэхүүнүүдийг шинээр татна (зөвхөн унших).

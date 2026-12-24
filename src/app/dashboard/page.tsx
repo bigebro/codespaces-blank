@@ -3479,6 +3479,18 @@ salesLogs
                                                 timeZone: "Asia/Ulaanbaatar",
                                               })
                                             : "—"}
+                                          {log.created_at && log.date && ubDay(log.created_at) !== ubDay(log.date) ? (
+                                            <span className="block text-xs text-zinc-500">
+                                              Оруулсан: {new Date(log.created_at).toLocaleString("sv-SE", {
+                                                year: "numeric",
+                                                month: "2-digit",
+                                                day: "2-digit",
+                                                hour: "2-digit",
+                                                minute: "2-digit",
+                                                timeZone: "Asia/Ulaanbaatar",
+                                              })}
+                                            </span>
+                                          ) : null}
                                         </td>
                                         <td className="py-3 px-2 text-center whitespace-nowrap">
                                           <button

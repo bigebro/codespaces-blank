@@ -641,7 +641,7 @@ export default function TasksTab({
                               <span>
                               {s.end_time
                                 ? new Date(s.end_time).toLocaleString("mn-MN")
-                                : "-"}
+                                : "—"}
                               </span>
                             </div>
                             <div className="flex justify-between gap-2 md:block font-semibold">
