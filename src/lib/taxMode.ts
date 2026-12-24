@@ -23,6 +23,7 @@ export const TAX_MODE_OPTIONS = [
   { value: "profit_1", label: "1% ашгаас (НӨАТ-гүй)" },
   { value: "profit_1_vat", label: "1% ашгаас + НӨАТ 10%" },
   { value: "simplified_1pct", label: "1% орлогоос (Хялбаршуулсан, НӨАТ-гүй)" },
+  { value: "simplified_1pct_vat", label: "1% орлогоос + НӨАТ 10%" },
   { value: "profit_10", label: "10% ашгаас (НӨАТ-гүй)" },
   { value: "standard_10pct", label: "10% ашгаас + НӨАТ 10%" },
   { value: "none", label: "0% Татваргүй" },
@@ -37,7 +38,6 @@ const TAX_MODE_SET = new Set<string>(TAX_MODE_OPTIONS.map((row) => row.value));
 
 export function normalizeTaxMode(value: unknown): TaxMode {
   const mode = String(value || "").trim();
-  if (mode === "simplified_1pct_vat") return "profit_1_vat";
   return TAX_MODE_SET.has(mode) ? (mode as TaxMode) : "auto";
 }
 
@@ -54,6 +54,8 @@ export function splitTaxMode(raw: unknown): { vat: boolean; cit: CitKind } {
       return { vat: true, cit: "profit_10" };
     case "simplified_1pct":
       return { vat: false, cit: "rev_1" };
+    case "simplified_1pct_vat":
+      return { vat: true, cit: "rev_1" };
     case "profit_10":
       return { vat: false, cit: "profit_10" };
     case "none":
@@ -67,7 +69,7 @@ export function splitTaxMode(raw: unknown): { vat: boolean; cit: CitKind } {
 export function joinTaxMode(vat: boolean, cit: CitKind): TaxMode {
   if (cit === "auto") return vat ? "auto_vat" : "auto";
   if (cit === "none") return "none";
-  if (cit === "rev_1") return "simplified_1pct";
+  if (cit === "rev_1") return vat ? "simplified_1pct_vat" : "simplified_1pct";
   if (cit === "profit_10") return vat ? "standard_10pct" : "profit_10";
   return vat ? "profit_1_vat" : "profit_1";
 }
@@ -106,13 +108,13 @@ export function resolveCafeTax(input: {
   // Автомат нь НӨАТ-ыг тааж асаахгүй — зөвхөн эзэн НӨАТ "Тийм" сонгосон үед л НӨАТ тооцно
   const chargesVat =
     !isNoTax &&
-    (mode === "auto_vat" || mode === "profit_1_vat" || mode === "standard_10pct");
+    (mode === "auto_vat" || mode === "profit_1_vat" || mode === "standard_10pct" || mode === "simplified_1pct_vat");
 
   const netRevenue = chargesVat ? Math.round(revenue / 1.1) : revenue;
   const estimatedVat10Pct = revenue - netRevenue;
   const ebit = netRevenue - costs;
 
-  const isRev1 = mode === "simplified_1pct";
+  const isRev1 = mode === "simplified_1pct" || mode === "simplified_1pct_vat";
   const isAboveLimit = ebit > 0 && ebit * annualizer > rules.sme1PctProfitCeiling;
   const isStandard10 =
     !isNoTax &&
@@ -138,7 +140,9 @@ export function resolveCafeTax(input: {
     : isStandard10
       ? `${vatTag}10% (ашгаас)`
       : isRev1
-        ? "1% (орлогоос)"
+        ? chargesVat
+          ? "НӨАТ 10% + 1% (орлогоос)"
+          : "1% (орлогоос)"
         : `${vatTag}1% (ашгаас)`;
 
   return {

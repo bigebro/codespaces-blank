@@ -49,10 +49,22 @@ export default function TaxModeSwitch({
     }
   }
 
- const pickVat = (nextVat: boolean) => {
-    const baseCit: CitKind =
-      cit === "none" || (nextVat && cit === "rev_1") ? "profit_1" : cit;
-    return saveMode(joinTaxMode(nextVat, baseCit));
+  // НӨАТ солиход орлогын татварын сонголт, орлогын татвар солиход НӨАТ хэвээр үлдэнэ.
+  // «НӨАТ Тийм» + «0% Татваргүй» хослолд хадгалах утга байхгүй тул хоёр чиглэлд нь идэвхгүй болгоно.
+  const NONE_WITH_VAT_REASON = "«0% Татваргүй» үед НӨАТ «Тийм» сонгох боломжгүй.";
+  const VAT_WITH_NONE_REASON = "НӨАТ «Тийм» үед «0% Татваргүй» сонгох боломжгүй.";
+  const vatYesBlocked = cit === "none";
+  const noneBlocked = vat;
+
+  const pickVat = (nextVat: boolean) => {
+    if (nextVat && vatYesBlocked) return;
+    return saveMode(joinTaxMode(nextVat, cit));
+  };
+
+  const pickCit = (nextCit: CitKind) => {
+    if (nextCit === "none" && noneBlocked) return;
+    // «0% Татваргүй» нь НӨАТ-гүй: НӨАТ «Үгүй» үед л сонгогдоно.
+    return saveMode(joinTaxMode(nextCit === "none" ? false : vat, nextCit));
   };
 
   const btnCls = (on: boolean) =>
@@ -76,13 +88,17 @@ export default function TaxModeSwitch({
         </button>
         <button
           type="button"
-          disabled={saving}
+          disabled={saving || vatYesBlocked}
+          title={vatYesBlocked ? NONE_WITH_VAT_REASON : undefined}
           onClick={() => pickVat(true)}
           className={btnCls(vat && cit !== "none")}
         >
           Тийм (10%)
         </button>
       </div>
+      <p className="text-xs text-zinc-400">
+        НӨАТ төлөгчөөр бүртгэлтэй бол «Тийм (10%)», бүртгэлгүй бол «Үгүй» сонгоно уу. Бүртгэлтэй кафе «Үгүй» сонговол НӨАТ ашигт орж, ашиг бодитоос их харагдана.
+      </p>
 
       <div className="flex flex-wrap items-center gap-1.5">
         <span className={(compact ? "text-[11px]" : "text-xs") + " font-bold text-zinc-400 mr-1"}>
@@ -92,8 +108,9 @@ export default function TaxModeSwitch({
           <button
             key={opt.value}
             type="button"
-            disabled={saving}
-            onClick={() => saveMode(joinTaxMode(vat, opt.value))}
+            disabled={saving || (opt.value === "none" && noneBlocked)}
+            title={opt.value === "none" && noneBlocked ? VAT_WITH_NONE_REASON : undefined}
+            onClick={() => pickCit(opt.value)}
             className={btnCls(cit === opt.value)}
           >
             {opt.label}
@@ -101,6 +118,9 @@ export default function TaxModeSwitch({
         ))}
       </div>
 
+      {(vatYesBlocked || noneBlocked) && (
+        <p className="text-xs text-zinc-400">{vatYesBlocked ? NONE_WITH_VAT_REASON : VAT_WITH_NONE_REASON}</p>
+      )}
       {cit === "auto" && (
         <p className="text-xs text-zinc-400">
           Автомат: НӨАТ-ыг дээрх сонголтоор, татварыг ашгаар (1% эсвэл 10%) бодно
