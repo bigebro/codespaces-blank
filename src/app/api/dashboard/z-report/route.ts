@@ -243,7 +243,7 @@ export async function POST(request: Request) {
       if (!sidecar) return NextResponse.json({ ok: false, message: "Z тайлангийн уншилт олдсонгүй." }, { status: 404 });
       return await editAlias(clientId, shift, sidecar, { ...body, action });
     }
-    if (!sidecar || sidecar.status !== "partial") {
+    if (!sidecar || (sidecar.status !== "partial" && sidecar.status !== "review")) {
       return NextResponse.json({ ok: false, message: "Баталгаажуулах мөр алга." }, { status: 400 });
     }
     if (action === "bulk_approve") return await bulkApprove(clientId, shift, sidecar, body);
@@ -254,6 +254,12 @@ export async function POST(request: Request) {
       menu.product && Array.isArray(body.picks)
         ? body.picks.map((p: any) => ({ ...p, productName: menu.product?.name }))
         : body.picks;
+    // Аль хэдийн шийдсэн мөрийг дахин баталбал давхар хадгалахгүй.
+    const stillOpen = new Set((Array.isArray(sidecar.uncertain) ? sidecar.uncertain : []).map((u: any) => String(u?.key)));
+    const askedKeys = Array.isArray(body.resolvedKeys) ? body.resolvedKeys.map(String) : [];
+    if (askedKeys.length && !askedKeys.some((k: string) => stillOpen.has(k))) {
+      return NextResponse.json({ ok: false, message: "Энэ мөр аль хэдийн шийдэгдсэн." }, { status: 409 });
+    }
     const res = await confirmPicks({
       clientId,
       day: ubDay(shift.start_time),

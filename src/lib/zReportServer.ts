@@ -73,7 +73,10 @@ export async function confirmPicks(input: {
   const { clientId, day } = input;
   const saved = new Set(input.savedIds);
   const existing = await dayHasSales(clientId, day);
-  if (existing.some((id) => !saved.has(id))) return { status: "duplicate" };
+  // Хоёр дахь Z тайлангийн эзний шалгалт: эзэн өөрөө сонгосон мөрийг л нэмнэ.
+  // review_reason нь эхний баталгаажуулалтын дараа төлөв «partial» болсон ч үлдэнэ.
+  const ownerReview = input.prev?.status === "review" || Boolean(input.prev?.review_reason);
+  if (!ownerReview && existing.some((id) => !saved.has(id))) return { status: "duplicate" };
 
   const { data: productRows } = await supabaseAdmin.from("products").select("name, selling_price").eq("client_id", clientId);
   const byKey = new Map(((productRows || []) as ZProduct[]).map((p) => [sanitizeName(p.name), p]));
