@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateStaffPayroll, compileWorkerFraudMatrix } from "@/core/synapses/workforce.synapse";
 import { applyCountPick, gradeIngredient } from "@/lib/analytics";
 import { ubDay } from "@/lib/ubDate";
+import { missingHoursNote } from "@/lib/lateShiftClose";
 import { addWasteLog, emptyWasteBuckets, wasteLoggedTotal } from "@/lib/shiftCycle";
 
 export async function getFraudAndLeakagePackage(
@@ -240,7 +241,8 @@ export async function getStaffPerformancePackage(
   const payroll = calculateStaffPayroll(shifts || [], profiles || []);
   const fraudMatrix = compileWorkerFraudMatrix(logs || []);
 
-  return { payroll, fraudMatrix };
+  const payrollHoursNote = missingHoursNote(payroll.reduce((n, p) => n + (p.missing_end_count || 0), 0));
+  return { payroll, fraudMatrix, payroll_hours_note: payrollHoursNote };
 }
 
 export async function getShiftHandoversPackage(clientId: string, limit = 10) {

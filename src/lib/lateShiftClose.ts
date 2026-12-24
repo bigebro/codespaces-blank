@@ -147,3 +147,58 @@ export function stockByTriggerRule(rows: { type: string; quantity: number; date:
   const movement = rows.filter((r) => r.type !== "count" && t(r.date) > t(latest.date)).reduce((s, r) => s + (Number(r.quantity) || 0), 0);
   return (Number(latest.quantity) || 0) + movement;
 }
+
+type PayrollProfile = { full_name?: string | null; email?: string | null; role?: string | null; salary_type?: string | null };
+
+/** Цалингийн тооцоотой ижил тааруулалт: ээлжийн нэрэнд багтсан эхний профайл. */
+export function payrollProfileFor<T extends PayrollProfile>(worker: string, profiles: T[] | null | undefined): T | undefined {
+  return (profiles || []).find(
+    (p) => (p.full_name && worker.includes(p.full_name)) || (p.email && worker.includes(String(p.email).split("@")[0])),
+  );
+}
+
+/**
+ * Эзэн дуусах цаг оруулах ээлж: хаагдсан, end_time хоосон, цагийн хөлстэй хүн.
+ * Профайл олдохгүй бол цалинтай адил цагийн хөлс гэж үзнэ. Эзний ээлж, тогтмол цалинтай хүн орохгүй.
+ */
+export function ownerCanFillEnd(
+  shift: { start_time?: string | null; end_time?: string | null; is_active?: boolean | null; character_role?: string | null },
+  profiles: PayrollProfile[] | null | undefined,
+): boolean {
+  if (!shift?.start_time || shift.end_time || shift.is_active !== false) return false;
+  const profile = payrollProfileFor(String(shift.character_role || "Ажилтан"), profiles);
+  if (!profile) return true;
+  if (String(profile.role || "").toLowerCase() === "owner") return false;
+  return String(profile.salary_type || "hourly") === "hourly";
+}
+
+/** Хаалтын бүртгэлээс (closing_checklist[].counted_at) жинхэнэ хаасан агшин. Мэдэгдэхгүй бол null. */
+export function shiftClosedAt(checklist: unknown): string | null {
+  let list: unknown = checklist;
+  if (typeof list === "string") {
+    try { list = JSON.parse(list); } catch { return null; }
+  }
+  if (!Array.isArray(list)) return null;
+  const times = list
+    .map((row: any) => new Date(row?.counted_at || "").getTime())
+    .filter((t: number) => Number.isFinite(t));
+  return times.length ? new Date(Math.max(...times)).toISOString() : null;
+}
+
+/**
+ * Эзний оруулсан «HH:MM»: answeredEndIso-ийн дүрэм (ээлжийн өдөртөө, эхэлснээс хойш).
+ * Жинхэнэ хаасан агшин мэдэгдэж байвал түүнээс хойш байж болохгүй.
+ */
+export function ownerEndIso(startTime: string, hhmm: string, closedAt: string | null): string | null {
+  const iso = answeredEndIso(startTime, hhmm);
+  if (!iso) return null;
+  if (closedAt && new Date(iso).getTime() > new Date(closedAt).getTime()) return null;
+  return iso;
+}
+
+/** Дуусах цаг нь ороогүй ээлжийн цаг цалинд ороогүйг хэлэх мөр. */
+export function missingHoursNote(count: number): string | null {
+  if (!(count > 0)) return null;
+  if (count === 1) return "Дуусах цаг нь ороогүй 1 ээлжийн цаг цалинд ороогүй байна.";
+  return `Дуусах цаг нь ороогүй ${count} ээлжийн цаг цалинд ороогүй байна.`;
+}

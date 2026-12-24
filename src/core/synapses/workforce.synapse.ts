@@ -1,3 +1,4 @@
+import { missingHoursNote, ownerCanFillEnd } from "@/lib/lateShiftClose";
 export interface ShiftLogInput {
   id: string;
   is_active?: boolean | null;
@@ -23,7 +24,7 @@ export function calculateStaffPayroll(
 ) {
   const staffHoursMap: Record<
     string,
-    { role: string; totalMinutes: number; shiftCount: number }
+    { role: string; totalMinutes: number; shiftCount: number; missingEndCount?: number }
   > = {};
 
   shifts.forEach((shift) => {
@@ -32,6 +33,10 @@ export function calculateStaffPayroll(
       const workerKey = shift.character_role || "Ажилтан";
       if (!staffHoursMap[workerKey]) staffHoursMap[workerKey] = { role: workerKey, totalMinutes: 0, shiftCount: 0 };
       staffHoursMap[workerKey].shiftCount += 1;
+      // Цагийн хөлстэй хүний л цаг дутуу: эзэн дараа нь оруулна.
+      if (ownerCanFillEnd(shift, profiles)) {
+        staffHoursMap[workerKey].missingEndCount = (staffHoursMap[workerKey].missingEndCount || 0) + 1;
+      }
     }
     if (shift.start_time && shift.end_time) {
       const workerKey = shift.character_role || "Ажилтан";
@@ -82,6 +87,8 @@ export function calculateStaffPayroll(
       employer_ndsh: employerNdsh,
       hhoat_deduction: hhoatDeduction,
       net_take_home: netTakeHome,
+      missing_end_count: data.missingEndCount || 0,
+      hours_note: isFixed ? null : missingHoursNote(data.missingEndCount || 0),
     };
   });
 }

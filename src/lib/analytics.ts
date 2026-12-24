@@ -1,3 +1,4 @@
+import { missingHoursNote, ownerCanFillEnd } from "./lateShiftClose";
 import { supabaseAdmin } from './supabaseAdmin';
 import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
 import { calculateMatchScore, transliterate } from './autoReconcile';
@@ -1280,7 +1281,7 @@ for (const key in master) {
   const cashEndBalance = cashInitial + cashRevenue - totalPurchasesCashPaid - cashOutOpexCash - Math.round(totalOwnerDraws * 0.3);
   const bankEndBalance = bankInitial + bankRevenue - totalPurchasesBankPaid - cashOutOpexBank - Math.round(totalOwnerDraws * 0.7) - fixedAssetsPurchasedThisMonthBank;
 
-  const staffHoursMap: Record<string, { role: string; totalMinutes: number; shiftCount: number }> = {};
+  const staffHoursMap: Record<string, { role: string; totalMinutes: number; shiftCount: number; missingEndCount?: number }> = {};
 
   (rawShifts || []).forEach((shift: any) => {
     // Хожуу хаагдсан, дуусах цаг нь тодорхойгүй ээлж: хүнийг жагсаалтад үлдээж, 0 минут нэмнэ.
@@ -1288,6 +1289,10 @@ for (const key in master) {
       const workerKey = shift.character_role || "Ажилтан";
       if (!staffHoursMap[workerKey]) staffHoursMap[workerKey] = { role: workerKey, totalMinutes: 0, shiftCount: 0 };
       staffHoursMap[workerKey].shiftCount += 1;
+      // Цагийн хөлстэй хүний л цаг дутуу: эзэн дараа нь оруулна.
+      if (ownerCanFillEnd(shift, rawProfiles || [])) {
+        staffHoursMap[workerKey].missingEndCount = (staffHoursMap[workerKey].missingEndCount || 0) + 1;
+      }
     }
     if (shift.start_time && shift.end_time) {
       const workerKey = shift.character_role || "Ажилтан";
@@ -1334,7 +1339,9 @@ for (const key in master) {
       employer_ndsh: employerNdsh,
       hhoat_deduction: hhoatDeduction,
       advance_paid: 0,
-      net_take_home: netTakeHome
+      net_take_home: netTakeHome,
+      missing_end_count: data.missingEndCount || 0,
+      hours_note: isFixed ? null : missingHoursNote(data.missingEndCount || 0)
     };
   });
 
@@ -1590,6 +1597,7 @@ for (const key in master) {
       net_total_balance: cashEndBalance + bankEndBalance
     },
     payroll_summary: payrollSummary,
+    payroll_hours_note: missingHoursNote(payrollSummary.reduce((n, p) => n + (p.missing_end_count || 0), 0)),
     fixed_assets: processedFixedAssets,
     waste_act_items: wasteAuditItems,
     top_wasters: fullInventory.filter(i => i.is_waste).sort((a,b) => b.impact - a.impact).slice(0, 3),
