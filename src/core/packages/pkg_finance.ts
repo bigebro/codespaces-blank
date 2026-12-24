@@ -4,6 +4,7 @@ import { calculateDepreciation, calculatePnlLadder } from "@/core/synapses/pnl.s
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { reconcileCashflow } from "@/core/synapses/cashflow.synapse";
 import { analyticsPeriod, rangeCostMultiplier } from "@/lib/ubDate";
+import { applyProfitLockToToolPnl } from "@/lib/profitLock";
 
 export async function getProfitabilityPackage(
   clientId: string,
@@ -102,11 +103,15 @@ export async function getProfitabilityPackage(
     taxMode: settings?.tax_mode || "auto",
   });
 
+  let dashFin: any = null;
+  let dashTax: any = null;
   // Самбарын санхүүгийн шатлалтай (financial_ladder) ижил тоо: AI болон Санхүү таб зөрөхгүй.
   try {
     const dash: any = await getCachedAnalytics(clientId, start, end);
     const fin = dash?.financial_ladder;
     const tax = dash?.tax_summary;
+    dashFin = fin && tax ? fin : null;
+    dashTax = tax;
     if (fin && tax) {
       pnl = {
         ...pnl,
@@ -133,7 +138,8 @@ export async function getProfitabilityPackage(
   } catch (err) {
     console.error("[profitability ladder]", err);
   }
-
+  // Өртөг, жор дутуу үед AI-д ашгийн тоог өгөхгүй: чат, «тайлан»-тай ижил түгжээ, шалтгаан.
+  pnl = applyProfitLockToToolPnl(pnl, dashFin, dashTax);
 
   // ШИНЭ: 1. E-Barimt-ийн харьцааг бодох (purchases_summary)
   let ebarimtPurchases = 0;
