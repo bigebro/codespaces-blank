@@ -1,6 +1,7 @@
 import { supabaseAdmin } from './supabaseAdmin';
 import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
 import { calculateMatchScore, transliterate } from './autoReconcile';
+import { findRecipeNameMatch } from './drinkSize';
 import { recipeUsageEvents } from './betweenCounts';
 import { analyticsPeriod, rangeCostMultiplier, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
@@ -698,10 +699,7 @@ for (const key in master) {
     else bankRevenue += revenue;
 
     // Жороо олох
-    let matchedRecipeKey = Object.keys(allRecipesMap).find(rName => 
-      rName.toLowerCase() === cleanPos || 
-      calculateMatchScore(rawPosName, rName) >= 0.80
-    );
+    const matchedRecipeKey = findRecipeNameMatch(rawPosName, Object.keys(allRecipesMap), calculateMatchScore);
 
     const finalKey = matchedRecipeKey ? matchedRecipeKey.toLowerCase() : cleanPos;
     productSales[finalKey] = (productSales[finalKey] || 0) + qty;
@@ -765,15 +763,13 @@ for (const key in master) {
     
     let qtySold = productSales[cleanP] || 0;
     if (qtySold === 0) {
-      const matchKey = Object.keys(productSales).find(k => calculateMatchScore(pName, k) >= 0.80);
+      const matchKey = findRecipeNameMatch(pName, Object.keys(productSales), calculateMatchScore);
       if (matchKey) qtySold = productSales[matchKey];
     }
 
     let recipeItems = rawRecipes.filter((r: any) => cleanString(r.product_name).toLowerCase() === cleanP);
     if (recipeItems.length === 0) {
-      const rMatch = Array.from(new Set(rawRecipes.map((r: any) => r.product_name))).find(rName => 
-        calculateMatchScore(pName, rName) >= 0.80
-      );
+      const rMatch = findRecipeNameMatch(pName, new Set<string>(rawRecipes.map((r: any) => r.product_name)), calculateMatchScore);
       if (rMatch) {
         recipeItems = rawRecipes.filter((r: any) => cleanString(r.product_name).toLowerCase() === cleanString(rMatch).toLowerCase());
       }
@@ -792,9 +788,10 @@ for (const key in master) {
       };
     });
 
-    const matchedProduct = rawProducts?.find(
-      (p: any) => cleanString(p.name).toLowerCase() === cleanP || calculateMatchScore(p.name, pName) >= 0.80
-    );
+    const matchedProductName = findRecipeNameMatch(pName, (rawProducts || []).map((p: any) => String(p.name ?? "")), calculateMatchScore);
+    const matchedProduct = matchedProductName === undefined
+      ? undefined
+      : rawProducts?.find((p: any) => String(p.name ?? "") === matchedProductName);
     const sellPrice = matchedProduct ? parseFloat(matchedProduct.selling_price) : 8000;
     const category = matchedProduct ? matchedProduct.category : 'General';
 
@@ -1423,9 +1420,7 @@ for (const key in master) {
   for (const sale of rawSales || []) {
     if (!((parseInt(sale.quantity_sold) || 0) > 0)) continue;
     const cleanPos = cleanString(sale.product_name).toLowerCase();
-    const hasRecipe = Object.keys(allRecipesMap).some(
-      (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(sale.product_name, rName) >= 0.80
-    );
+    const hasRecipe = findRecipeNameMatch(sale.product_name, Object.keys(allRecipesMap), calculateMatchScore) !== undefined;
     if (hasRecipe || !cleanPos) continue;
     if (!unmatchedByKey.has(cleanPos)) unmatchedByKey.set(cleanPos, cleanString(sale.product_name));
     unmatchedRevenueByKey.set(cleanPos, (unmatchedRevenueByKey.get(cleanPos) || 0) + (parseFloat(sale.total_revenue) || 0));
@@ -1441,12 +1436,7 @@ for (const key in master) {
   const unmatchedSalesRevenue = Math.round(
     (rawSales || [])
       .filter((s: any) => (parseInt(s.quantity_sold) || 0) > 0)
-      .filter((s: any) => {
-        const cleanPos = cleanString(s.product_name).toLowerCase();
-        return !Object.keys(allRecipesMap).some(
-          (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(s.product_name, rName) >= 0.80
-        );
-      })
+      .filter((s: any) => findRecipeNameMatch(s.product_name, Object.keys(allRecipesMap), calculateMatchScore) === undefined)
       .reduce((sum: number, s: any) => sum + (parseFloat(s.total_revenue) || 0), 0),
   );
   const missingRecipeRevenuePct = totalRevenue > 0 ? (unmatchedSalesRevenue / totalRevenue) * 100 : null;

@@ -1,3 +1,4 @@
+import { aliasCrossesSizes, sameDrinkSize } from "./drinkSize";
 // src/lib/autoReconcile.ts
 
 // =========================================================================
@@ -469,6 +470,7 @@ export function extractFnbTokens(name: string): Set<string> {
 }
 // 5. ТААРАХ ОНООГ ТОГТООХ (80% босго ба Төгсгөлийн 1 үсгийн зөрүүг таних дүрэм)
 export function calculateMatchScore(posName: string, candidateName: string): number {
+  if (!sameDrinkSize(posName, candidateName)) return 0;
     const posClean = sanitizeName(posName);
   const candClean = sanitizeName(candidateName);
 
@@ -881,7 +883,7 @@ export function evaluateSaleItem(
   const posModifier = getVariantModifier(cleanPos);
 
   // 0. ХЭРЭВ ЭЗЭН ӨМНӨ НЬ СОЛЬЖ НЭГТГЭСЭН БОЛ: (Auto-Link)
-  const learnedMatch = learnedMenus.find(lm => sanitizeName(lm.pos_name) === cleanPos);
+  const learnedMatch = learnedMenus.find(lm => sanitizeName(lm.pos_name) === cleanPos && !aliasCrossesSizes(rawPosName, String(lm.official_product_name || "")));
   if (learnedMatch) {
     const exactProd = productsList.find(p => sanitizeName(p.name) === sanitizeName(learnedMatch.official_product_name));
     if (exactProd) {
@@ -918,7 +920,7 @@ export function evaluateSaleItem(
   }
 
   // Б. aliasMap санах ойд заасан эсэх
-  const directAlias = aliasMap[cleanPos];
+  const directAlias = aliasCrossesSizes(rawPosName, aliasMap[cleanPos] || "") ? undefined : aliasMap[cleanPos];
   if (directAlias) {
     const prod = productsList.find(p => sanitizeName(p.name) === sanitizeName(directAlias));
     if (prod) {
