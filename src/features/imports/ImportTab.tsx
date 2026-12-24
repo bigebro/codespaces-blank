@@ -33,6 +33,7 @@ import {
   sanitizeName,
   transliterate,
 } from "@/lib/autoReconcile";
+import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { AutoPilotChange } from "@/types/dashboard";
 function clipList(values: string[]) {
   const shown = values.slice(0, 6);
@@ -764,11 +765,13 @@ export default function ImportTab({
                 );
                 if (targetProd) {
                   // 1. learned_menus-д цээжлэх жагсаалтад нэмэх
-                  learnedBatch.push({
-                    client_id: activeClient,
-                    pos_name: posItem.name,
-                    official_product_name: targetProd.name,
-                  });
+                  if (!aliasCrossesSizes(posItem.name, targetProd.name)) {
+                    learnedBatch.push({
+                      client_id: activeClient,
+                      pos_name: posItem.name,
+                      official_product_name: targetProd.name,
+                    });
+                  }
 
                   const oldPrice = Number(targetProd.selling_price) || 0;
                   const newPrice = posItem.price > 0 ? posItem.price : oldPrice;

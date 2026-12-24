@@ -91,6 +91,7 @@ import {
   sanitizeName,
   transliterate,
 } from "../../lib/autoReconcile";
+import { sameDrinkSize } from "@/lib/drinkSize";
 import FinanceTab from "@/features/finance/FinanceTab";
 import InventoryTab from "@/features/inventory/InventoryTab";
 import OwnerWasteForm from "@/features/inventory/OwnerWasteForm";
@@ -763,7 +764,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         if (
           rName === aliasMap[pClean] ||
           rTrans === pTrans ||
-          getSimilarity(rTrans, pTrans) >= 0.7 ||
+          (getSimilarity(rTrans, pTrans) >= 0.7 && sameDrinkSize(pClean, rName)) ||
           (pClean.includes("салями") && rName.includes("salami"))
         ) {
           matchedCount = rItems.length;
