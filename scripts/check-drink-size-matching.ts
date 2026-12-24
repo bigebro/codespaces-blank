@@ -58,11 +58,11 @@ check("a size without its own recipe does not take the unsized recipe", () => {
 check("ordinary words, apostrophes, pack counts and weights are not sizes", () => {
   for (const [a, b] of [["Chef's Salad", "Chef Salad"], ["S'mores Latte", "Smores Latte"], ["Кофе с молоком", "Кофе молоком"],
     ["Витамин С", "Витамин"], ["Vitamin C Latte", "Vitamin Latte"], ["Combo 2", "Combo 3"], ["Combo 2", "Combo"], ["Pizza 30", "Pizza 40"],
-    ["Croissant 80g", "Croissant 90g"], ["Sandwich 2 pcs", "Sandwich 3 pcs"], ["M&M", "M&M"], ["Big Mac", "Big Mac burger"]]) {
+    ["Sandwich 2 pcs", "Sandwich 3 pcs"], ["M&M", "M&M"], ["Big Mac", "Big Mac burger"]]) {
     assert.equal(sameDrinkSize(a, b), true, a + " vs " + b);
   }
   for (const [a, b] of [["Chef's Salad", "Chef Salad"], ["S'mores Latte", "Smores Latte"], ["Кофе с молоком", "Кофе молоком"],
-    ["Витамин С", "Витамин"], ["Croissant 80g", "Croissant 90g"], ["Sandwich 2 pcs", "Sandwich 3 pcs"]]) {
+    ["Витамин С", "Витамин"], ["Sandwich 2 pcs", "Sandwich 3 pcs"]]) {
     assert.equal(matches(a, b), true, a + " vs " + b);
   }
 });
@@ -160,6 +160,128 @@ check("cross-size alias is not saved (source guards in every writer)", () => {
   const guard = panel.indexOf("нэгтгэсэнгүй");
   const firstWrite = panel.indexOf('.from("recipes")', panel.indexOf("const posName = item.name.trim();"));
   assert.ok(guard > 0 && guard < firstWrite, "merge guard runs before recipe copy");
+});
+
+
+// 8. Хоолны нэр: "Том Ям" (Tom Yum) ба "Medium Rare" нь хэмжээ биш; жинхэнэ хэмжээ хэвээр.
+check("food names: Tom Yum soup and Medium Rare steak are not sized", () => {
+  for (const [a, b] of [["Том Ям шөл", "Ям шөл"], ["Том ям шөл", "Tom yum soup"], ["Том Ям шөлтэй", "Том Ям шөл"],
+    ["Tom Yum Soup", "Tom yum"], ["Medium Rare Steak", "Medium rare steak"], ["Medium Rare Steak", "Steak medium rare"]]) {
+    assert.equal(sameDrinkSize(a, b), true, a + " vs " + b);
+  }
+  assert.equal(matches("Том Ям шөл", "Tom Yum soup"), true);
+  assert.equal(matches("Том Ям шөлтэй", "Том Ям шөл"), true);
+  const usage = (sale: string, rec: string) =>
+    recipeUsageEvents([{ product_name: sale, quantity_sold: 1, date: "2026-12-01" }], [{ product_name: rec, ingredient_id: "x", amount: 5 }]).length;
+  assert.equal(usage("Том Ям шөл", "Том Ям шөл"), 1);
+  assert.equal(usage("Medium Rare Steak", "Medium Rare Steak"), 1);
+  assert.equal(usage("Том Ям шөл", "Tom Yum soup"), 1);
+});
+check("food names: real portion words and letters stay sizes (fail safe)", () => {
+  for (const [a, b] of [["Жижиг бууз", "Бууз"], ["Том хуушуур", "Хуушуур"], ["Large Fries", "Fries"], ["Small Pizza", "Pizza"],
+    ["Medium Fries", "Large Fries"], ["Жижиг пицца", "Том пицца"], ["Том сет", "Сет"], ["Сэндвич L", "Сэндвич"], ["L Сэндвич", "Сэндвич"]]) {
+    assert.equal(sameDrinkSize(a, b), false, a + " vs " + b);
+    assert.equal(matches(a, b), false, a + " vs " + b);
+  }
+  assert.equal(matches("Жижиг хуушуур", "Жижиг хуушур"), true);
+});
+check("food counts and diameters are not drink volumes", () => {
+  assert.equal(sameDrinkSize("Бууз 10ш", "Бууз 5ш"), true);
+  assert.equal(sameDrinkSize("Пицца 30см", "Пицца 40см"), true);
+  assert.equal(sameDrinkSize("Бууз 10ш", "Бууз 10 ш"), true);
+});
+check("exact-name recipe always matches, whatever the name", () => {
+  for (const name of ["Том Ям шөл", "Medium Rare Steak", "Жижиг бууз", "Latte M", "Витамин С", "S'mores Latte"]) {
+    assert.equal(calculateMatchScore(name, name), 1, name);
+    assert.equal(findRecipeNameMatch(name, ["Latte S", name], calculateMatchScore), name);
+    const ev = recipeUsageEvents([{ product_name: name, quantity_sold: 1, date: "2026-12-01" }], [{ product_name: name, ingredient_id: "x", amount: 5 }]);
+    assert.equal(ev.length, 1, name);
+  }
+});
+check("real drink sizes still work", () => {
+  for (const [a, b] of [["M Latte", "Latte M"], ["Том латте", "Латте том"], ["M Latte", "Latte M iced"]]) {
+    assert.equal(sameDrinkSize(a, b), true, a + " vs " + b);
+  }
+  assert.equal(matches("M Latte", "Latte M"), true);
+  assert.equal(matches("Том латте", "Латте том"), true);
+  for (const [a, b] of [["M Latte", "Latte S"], ["Том латте", "Латте"], ["Large Latte", "Latte"], ["Latte (L)", "Latte"], ["Latte 350ml", "Latte"], ["Латте том", "Латте жижиг"]]) {
+    assert.equal(matches(a, b), false, a + " vs " + b);
+  }
+});
+
+
+// 9. Жин (g, гр, г, kg): хоёр нэр хоёулаа жинтэй бөгөөд жин нь өөр бол таарахгүй.
+check("gram weights: different weights are different sizes", () => {
+  for (const [a, b] of [["cola 500g", "cola 300g"], ["Sprite 500g", "Sprite 300g"], ["Cola 500gr", "Cola 300gr"],
+    ["Cola 500 грамм", "Cola 300 грамм"], ["cola 500g L", "cola 300g L"], ["cola 1kg", "cola 500g"]]) {
+    assert.equal(matches(a, b), false, a + " vs " + b);
+    assert.equal(aliasCrossesSizes(a, b), true, "alias " + a + " vs " + b);
+  }
+  const usage = (sale: string, rec: string) =>
+    recipeUsageEvents([{ product_name: sale, quantity_sold: 1, date: "2026-12-01" }], [{ product_name: rec, ingredient_id: "x", amount: 5 }]).length;
+  assert.equal(usage("cola 500g", "cola 300g"), 0);
+  assert.equal(usage("Sprite 500g", "Sprite 300g"), 0);
+});
+check("gram weights: same weight in any unit still matches", () => {
+  assert.equal(matches("cola 300g", "cola 300g"), true);
+  assert.equal(matches("Sprite 500 гр", "Sprite 500g"), true);
+  assert.equal(matches("cola 500g", "cola 500 г"), true);
+  assert.equal(sameDrinkSize("cola 1kg", "cola 1000g"), true);
+  assert.equal(sameDrinkSize("cola 0,5 кг", "cola 500 гр"), true);
+  assert.equal(aliasCrossesSizes("Sprite 500 гр", "Sprite 500g"), false);
+});
+check("gram weights: one-sided weight, percentages and Big unchanged", () => {
+  assert.equal(sameDrinkSize("Beef 200g", "Beef"), true);
+  assert.equal(calculateMatchScore("Beef 200g", "Beef").toFixed(3), "0.650");
+  assert.equal(aliasCrossesSizes("Beef 200g", "Beef"), false);
+  assert.equal(sameDrinkSize("25% cake", "30% cake"), true);
+  assert.equal(matches("25% cake", "30% cake"), true);
+  assert.equal(sameDrinkSize("Cake 25%g", "Cake 30%g"), true);
+  assert.equal(sameDrinkSize("Гүзээлзгэнэ", "Гүзээлзгэнэ чанамал"), true);
+  assert.equal(matches("Tiramisu Big", "Tiramisu"), false);
+});
+
+// 10. recipeUsageEvents: өөрийн жортой ундаа ижил төстэй нэртэй жороос орц авахгүй.
+const REAL = [
+  { product_name: "Americano", ingredient_id: "beans", amount: 18 },
+  { product_name: "Americano /мөстэй/", ingredient_id: "beans", amount: 18 },
+  { product_name: "Americano /мөстэй/", ingredient_id: "ice", amount: 120 },
+  { product_name: "булцуут цэцэг цай", ingredient_id: "flower", amount: 3 },
+  { product_name: "Red velvet Latte", ingredient_id: "beans", amount: 18 },
+  { product_name: "Red velvet Latte", ingredient_id: "milk", amount: 200 },
+  { product_name: "Iced Red Velvet Latte", ingredient_id: "beans", amount: 18 },
+  { product_name: "Iced Red Velvet Latte", ingredient_id: "milk", amount: 150 },
+  { product_name: "Iced Red Velvet Latte", ingredient_id: "ice", amount: 100 },
+  { product_name: "Lattee", ingredient_id: "beans", amount: 18 },
+  { product_name: "Lattee", ingredient_id: "milk", amount: 150 },
+  { product_name: "Latte S", ingredient_id: "syrup", amount: 10 },
+  { product_name: "Latte vanilla", ingredient_id: "vanilla", amount: 20 },
+];
+const realUsage = (name: string, rows = REAL) =>
+  Object.fromEntries(recipeUsageEvents([{ product_name: name, quantity_sold: 1, date: "2026-12-01" }], rows).map((e) => [e.ingredient_id, e.qty]));
+check("recipeUsageEvents: Americano with its own recipe uses beans only", () => {
+  assert.deepEqual(realUsage("Americano"), { beans: 18 });
+  assert.deepEqual(realUsage("Americano /мөстэй/"), { beans: 18, ice: 120 });
+});
+check("recipeUsageEvents: Red velvet Latte uses only its own recipe", () => {
+  assert.deepEqual(realUsage("Red velvet Latte"), { beans: 18, milk: 200 });
+  assert.deepEqual(realUsage("Iced Red Velvet Latte"), { beans: 18, milk: 150, ice: 100 });
+});
+const CAPPUCCINO = [
+  { product_name: "Cappuccino", ingredient_id: "beans", amount: 18 },
+  { product_name: "Cappuccino", ingredient_id: "milk", amount: 150 },
+  { product_name: "Cappuccino caramel", ingredient_id: "caramel", amount: 20 },
+  { product_name: "Iced Cappuccino", ingredient_id: "ice", amount: 100 },
+];
+check("recipeUsageEvents: a drink without its own recipe gets one recipe, not a mix", () => {
+  assert.deepEqual(realUsage("Cappucino", CAPPUCCINO), { beans: 18, milk: 150 });
+  assert.deepEqual(realUsage("Cappucino", [...CAPPUCCINO].reverse()), { beans: 18, milk: 150 });
+});
+
+check("an unrelated flower tea recipe never matches through a one-letter token", () => {
+  const flowerFirst = [{ product_name: "булцуут цэцэг цай", ingredient_id: "flower", amount: 1 }, ...CAPPUCCINO];
+  assert.deepEqual(realUsage("Cappucino", flowerFirst), { beans: 18, milk: 150 });
+  assert.deepEqual(realUsage("welchs", flowerFirst), {});
 });
 
 console.log("\n" + passed + " checks passed");

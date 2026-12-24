@@ -10,8 +10,8 @@ function sanitizeName(name: string): string {
     .trim();
 }
 
-type SizeInfo = { size: string | null; volumeMl: number | null };
-type Token = { text: string; bracketed: boolean; afterApostrophe: boolean; beforeApostrophe: boolean };
+type SizeInfo = { size: string | null; volumeMl: number | null; weightG: number | null };
+type Token = { text: string; bracketed: boolean; afterApostrophe: boolean; beforeApostrophe: boolean; start: number; end: number };
 
 // Бүтэн үгээр бичсэн хэмжээ: хаана ч байсан хэмжээ гэж үзнэ.
 const SIZE_WORDS: Record<string, string> = {
@@ -33,6 +33,14 @@ const TRAILING_MODIFIERS = new Set([
   "iced", "ice", "hot", "cold", "мөстэй", "халуун", "хүйтэн", "sale", "хямдрал", "discount",
 ]);
 
+// Хэмжээ биш, нэрний хэсэг болдог хослолууд: "Том Ям" (Tom Yum шөл), "Medium Rare/Well" (стейкийн болц).
+const NOT_SIZE_FOLLOWERS: Record<string, Set<string>> = {
+  "том": new Set(["ям", "йам", "юм", "яам"]),
+  tom: new Set(["yam", "yum"]),
+  medium: new Set(["rare", "well"]),
+  med: new Set(["rare", "well"]),
+};
+
 const VITAMIN_WORDS = new Set(["витамин", "vitamin", "vit"]);
 
 const UNIT_ML: Record<string, number> = {
@@ -41,6 +49,12 @@ const UNIT_ML: Record<string, number> = {
   oz: 29.5735,
 };
 const UNITS = new Set(Object.keys(UNIT_ML));
+
+// Жингийн нэгж: зөвхөн тооны ард тусдаа бүтэн нэгж байвал (үгэн доторх "г" жин биш).
+const UNIT_G: Record<string, number> = {
+  g: 1, gr: 1, gram: 1, grams: 1, "г": 1, "гр": 1, "грамм": 1,
+  kg: 1000, "кг": 1000,
+};
 
 const TOKEN_RE = /\d+(?:[.,]\d+)?|\p{L}+|[()\[\]'’`]/gu;
 
@@ -63,7 +77,7 @@ function tokenize(name: string): Token[] {
       continue;
     }
     const afterApostrophe = (prevRaw === "'" || prevRaw === "’" || prevRaw === "`") && prevEnd === start;
-    tokens.push({ text: t, bracketed: depth > 0, afterApostrophe, beforeApostrophe: false });
+    tokens.push({ text: t, bracketed: depth > 0, afterApostrophe, beforeApostrophe: false, start, end: start + t.length });
     prevRaw = t;
     prevEnd = start + t.length;
   }
@@ -74,6 +88,7 @@ const isNumber = (t: string) => /^\d/.test(t);
 const toNumber = (t: string) => parseFloat(t.replace(",", "."));
 
 function sizeInfo(name: string): SizeInfo {
+  const text = String(name || "").toLowerCase().replace(/\u00a0/g, " ");
   const tokens = tokenize(name);
   const n = tokens.length;
   const volumeAt = new Set<number>();
@@ -115,7 +130,9 @@ function sizeInfo(name: string): SizeInfo {
     const tok = tokens[i];
     if (volumeAt.has(i)) continue;
     const w = tok.text;
-    let mapped: string | undefined = SIZE_WORDS[w];
+    const followers = NOT_SIZE_FOLLOWERS[w];
+    const partOfName = !!followers && i + 1 < n && followers.has(tokens[i + 1].text);
+    let mapped: string | undefined = partOfName ? undefined : SIZE_WORDS[w];
     if (!mapped && w === "big" && i === n - 1) mapped = "l";
     if (!mapped && SIZE_LETTERS[w]) {
       const prev = i > 0 ? tokens[i - 1].text : "";
@@ -134,7 +151,17 @@ function sizeInfo(name: string): SizeInfo {
     if (mapped) size = mapped;
   }
   if (size === null && tokens.some((t, i) => t.text === "extra" && tokens[i + 1]?.text === "large")) size = "xl";
-  return { size, volumeMl };
+
+  // Жин (500g, 500 гр, 0,5 кг): тоо ба нэгжийн хооронд зөвхөн зай байж болно ("25%" гэх мэт нь жин биш).
+  let weightG: number | null = null;
+  for (let i = 0; i < n - 1; i++) {
+    const unit = UNIT_G[tokens[i + 1].text];
+    if (!isNumber(tokens[i].text) || unit === undefined) continue;
+    if (!/^\s*$/.test(text.slice(tokens[i].end, tokens[i + 1].start))) continue;
+    const value = toNumber(tokens[i].text) * unit;
+    if (Number.isFinite(value) && value > 0) weightG = value;
+  }
+  return { size, volumeMl, weightG };
 }
 
 function isSized(info: SizeInfo) {
@@ -145,10 +172,17 @@ function sameVolume(a: number, b: number) {
   return Math.abs(a - b) <= Math.max(1, 0.01 * Math.max(a, b));
 }
 
+/** Хоёр нэр хоёулаа жинтэй бөгөөд жин нь өөр бол өөр хэмжээ. Зөвхөн нэг нь жинтэй бол өнөөгийн зан төлөв хэвээр. */
+function weightsDiffer(x: SizeInfo, y: SizeInfo) {
+  if (x.weightG === null || y.weightG === null) return false;
+  return Math.abs(x.weightG - y.weightG) > Math.max(0.5, 0.01 * Math.max(x.weightG, y.weightG));
+}
+
 /** Хоёр нэр ижил хэмжээтэй (эсвэл хоёулаа хэмжээгүй) эсэх. Жорын fuzzy тааралтад хэрэглэнэ. */
 export function sameDrinkSize(a: string, b: string): boolean {
   const x = sizeInfo(a);
   const y = sizeInfo(b);
+  if (weightsDiffer(x, y)) return false;
   if (!isSized(x) && !isSized(y)) return true;
   if (isSized(x) !== isSized(y)) return false;
   if (x.size !== null && y.size !== null && x.size !== y.size) return false;
@@ -163,6 +197,7 @@ export function sameDrinkSize(a: string, b: string): boolean {
 export function aliasCrossesSizes(posName: string, officialName: string): boolean {
   const x = sizeInfo(posName);
   const y = sizeInfo(officialName);
+  if (weightsDiffer(x, y)) return true;
   if (!isSized(x) || !isSized(y)) return false;
   return !sameDrinkSize(posName, officialName);
 }

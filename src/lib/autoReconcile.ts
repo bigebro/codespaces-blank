@@ -470,9 +470,12 @@ export function extractFnbTokens(name: string): Set<string> {
 }
 // 5. ТААРАХ ОНООГ ТОГТООХ (80% босго ба Төгсгөлийн 1 үсгийн зөрүүг таних дүрэм)
 export function calculateMatchScore(posName: string, candidateName: string): number {
-  if (!sameDrinkSize(posName, candidateName)) return 0;
     const posClean = sanitizeName(posName);
   const candClean = sanitizeName(candidateName);
+
+  // Яг ижил нэр хэмжээний дүрмээс үл хамааран үргэлж таарна.
+  if (posClean === candClean && posClean !== "") return 1.0;
+  if (!sameDrinkSize(posName, candidateName)) return 0;
 
   // Яг ижил нэр
   if (posClean === candClean) return 1.0;
@@ -504,7 +507,8 @@ export function calculateMatchScore(posName: string, candidateName: string): num
       intersection++;
     } else {
       for (const ct of candTokens) {
-        if (ct.includes(t) || t.includes(ct)) {
+        // Ганц үсэгтэй токен ("c") бараг бүх нэрэнд таардаг тул хэсэгчилсэн тааралтад тооцохгүй.
+        if (Math.min(ct.length, t.length) >= 2 && (ct.includes(t) || t.includes(ct))) {
           intersection += 0.7;
           break;
         }
