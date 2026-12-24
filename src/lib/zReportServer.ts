@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
 import { sanitizeName } from "@/lib/autoReconcile";
+import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { businessDateIso, zSidecarPath, type ZProduct, type ZSaveLine } from "@/lib/zReport";
 
 export const Z_BUCKET = "receipts_evidence";
@@ -85,7 +86,7 @@ export async function confirmPicks(input: {
     const zName = String(raw?.zName || "").replace(/\s+/g, " ").trim();
     if (!product || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(revenue) || revenue < 0) continue;
     picks.push({ zName, productName: product.name, qty, revenue });
-    if (zName && sanitizeName(zName) !== sanitizeName(product.name)) {
+    if (zName && sanitizeName(zName) !== sanitizeName(product.name) && !aliasCrossesSizes(zName, product.name)) {
       learnedBatch.push({ client_id: clientId, pos_name: zName, official_product_name: product.name });
     }
   }

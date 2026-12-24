@@ -4,6 +4,7 @@ import { ubDay } from "@/lib/ubDate";
 import { Z_MSG, isExactNameReviewLine, normalizeAliasKey, pickRevenue, zLineUnitPrice, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
 import { confirmPicks, dayHasSales, readSidecar, writeSidecar } from "@/lib/zReportServer";
 import { sanitizeName } from "@/lib/autoReconcile";
+import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 
 const MENU_CATEGORIES = ["HOT_BEVERAGE", "COLD_BEVERAGE", "FOOD_PREP", "BAKERY_DESSERT", "RETAIL_FMCG", "GENERAL"];
@@ -189,7 +190,7 @@ async function editAlias(clientId: string, shift: { start_time: string; pos_z_im
     if (error) throw new Error(error.message);
   }
   const sameName = sanitizeName(posName) === sanitizeName(product.name);
-  if (!sameName) {
+  if (!sameName && !aliasCrossesSizes(posName, product.name)) {
     const { error } = await supabaseAdmin
       .from("learned_menus")
       .upsert([{ client_id: clientId, pos_name: posName, official_product_name: product.name }], { onConflict: "client_id,pos_name" });

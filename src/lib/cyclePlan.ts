@@ -353,6 +353,8 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       const sold = Number(sale.quantity_sold) || 0;
       const exact = mine.find((recipe) => clean(recipe.product_name) === clean(sale.product_name));
       if (exact) return sum + sold * (Number(exact.amount) || 0);
+      // Энэ бараа өөрийн жортой бол энэ орцыг хэрэглэдэггүй гэсэн үг: өөр жороос зээлэхгүй.
+      if (recipes.some((recipe) => clean(recipe.product_name) === clean(sale.product_name))) return sum;
       let best = 0;
       let score = 0;
       for (const recipe of mine) {

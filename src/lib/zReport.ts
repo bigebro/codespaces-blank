@@ -1,6 +1,7 @@
 // src/lib/zReport.ts
 // Z тайлангийн уншилтыг шалгах, цэстэй тааруулах цэвэр логик (сервер ба тестэд хоёуланд нь).
 import { calculateMatchScore, getSimilarity, sanitizeName } from "@/lib/autoReconcile";
+import { aliasCrossesSizes, sameDrinkSize } from "@/lib/drinkSize";
 
 export type ZLine = {
   name: string;
@@ -121,7 +122,7 @@ export function matchProduct(zName: string, products: ZProduct[], learned: ZLear
     const mRaw = String(m.pos_name || "").replace(/\s+/g, " ").trim().toLowerCase();
     return mRaw === rawNorm || (aliasKey.length > 0 && normalizeAliasKey(m.pos_name) === aliasKey);
   });
-  if (mapped) {
+  if (mapped && !aliasCrossesSizes(zName, mapped.official_product_name)) {
     const p = products.find((x) => key(x.name) === key(mapped.official_product_name));
     if (p) return { product: p, confident: true, suggestion: p.name };
   }
@@ -138,7 +139,7 @@ export function matchProduct(zName: string, products: ZProduct[], learned: ZLear
       const isPrefix = (zTrunc && mKey.startsWith(aliasKey)) || (mTrunc && aliasKey.startsWith(mKey));
       if (!isPrefix) continue;
       const p = products.find((x) => key(x.name) === key(m.official_product_name));
-      if (p) prefixProducts.set(key(p.name), p);
+      if (p && !aliasCrossesSizes(zName, p.name)) prefixProducts.set(key(p.name), p);
     }
     if (prefixProducts.size === 1) {
       const only = [...prefixProducts.values()][0];
@@ -149,6 +150,7 @@ export function matchProduct(zName: string, products: ZProduct[], learned: ZLear
   let best: ZProduct | null = null;
   let bestRank = 0;
   for (const p of products) {
+    if (!sameDrinkSize(zName, p.name)) continue;
     const score = calculateMatchScore(zName, p.name);
     if (score < FUZZY_MIN) continue;
     const rank = score * 0.5 + getSimilarity(k, key(p.name)) * 0.5;
