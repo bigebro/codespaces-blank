@@ -45,6 +45,8 @@ export function evaluateMenuItemEconomics(
       costPerCup += (r.amount || 0) * (ing?.unit_price || 0);
     });
 
+    // Жоргүй цэсийн өртөг 0 тул ашиг нь үнэтэйгээ тэнцүү гардаг. Ийм цэсийн ашиг, маржин, өртгийг өгөхгүй.
+    const hasRecipe = prodRecipes.length > 0;
     costPerCup = Math.round(costPerCup);
     const sellingPrice = Number(prod.selling_price) || 0;
     const soldQty = salesMap[prod.name.toLowerCase().trim()] || 0;
@@ -56,23 +58,24 @@ export function evaluateMenuItemEconomics(
       name: prod.name,
       category: prod.category || "GENERAL",
       sellingPrice,
-      costPerCup,
+      costPerCup: hasRecipe ? costPerCup : null,
+      hasRecipe,
       soldQty,
       totalRevenue: sellingPrice * soldQty,
-      totalCost: costPerCup * soldQty,
-      grossProfit: Math.max(0, (sellingPrice - costPerCup) * soldQty),
-      grossMarginPct: Math.round(grossMarginPct * 10) / 10,
+      totalCost: hasRecipe ? costPerCup * soldQty : null,
+      grossProfit: hasRecipe ? Math.max(0, (sellingPrice - costPerCup) * soldQty) : null,
+      grossMarginPct: hasRecipe ? Math.round(grossMarginPct * 10) / 10 : null,
     };
   });
 
   const marginAlerts = menuPerformance
     .filter((m) => {
       const target = targetMargins[m.category] || defaultMargins[m.category] || 70;
-      return m.sellingPrice > 0 && m.costPerCup > 0 && m.grossMarginPct < target;
+      return m.sellingPrice > 0 && m.costPerCup !== null && m.costPerCup > 0 && m.grossMarginPct !== null && m.grossMarginPct < target;
     })
     .map((m) => {
       const target = targetMargins[m.category] || defaultMargins[m.category] || 70;
-      const suggestedPrice = Math.ceil(m.costPerCup / (1 - target / 100) / 500) * 500;
+      const suggestedPrice = Math.ceil((m.costPerCup ?? 0) / (1 - target / 100) / 500) * 500;
       return {
         productName: m.name,
         category: m.category,
