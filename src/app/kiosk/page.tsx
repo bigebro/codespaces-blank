@@ -1155,6 +1155,8 @@ function KioskPage() {
   >("initializing");
   const [zRetake, setZRetake] = useState(false);
   const [zBgNote, setZBgNote] = useState(false);
+  // Z тайлан хадгалагдаагүй эсвэл эзний шалгалтад үлдсэн бол таблетад шууд харуулах богино мөр.
+  const [zResultNote, setZResultNote] = useState<string | null>(null);
 // ХОЛБОЛТЫН СТЭЙТ (PAIRING)
   const [pairingCodeInput, setPairingCodeInput] = useState("");
   const [isPairing, setIsPairing] = useState(false);
@@ -1207,6 +1209,25 @@ function KioskPage() {
   const [selectedWorker, setSelectedWorker] = useState<any>(null);
   const [pin, setPin] = useState("");
   const [activeShift, setActiveShift] = useState<any>(null);
+  // Өмнөх өдрийн нээлттэй ээлж: энгийн асуулт, цагийн ажилтны дууссан цаг.
+  const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null } } | null>(null);
+  const [endTimeAnswer, setEndTimeAnswer] = useState("");
+  useEffect(() => {
+    if (step !== "menu" || !activeShift?.id) return;
+    let cancelled = false;
+    kioskOps("shift.closeInfo", { id: activeShift.id })
+      .then((info) => {
+        if (cancelled) return;
+        setLateClose(info.prompt ? { prompt: String(info.prompt), hours: info.hours || { ask: false, question: null, prefill: null } } : null);
+        setEndTimeAnswer(info.hours?.ask && info.hours?.prefill ? String(info.hours.prefill) : "");
+      })
+      .catch(() => {
+        if (!cancelled) setLateClose(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [step, activeShift?.id]);
   const [msg, setMsg] = useState("");
   const [showHelp, setShowHelp] = useState(false);
   const [errCopied, setErrCopied] = useState(false);
@@ -2361,6 +2382,7 @@ const handleCloseShift = async (skipRead = false) => {
         })),
         waste: counted.waste,
         unexplained: counted.unexplained,
+        end_time_answer: lateClose?.hours?.ask && endTimeAnswer ? endTimeAnswer : undefined,
         closing_checklist: counted.counts.map((item) => ({
           ingredient_id: item.ingredientId,
           name: item.name,
@@ -2383,6 +2405,32 @@ const handleCloseShift = async (skipRead = false) => {
         }).catch(() => undefined);
       }
       setZBgNote(readQueued);
+      setZResultNote(null);
+      if (readQueued) {
+        const pollShiftId = currentShift?.id;
+        void (async () => {
+          for (let i = 0; i < 20; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+            try {
+              const res = await fetch("/api/kiosk/z-report", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: pollShiftId, action: "status" }),
+              });
+              const st = await res.json().catch(() => null);
+              if (!st?.ok || st.status === "pending" || st.status === "none") continue;
+              setZBgNote(false);
+              if (st.status === "duplicate") setZResultNote("Энэ Z тайлан өмнө нь бүртгэгдсэн тул дахин хадгалсангүй.");
+              else if (st.status === "review") setZResultNote("Z тайлан хадгалагдаагүй, эзний шалгалтад үлдсэн.");
+              else if (st.status === "retake" || st.status === "no_lines") setZResultNote("Z тайлан хадгалагдаагүй. Эзэн шалгана.");
+              else if (st.status === "partial") setZResultNote("Z тайлангийн зарим мөр эзний шалгалтад үлдсэн.");
+              return;
+            } catch {
+              // дараагийн оролдлого
+            }
+          }
+        })();
+      }
       setStep("shift_closed");
       setSelectedWorker(null);
       localStorage.removeItem("kiosk_worker_token");
@@ -2669,6 +2717,7 @@ const handleCloseShift = async (skipRead = false) => {
             <ShieldCheck className="text-emerald-400 h-12 w-12" />
             <h2 className="text-2xl font-black text-white">Ээлж хаагдлаа</h2>
             {zBgNote && <p className="text-sm text-emerald-300 max-w-xs">Z тайланг автоматаар уншиж байна.</p>}
+            {zResultNote && <p className="text-sm text-zinc-200 max-w-xs">{zResultNote}</p>}
             <p className="text-sm text-zinc-400 max-w-xs">Дараагийн ээлжийг эхлүүлэхийн тулд доорх товчийг дарна уу</p>
             <button
               type="button"
@@ -2889,6 +2938,18 @@ const handleCloseShift = async (skipRead = false) => {
             {/* СҮҮЛИЙН ҮЙЛДЭЛ (ХЭЗЭЭ Ч АЛГА БОЛОХГҮЙ, ХҮССЭН ЦАГТАА БУЦААХ БОЛОМЖТОЙ) */}
 
 
+            {lateClose?.prompt && (
+              <div className="shrink-0 mb-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <p className="text-sm font-bold text-zinc-200">{lateClose.prompt}</p>
+                <button
+                  type="button"
+                  onClick={() => void openCloseShift()}
+                  className="shrink-0 bg-white text-zinc-950 font-black px-3 py-2 rounded-lg text-xs cursor-pointer"
+                >
+                  Тоолоод хаах
+                </button>
+              </div>
+            )}
             {/* ТОЛГОЙ БА ШУУРХАЙ ТОХИРГОО */}
             <div className="shrink-0 space-y-2">
               {/* 1-Р ЭГНЭЭ: АЖИЛТАН ТУСДАА + 3 АВСААРХАН ТОВЧ */}
@@ -5256,6 +5317,17 @@ const handleCloseShift = async (skipRead = false) => {
                       </label>
                     </div>
                   </div>
+                  {lateClose?.hours?.ask && (
+                    <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
+                      <p className="text-xs font-bold text-white mb-1.5">{lateClose.hours.question}</p>
+                      <input
+                        type="time"
+                        value={endTimeAnswer}
+                        onChange={(e) => setEndTimeAnswer(e.target.value)}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-3 text-sm text-zinc-200 font-mono font-black outline-none"
+                      />
+                    </div>
+                  )}
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
                     <p className="text-xs font-bold text-white mb-1.5">Кассанд байгаа бэлэн мөнгө</p>
                     <input

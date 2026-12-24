@@ -8,6 +8,38 @@ import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/s
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
+import { CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+
+
+// Цагийн асуултын нөхцөл: closeInfo болон close хоёуланд сервер өөрөө шалгана.
+async function serverHoursAsk(
+  worker: { clientId: string; workerId: string; workerName: string; role: string },
+  shift: { id: string; start_time: string | null; character_role: string | null },
+  nowIso: string,
+) {
+  const [{ data: profile }, { data: shiftLogs }, { data: past }] = await Promise.all([
+    supabaseAdmin.from("profiles").select("salary_type, role").eq("id", worker.workerId).eq("client_id", worker.clientId).maybeSingle(),
+    supabaseAdmin.from("inventory_logs").select("staff_id").eq("client_id", worker.clientId).eq("shift_id", shift.id).limit(2000),
+    supabaseAdmin
+      .from("shifts")
+      .select("character_role, start_time, end_time, is_active")
+      .eq("client_id", worker.clientId)
+      .eq("character_role", String(shift.character_role || ""))
+      .eq("is_active", false)
+      .order("start_time", { ascending: false })
+      .limit(60),
+  ]);
+  const staff = new Set((shiftLogs || []).map((row: { staff_id?: string | null }) => row.staff_id).filter(Boolean));
+  return hoursAsk({
+    startTime: shift.start_time,
+    nowIso,
+    salaryType: profile?.salary_type ?? "hourly",
+    role: profile?.role ?? worker.role,
+    staffCount: Math.max(1, staff.size),
+    prefill: prefillEndClock(past || [], String(shift.character_role || "")),
+    samePerson: worker.workerName === String(shift.character_role || ""),
+  });
+}
 
 export const dynamic = "force-dynamic";
 
@@ -262,6 +294,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "shift.closeInfo") {
+      const id = String(body.id || "");
+      const { data: shift } = await supabaseAdmin
+        .from("shifts")
+        .select("id, start_time, character_role")
+        .eq("id", id)
+        .eq("client_id", worker.clientId)
+        .eq("is_active", true)
+        .maybeSingle();
+      if (!shift) return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
+      const prompt = lateClosePrompt(shift.start_time, nowIso);
+      if (!prompt) return NextResponse.json({ ok: true, prompt: null, hours: { ask: false, question: null, prefill: null } });
+      const hours = await serverHoursAsk(worker, { id, start_time: shift.start_time, character_role: shift.character_role }, nowIso);
+      return NextResponse.json({ ok: true, prompt, hours });
+    }
+
     if (action === "shift.close") {
       const id = String(body.id || "");
       const counts = Array.isArray(body.counts) ? body.counts : [];
@@ -276,8 +324,48 @@ export async function POST(request: Request) {
         const ownIds = new Set((own || []).map((r: any) => r.id));
         if (ids.some((x: string) => !ownIds.has(x))) return fail("Бараа олдсонгүй.", 403);
       }
-      const { data: openShift } = await supabaseAdmin.from("shifts").select("id").eq("id", id).eq("client_id", worker.clientId).eq("is_active", true).maybeSingle();
+      const { data: openShift } = await supabaseAdmin.from("shifts").select("id, start_time, character_role").eq("id", id).eq("client_id", worker.clientId).eq("is_active", true).maybeSingle();
       if (!openShift) return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
+      // Өмнөх бизнесийн өдрийн ээлжийг маргааш нь хаавал тооллого, хаягдал, зөрүү, касс тухайн өдрийн төгсгөлд бичигдэнэ.
+      const logDate = closeLogDate(openShift.start_time, nowIso);
+      // Цагийн ажилтан дууссан цагаа оруулсан бол ээлжийн дуусах цаг нь тэр.
+      // Хожуу хаалтад цаг оруулаагүй бол end_time хоосон (цаг тодорхойгүй). Тухайн өдөртөө хаавал хаасан агшин хэвээр.
+      const late = isLateClose(openShift.start_time, nowIso);
+      let endTime: string | null = late ? null : nowIso;
+      if (late && typeof body.end_time_answer === "string" && body.end_time_answer.trim()) {
+        const allowed = await serverHoursAsk(worker, { id, start_time: openShift.start_time, character_role: openShift.character_role }, nowIso);
+        if (allowed.ask) {
+          const answered = answeredEndIso(String(openShift.start_time || ""), body.end_time_answer);
+          if (!answered) return fail("Дууссан цаг буруу байна. Ээлж эхэлснээс хойшхи цагийг бичнэ үү.");
+          endTime = answered;
+        }
+      }
+      // Хожуу хаалт: logDate-ээс хойш бүртгэлтэй барааг олж, тэдгээрийн мөрийг хаасан агшнаар бичнэ.
+      const movedIds = new Set<string>();
+      let salesBeforeCount = false;
+      if (late) {
+        const closeIds = [...new Set(ids)];
+        if (closeIds.length) {
+          const { data: moved, error: movedError } = await supabaseAdmin
+            .from("inventory_logs")
+            .select("ingredient_id")
+            .eq("client_id", worker.clientId)
+            .in("ingredient_id", closeIds)
+            .gt("date", logDate)
+            .limit(5000);
+          if (movedError) return fail("Хаалтыг хадгалж чадсангүй. Дахин оролдоно уу.", 500);
+          for (const row of moved || []) if (row.ingredient_id) movedIds.add(String(row.ingredient_id));
+        }
+        const { data: salesAfter, error: salesError } = await supabaseAdmin
+          .from("sales_logs")
+          .select("id")
+          .eq("client_id", worker.clientId)
+          .gt("date", logDate)
+          .limit(1);
+        if (salesError) return fail("Хаалтыг хадгалж чадсангүй. Дахин оролдоно уу.", 500);
+        salesBeforeCount = (salesAfter || []).length > 0;
+      }
+      const rowDate = (ingredientId: string | null | undefined) => lateCloseRowDate(late, ingredientId, movedIds, logDate, nowIso);
       const logs: Record<string, unknown>[] = [];
       for (const item of counts) {
         const qty = Number(item.quantity);
@@ -287,12 +375,14 @@ export async function POST(request: Request) {
           clientId: worker.clientId,
           ingredientId: item.ingredient_id,
           quantity: qty,
-          now: nowIso,
+          now: rowDate(item.ingredient_id),
           workerName: worker.workerName,
           workerId: worker.workerId,
           shiftId: id,
           incidentType: "daily_cycle_count",
-          notes: `Ээлж хаалтын тооллого: ${item.name || ""}`,
+          notes: (`Ээлж хаалтын тооллого: ${item.name || ""}` +
+            (late && movedIds.has(String(item.ingredient_id)) ? CHECK_MOVED_NOTE : "") +
+            (salesBeforeCount ? CHECK_SALES_NOTE : "")).slice(0, 500),
           countMethod: method === "exact" || method === "rough" || method === "bottle" ? method : undefined,
           countDetail: item.count_detail && typeof item.count_detail === "object" ? item.count_detail : undefined,
         }));
@@ -314,7 +404,7 @@ export async function POST(request: Request) {
           created_by: worker.workerId,
           staff_id: worker.workerId,
           shift_id: id,
-          date: nowIso,
+          date: rowDate(item.ingredientId || item.ingredient_id),
         });
       }
       for (const item of Array.isArray(body.unexplained) ? body.unexplained : []) {
@@ -333,7 +423,7 @@ export async function POST(request: Request) {
           created_by: worker.workerId,
           staff_id: worker.workerId,
           shift_id: id,
-          date: nowIso,
+          date: rowDate(item.ingredientId || item.ingredient_id),
         });
       }
       const cash = Number(body.cash);
@@ -351,7 +441,7 @@ export async function POST(request: Request) {
           created_by: worker.workerId,
           staff_id: worker.workerId,
           shift_id: id,
-          date: nowIso,
+          date: logDate,
         });
       }
       if (logs.length) {
@@ -365,7 +455,7 @@ export async function POST(request: Request) {
         .from("shifts")
         .update({
           is_active: false,
-          end_time: nowIso,
+          end_time: endTime,
           pos_z_image_url: body.pos_z_image_url || null,
           closing_checklist: body.closing_checklist || [],
         })
