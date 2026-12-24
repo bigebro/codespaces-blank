@@ -163,11 +163,12 @@ export async function menuMatrix(clientId: string) {
 
   const withSales = economics.menuPerformance.filter((item) => item.sellingPrice > 0);
   const qtyMedian = median(withSales.map((i) => i.soldQty));
-  const marginMedian = median(withSales.map((i) => i.grossMarginPct));
+  const marginMedian = median(withSales.map((i) => i.grossMarginPct).filter((v): v is number => typeof v === "number"));
 
   const matrix = withSales.map((item) => {
     const popular = item.soldQty >= qtyMedian;
-    const profitable = item.grossMarginPct >= marginMedian;
+    // Жоргүй цэсийг ашигтай гэж ангилахгүй.
+    const profitable = typeof item.grossMarginPct === "number" && item.grossMarginPct >= marginMedian;
     const klass = popular && profitable
       ? "star"
       : popular && !profitable

@@ -15,6 +15,7 @@ import { CASH_EXPENSE_HINT, looksLikeCashExpense } from "@/lib/cashExpenseHint";
 import { readRequestRange } from "@/lib/analyticsRange";
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { chatErrorMessage } from "@/lib/chatError";
+import { buildInstantReport } from "@/lib/profitLock";
 
 // 504-өөс сэргийлж хугацааг 60с болгож, аналитикийг хуваалцсан кэшээр дахин татахгүй.
 export const maxDuration = 60;
@@ -768,26 +769,8 @@ ${JSON.stringify(unmatched)}`;
 
         if (isReportCommand) {
           const analyticsData = await getCachedAnalytics(clientId, body.startDate, body.endDate);
-          const fin = analyticsData.financial_ladder || {};
 
-          const instantReport =
-            `**САНХҮҮГИЙН ТАЙЛАН (${clientId}):**\n\n` +
-            `• **Нийт орлого:** ${Math.round(fin.revenue || 0).toLocaleString()} ₮\n` +
-            `• **Бодит COGS:** ${Math.round(fin.actual_cogs || 0).toLocaleString()} ₮ *(Онол: ${Math.round(fin.theo_cogs || 0).toLocaleString()} ₮)*\n` +
-            `• **Бохир ашиг:** ${fin.gross_margin || "0%"}\n` +
-            `• **OPEX зардал:** ${Math.round(fin.opex || 0).toLocaleString()} ₮\n` +
-            `• **EBIT (Татварын өмнөх):** ${Math.round(fin.ebit || 0).toLocaleString()} ₮\n` +
-            `• **Татвар (${fin.tax_pct ?? 1}%):** ${Math.round(fin.tax || 0).toLocaleString()} ₮\n` +
-            `• **ЦЭВЭР АШИГ:** ${Math.round(fin.net_profit || 0).toLocaleString()} ₮ *(${fin.net_margin || "0%"})*\n\n` +
-            `**Бодит алдагдал (Waste):** ${Math.round(analyticsData.total_waste_loss || 0).toLocaleString()} ₮\n` +
-            `**Бүтээмж:** ${analyticsData.efficiency || "0%"}\n\n` +
-            `**ТОП ХАЯГДАЛ:**\n` +
-            (analyticsData.top_wasters?.length > 0
-              ? analyticsData.top_wasters
-                  .map((w: any) => `• ${w.name}: -${w.impact?.toLocaleString()}₮ (${w.gap} ${w.unit})`)
-                  .join("\n")
-              : "• Бүртгэгдсэн хаягдал байхгүй.") +
-            `\n\n*Та санхүү, хаягдал, үнийн бодлогын талаар ямар ч асуултаа шууд асууж болно.*`;
+          const instantReport = buildInstantReport(analyticsData, clientId);
 
           return NextResponse.json({
             success: true,
