@@ -8,7 +8,7 @@ import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/s
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
-import { CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+import { CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
 
 
 // Цагийн асуултын нөхцөл: closeInfo болон close хоёуланд сервер өөрөө шалгана.
@@ -331,7 +331,7 @@ export async function POST(request: Request) {
       // Цагийн ажилтан дууссан цагаа оруулсан бол ээлжийн дуусах цаг нь тэр.
       // Хожуу хаалтад цаг оруулаагүй бол end_time хоосон (цаг тодорхойгүй). Тухайн өдөртөө хаавал хаасан агшин хэвээр.
       const late = isLateClose(openShift.start_time, nowIso);
-      let endTime: string | null = late ? null : nowIso;
+      let endTime: string | null = late && !closedSameNight(openShift.start_time, nowIso) ? null : nowIso;
       if (late && typeof body.end_time_answer === "string" && body.end_time_answer.trim()) {
         const allowed = await serverHoursAsk(worker, { id, start_time: openShift.start_time, character_role: openShift.character_role }, nowIso);
         if (allowed.ask) {

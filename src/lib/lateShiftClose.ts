@@ -27,6 +27,15 @@ export function closeLogDate(startTime: string | null | undefined, nowIso: strin
   return new Date(ubDayEndIso(shiftBusinessDay(String(startTime)))).toISOString();
 }
 
+/**
+ * Шөнө дунд өнгөрөөгөөд 05:00-аас өмнө хаасан өчигдрийн ээлж: хүн ажлаа дөнгөж дуусгасан тул хаасан агшин нь жинхэнэ дуусах цаг.
+ * Тооллого ээлжийн өдөртөө бичигдсэн хэвээр.
+ */
+export function closedSameNight(startTime: string | null | undefined, nowIso: string): boolean {
+  if (!isLateClose(startTime, nowIso)) return false;
+  return shiftBusinessDay(String(startTime)) === addDaysStr(ubDay(nowIso), -1) && ubClock(nowIso) < "05:00";
+}
+
 function monthDayText(day: string): string {
   return `${Number(day.slice(5, 7))}-р сарын ${Number(day.slice(8, 10))}`;
 }
@@ -117,6 +126,7 @@ export function hoursAsk(input: {
 }): HoursAsk {
   const none = { ask: false, question: null, prefill: null };
   if (!input.startTime || !isLateClose(input.startTime, input.nowIso)) return none;
+  if (closedSameNight(input.startTime, input.nowIso)) return none;
   if (!input.samePerson) return none;
   if (String(input.role || "").toLowerCase() === "owner") return none;
   if (String(input.salaryType || "hourly") !== "hourly") return none;

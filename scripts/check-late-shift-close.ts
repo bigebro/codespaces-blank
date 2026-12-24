@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   answeredEndIso,
   closeLogDate,
+  closedSameNight,
   endTimeQuestion,
   hoursAsk,
   isLateClose,
@@ -397,6 +398,21 @@ check("after midnight: cannot be entered, because it would move the shift to the
   const evening = ub("2026-12-21T18:00:00");
   assert.equal(ownerEndIso(evening, "01:00", ub("2026-12-22T09:00:00")), null);
   assert.equal(ownerEndIso(evening, "23:30", ub("2026-12-22T09:00:00")), ub("2026-12-21T23:30:00"));
+});
+
+check("closed just after midnight keeps the real end time; a morning close does not", () => {
+  const start = ub("2026-12-21T16:00:00");
+  assert.equal(closedSameNight(start, ub("2026-12-22T00:30:00")), true);
+  assert.equal(closedSameNight(start, ub("2026-12-22T04:59:00")), true);
+  assert.equal(closedSameNight(start, ub("2026-12-22T05:00:00")), false);
+  assert.equal(closedSameNight(start, ub("2026-12-21T23:50:00")), false);
+  assert.equal(closedSameNight(start, ub("2026-12-23T00:30:00")), false);
+  assert.equal(closeLogDate(start, ub("2026-12-22T00:30:00")), "2026-12-21T15:59:59.999Z");
+  const asked = { startTime: start, salaryType: "hourly", role: "staff", staffCount: 1, prefill: "23:00", samePerson: true };
+  assert.equal(hoursAsk({ ...asked, nowIso: ub("2026-12-22T00:30:00") }).ask, false);
+  assert.equal(hoursAsk({ ...asked, nowIso: ub("2026-12-22T09:00:00") }).ask, true);
+  const route = readFileSync("src/app/api/kiosk/ops/route.ts", "utf8");
+  assert.ok(route.includes("late && !closedSameNight(openShift.start_time, nowIso) ? null : nowIso"));
 });
 
 console.log(`late shift close checks passed (${passed})`);
