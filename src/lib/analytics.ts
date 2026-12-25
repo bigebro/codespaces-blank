@@ -13,6 +13,7 @@ import { assemblePhase4 } from './phase4';
 import { isMissingSchemaError } from './countSchema';
 import { ROUGH_REASON, isRoughCountMethod } from './roughCount';
 import { resolveCafeTax } from './taxMode';
+import { anyBetween, applyStretch, splitStretch, stretchGap, type StretchGap } from './countStretch';
 
 function addCalendarDays(day: string, days: number) {
   const [year, month, date] = day.split("-").map(Number);
@@ -203,13 +204,13 @@ export function applyCountPick(item: any, history: CountSnap[], startDay: string
 }
 
 export function gradeIngredient(item: any, startDay: string, endDay: string, price: number) {
-  const inPeriod = item.in_period_log || item.purchased !== 0 || item.theoretical > 0 || (item.purchase_value || 0) > 0 || (item.has_start && item.has_end) || item.partial;
+  const inPeriod = item.stretch_only || item.in_period_log || item.purchased !== 0 || item.theoretical > 0 || (item.purchase_value || 0) > 0 || (item.has_start && item.has_end) || item.partial;
   if (!inPeriod) return null;
   const partial = Boolean(item.partial && item.measured_from && item.has_end);
   const reasons: string[] = [];
   if (partial) {
     reasons.push(`Хэмжсэн: ${monthDay(item.measured_from)} – ${monthDay(item.measured_until || item.end_count_date)}`);
-  } else {
+  } else if (!item.stretch_only) {
     if (!item.has_start) reasons.push(`${startDay}-нд эсвэл түүнээс өмнө тооллого алга`);
     if (!item.has_end) reasons.push(`${endDay}-нд эсвэл түүнээс хойш тооллого алга`);
   }
@@ -235,6 +236,7 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
               qtyBetween(item.purchases_after, item.start_count_date, item.end_count_date)),
         )
       : Number(item.purchased);
+    // Зах нээлттэй бол хоосон өдрүүдийн жорыг (edge) доорх 30%-ийн шалгалтын дараа өртөгт нэмнэ.
     const theo =
       item.in_period_span && item.span_theoretical !== undefined && item.span_theoretical !== null
         ? Number(item.span_theoretical)
@@ -258,7 +260,7 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
 
   const failingReasons = reasons.filter((reason) => reason !== ROUGH_REASON);
   let status: "Verified" | "Check" | "Missing" = "Verified";
-  if (partial) status = "Check";
+  if (partial || item.stretch_only) status = "Check";
   else if (!item.has_start || !item.has_end) status = "Missing";
   else if (failingReasons.length > 0) status = "Check";
 
@@ -268,13 +270,15 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
     if (item.future_log_id) action = "date";
     else if (item.no_price) action = "price";
     else if (duplicate) action = "duplicate";
-    else action = "count";
+    else if (!item.stretch_only) action = "count";
   }
   const fixable = !(action === "count" && endDay < ubDay(new Date()));
 
+  const edgeTheo = item.in_period_span ? Number(item.edge_theoretical) || 0 : 0;
+  if (actualQty !== null) actualQty += edgeTheo;
   const effectiveTheo =
     item.in_period_span && item.span_theoretical !== undefined && item.span_theoretical !== null
-      ? Number(item.span_theoretical)
+      ? Number(item.span_theoretical) + edgeTheo
       : Number(item.theoretical);
   const actualMoney = actualQty == null ? 0 : actualQty * price;
   const theoMoney = effectiveTheo * price;
@@ -300,6 +304,7 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
     partial,
     measured_from: partial ? item.measured_from : null,
     measured_until: partial ? (item.measured_until || null) : null,
+    stretch_only: Boolean(item.stretch_only),
   };
 }
 
@@ -669,12 +674,67 @@ export async function getAnalyticsData(
     countEndDay,
   );
 
+  const purchaseRowsByKey: Record<string, Array<{ date: string; qty: number }>> = {};
+  const addPurchaseRow = (log: any) => {
+    if (log.type !== "purchase" || !log.ingredient_id || !log.date) return;
+    const ing = rawIngredients.find((i: any) => i.id === log.ingredient_id);
+    if (!ing) return;
+    (purchaseRowsByKey[cleanString(ing.name)] ||= []).push({ date: log.date, qty: parseFloat(log.quantity) || 0 });
+  };
+  const periodEndMs = new Date(finalEndDate).getTime();
+  rawInventoryLogs.filter((log: any) => log.date && new Date(log.date).getTime() <= periodEndMs).forEach(addPurchaseRow);
+  (rawAfterLogs || []).forEach(addPurchaseRow);
+
+  const historyByKey: Record<string, Array<{ date: string; qty: number; method?: string | null; id?: string }>> = {};
+  for (const key in master) {
+    historyByKey[key] = insideBaseline((itemCountsHistory[key] || []).concat(afterCounts[key] || []), countBaseline).sort(
+      (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
+    );
+  }
+
+  // Өмнөх өдрөөс хуучин эхлэх тоотой бараа байвал л тэр тооллогоос хугацааны эхлэл хүртэлх борлуулалтыг нэмж уншина.
+  // Өдөр бүр хаалтаа тоолдог кафед энэ хүсэлт гарахгүй.
+  const periodStartMs = new Date(finalStartDate).getTime();
+  const staleStarts: number[] = [];
+  for (const key in historyByKey) {
+    const history = historyByKey[key];
+    const before = history.filter((row) => new Date(row.date).getTime() <= periodStartMs).pop();
+    if (before && ubDay(before.date) < addCalendarDays(startDay, -1) && history.some((row) => new Date(row.date).getTime() > periodStartMs)) {
+      staleStarts.push(new Date(before.date).getTime());
+    }
+  }
+  const { data: priorSales } = staleStarts.length
+    ? await fetchPaged((from, to) =>
+        supabaseAdmin
+          .from("sales_logs")
+          .select("date, product_name, quantity_sold")
+          .eq("client_id", clientId.trim())
+          .gt("date", new Date(Math.min(...staleStarts)).toISOString())
+          .lt("date", finalStartDate)
+          .order("date", { ascending: true })
+          .range(from, to),
+      )
+    : { data: [] as any[] };
+  const allSales = [...priorSales, ...(rawSales || []), ...(rawAfterSales || [])].filter((sale: any) => sale.date);
+  const saleTimes = allSales.filter((sale: any) => Number(sale.quantity_sold) > 0).map((sale: any) => new Date(sale.date).getTime());
+
 for (const key in master) {
-  const history = insideBaseline((itemCountsHistory[key] || []).concat(afterCounts[key] || []), countBaseline).sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-  );
+  const history = historyByKey[key];
   master[key].purchases_after = afterPurchases[key] || [];
   applyCountPick(master[key], history, startDay, countEndDay, afterLimit);
+  const split = splitStretch({
+    history,
+    picked: {
+      start: history.find((row) => row.date === master[key].start_count_date) || null,
+      end: history.find((row) => row.date === master[key].end_count_date) || null,
+    },
+    startDay,
+    endDay: countEndDay,
+    afterLimit,
+    saleTimes,
+    purchaseTimes: (purchaseRowsByKey[key] || []).map((row) => new Date(row.date).getTime()),
+  });
+  if (split) applyStretch(master[key], split);
 }
 
  
@@ -736,8 +796,10 @@ for (const key in master) {
     const next = master[key].next_count;
     if (!next) continue;
     const countDay = dayKey(next.date);
+    // Дараагийн тооллого хугацаанаас хойшхи анхны борлуулалтаас өмнө байвал нэмэх зарцуулалт алга.
+    const soldBeforeCount = anyBetween(saleTimes, new Date(finalEndDate).getTime(), new Date(next.date).getTime());
     let usedAfter = 0;
-    (rawAfterSales || []).forEach((sale: any) => {
+    (soldBeforeCount ? rawAfterSales || [] : []).forEach((sale: any) => {
       if (!sale.date) return;
       const saleDay = dayKey(sale.date);
       if (saleDay <= endDay || saleDay > countDay) return;
@@ -847,8 +909,16 @@ for (const key in master) {
     spanUsageByIng.set(ev.ingredient_id, list);
   }
 
+  const allUsageByIng = new Map<string, Array<{ qty: number; date: string }>>();
+  for (const ev of recipeUsageEvents(allSales, rawRecipes || [])) {
+    const list = allUsageByIng.get(ev.ingredient_id) || [];
+    list.push({ qty: ev.qty, date: ev.date });
+    allUsageByIng.set(ev.ingredient_id, list);
+  }
+
   const fullInventory: any[] = [];
   const grades: any[] = [];
+  const stretchPending: Array<{ grade: any; item: any }> = [];
   const wasteAuditItems: any[] = [];
 
   for (const key in master) {
@@ -877,7 +947,7 @@ for (const key in master) {
 
  let weightedPrice = m.unit_price;
     const totalPurchaseCost = m.purchase_value || 0;
-    const startQty = m.has_start ? Math.max(0, Number(m.start) || 0) : 0;
+    const startQty = m.has_start || m.stretch_only ? Math.max(0, Number(m.price_start_qty ?? m.start) || 0) : 0;
     const totalAvailableQty = startQty + m.purchased;
     if (m.purchased > 0 && totalPurchaseCost > 0 && totalAvailableQty > 0) {
       weightedPrice =
@@ -891,6 +961,7 @@ for (const key in master) {
         qtyBetween(m.purchases, m.start_count_date, m.end_count_date) +
         qtyBetween(m.purchases_after, m.start_count_date, m.end_count_date);
       m.span_theoretical = qtyBetween(spanUsageByIng.get(m.id), m.start_count_date, m.end_count_date);
+      if (m.stretch_outside) m.edge_theoretical = Math.max(0, Number(m.theoretical) - m.span_theoretical);
     }
     const weightedForMoney = weightedPrice || m.unit_price || 0;
     const grade: any = gradeIngredient(m, startDay, countEndDay, weightedForMoney);
@@ -924,6 +995,7 @@ for (const key in master) {
     grade.unexplained_qty = null;
     grade.unexplained_money = null;
     grades.push(grade);
+    if (m.stretch_outside) stretchPending.push({ grade, item: m });
 
     if (grade.status === "Missing") {
       fullInventory.push({
@@ -954,7 +1026,9 @@ for (const key in master) {
       continue;
     }
 
-    const actual = m.partial || m.in_period_span ? Number(grade.actual_qty) : Number(m.start) + m.purchased - Number(m.end);
+    const actual = m.stretch_only
+      ? m.theoretical
+      : m.partial || m.in_period_span ? Number(grade.actual_qty) : Number(m.start) + m.purchased - Number(m.end);
     const safeActual = actual;
     const actualMoney = Math.round(grade.actual_money) || 0;
     const theoMoney = Math.round(grade.theo_money) || 0;
@@ -968,12 +1042,13 @@ for (const key in master) {
 
     if (!m.partial && m.start === 0 && m.purchased === 0 && m.end === 0 && m.theoretical === 0) continue;
 
-    const rawGap = m.partial ? 0 : m.in_period_span ? Number(grade.gap_qty) || 0 : actual - m.theoretical;
+    const rawGap = m.partial || m.stretch_only ? 0 : m.in_period_span ? Number(grade.gap_qty) || 0 : actual - m.theoretical;
     const impact = Math.round(rawGap * weightedForMoney) || 0;
-    const itemLogs = m.in_period_span
-      ? waste
-      : (loggedEvents[m.name] || { spoilage: 0, spill: 0, testing: 0, staff_meal: 0, other: 0, notes: [] });
-    const unexplainedGap = Math.max(0, rawGap - itemLogs.spoilage - (itemLogs.spill || 0) - itemLogs.testing - itemLogs.staff_meal - itemLogs.other);
+    const periodLogs = loggedEvents[m.name] || { spoilage: 0, spill: 0, testing: 0, staff_meal: 0, other: 0, notes: [] };
+    // Зах нээлттэй мөрөнд: бүртгэсэн хаягдлын нийлбэр сонгосон хугацааныхаараа, зөрүүгээс хасах нь хэмжсэн хооронд нь.
+    const itemLogs = m.in_period_span && !m.stretch_outside ? waste : periodLogs;
+    const gapLogs = m.in_period_span ? waste : periodLogs;
+    const unexplainedGap = Math.max(0, rawGap - gapLogs.spoilage - (gapLogs.spill || 0) - gapLogs.testing - gapLogs.staff_meal - gapLogs.other);
     const unexplainedImpact = Math.round(unexplainedGap * m.unit_price) || 0;
     // Эзэн баталбал «Шалгах» мөрийг яг ижил тоогоор баталгаажуулахын тулд хадгална.
     grade.confirm_raw_gap = rawGap;
@@ -999,7 +1074,7 @@ for (const key in master) {
       par_level: Math.round(activeParLevel * 100) / 100, 
       suggested_order: finalSuggestion,
       theoretical: Math.round(m.theoretical * 100) / 100 || 0,
-      gap: m.partial ? null : Math.round(rawGap * 100) / 100 || 0,
+      gap: m.partial || m.stretch_only ? null : Math.round(rawGap * 100) / 100 || 0,
       impact: m.partial ? 0 : impact || 0,
       unit: m.unit,
       price: weightedPrice || m.unit_price || 0,
@@ -1057,6 +1132,46 @@ for (const key in master) {
         cause: "Тээвэрлэлт, хадгалалт, хөргөлтийн ууршилт, технологийн хорогдол"
       });
     }
+  }
+
+  // Хугацааны захыг давсан хэсгийн зөрүү: хоёр бодит тооллогын хооронд бүтнээр нь, огноотой.
+  const stretchRows: StretchGap[] = [];
+  if (stretchPending.length) {
+    const lastMs = Math.max(0, ...stretchPending.flatMap(({ item }) => item.stretch_outside.map((pair: any) => new Date(pair.to.date).getTime())));
+    const { data: laterWaste } = lastMs > periodEndMs
+      ? await fetchPagedWithSchemaFallback(
+          (select, from, to) =>
+            supabaseAdmin
+              .from("inventory_logs")
+              .select(select)
+              .eq("client_id", clientId.trim())
+              .gt("date", finalEndDate)
+              .lte("date", new Date(lastMs).toISOString())
+              .not("type", "in", "(count,purchase)")
+              .order("date", { ascending: true })
+              .range(from, to),
+          INVENTORY_LOG_SELECT,
+          INVENTORY_LOG_SELECT_BASIC,
+        )
+      : { data: [] as any[] };
+    const wasteLogs = [
+      ...rawInventoryLogs.filter((log: any) => log.type !== "purchase" && log.date && new Date(log.date).getTime() <= periodEndMs),
+      ...laterWaste,
+    ];
+    for (const { grade, item } of stretchPending) {
+      const rows = item.stretch_outside.map((pair: any) =>
+        stretchGap({
+          item: { id: item.id, name: item.name, unit: item.unit, unit_price: item.unit_price },
+          pair,
+          purchases: purchaseRowsByKey[item.name] || [],
+          usage: allUsageByIng.get(item.id) || [],
+          wasteLogs,
+        }),
+      );
+      grade.stretches = rows;
+      stretchRows.push(...rows);
+    }
+    stretchRows.sort((a, b) => Math.abs(b.money || 0) - Math.abs(a.money || 0) || a.name.localeCompare(b.name));
   }
 
   // Эзэн «Бодит зөрүү мөн» гэж баталсан «Шалгах» барааг энэ хугацаанд баталгаажсан болгоно.
@@ -1250,8 +1365,9 @@ for (const key in master) {
     .filter((row) => row.status !== "Verified")
     .reduce((sum, row) => sum + (Number(row.theo_money) || 0), 0);
   const dataTrust = buildDataTrust(grades);
+  // Зөвхөн олон өдрөөр тооцсон мөрөнд засах зүйл алга: тусдаа жагсаалтад харагдана.
   const fixList = grades
-    .filter((row) => row.status !== "Verified")
+    .filter((row) => row.status !== "Verified" && !(row.stretch_only && !row.action))
     .sort((a, b) => (b.purchase_value || 0) - (a.purchase_value || 0));
 
   const adjustedCogs = verifiedActual + unverifiedTheo;
@@ -1632,6 +1748,7 @@ logged_spoilage_items: (rawInventoryLogs || [])
     period_start: startDay,
     period_end: endDay,
     fix_list: fixList,
+    stretch_gaps: stretchRows,
     data_trust: dataTrust,
     unexplained_gaps: phase4.gaps,
     cup_check: phase4.cup,
