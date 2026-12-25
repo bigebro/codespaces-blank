@@ -4,6 +4,7 @@ import { ubDay } from "@/lib/ubDate";
 import { Z_MSG, isExactNameReviewLine, normalizeAliasKey, pickRevenue, zLineUnitPrice, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
 import { confirmPicks, dayHasSales, readSidecar, writeSidecar } from "@/lib/zReportServer";
 import { sanitizeName } from "@/lib/autoReconcile";
+import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 
 const MENU_CATEGORIES = ["HOT_BEVERAGE", "COLD_BEVERAGE", "FOOD_PREP", "BAKERY_DESSERT", "RETAIL_FMCG", "GENERAL"];
@@ -189,7 +190,7 @@ async function editAlias(clientId: string, shift: { start_time: string; pos_z_im
     if (error) throw new Error(error.message);
   }
   const sameName = sanitizeName(posName) === sanitizeName(product.name);
-  if (!sameName) {
+  if (!sameName && !aliasCrossesSizes(posName, product.name)) {
     const { error } = await supabaseAdmin
       .from("learned_menus")
       .upsert([{ client_id: clientId, pos_name: posName, official_product_name: product.name }], { onConflict: "client_id,pos_name" });
@@ -242,7 +243,7 @@ export async function POST(request: Request) {
       if (!sidecar) return NextResponse.json({ ok: false, message: "Z тайлангийн уншилт олдсонгүй." }, { status: 404 });
       return await editAlias(clientId, shift, sidecar, { ...body, action });
     }
-    if (!sidecar || sidecar.status !== "partial") {
+    if (!sidecar || (sidecar.status !== "partial" && sidecar.status !== "review")) {
       return NextResponse.json({ ok: false, message: "Баталгаажуулах мөр алга." }, { status: 400 });
     }
     if (action === "bulk_approve") return await bulkApprove(clientId, shift, sidecar, body);
@@ -253,6 +254,12 @@ export async function POST(request: Request) {
       menu.product && Array.isArray(body.picks)
         ? body.picks.map((p: any) => ({ ...p, productName: menu.product?.name }))
         : body.picks;
+    // Аль хэдийн шийдсэн мөрийг дахин баталбал давхар хадгалахгүй.
+    const stillOpen = new Set((Array.isArray(sidecar.uncertain) ? sidecar.uncertain : []).map((u: any) => String(u?.key)));
+    const askedKeys = Array.isArray(body.resolvedKeys) ? body.resolvedKeys.map(String) : [];
+    if (askedKeys.length && !askedKeys.some((k: string) => stillOpen.has(k))) {
+      return NextResponse.json({ ok: false, message: "Энэ мөр аль хэдийн шийдэгдсэн." }, { status: 409 });
+    }
     const res = await confirmPicks({
       clientId,
       day: ubDay(shift.start_time),
