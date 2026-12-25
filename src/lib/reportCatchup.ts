@@ -85,8 +85,6 @@ export type CatchupInput = {
   recipeMissing?: boolean;
   /** Үнэ дутуу барааны тоо (одоо байгаа fix_list) */
   priceMissing?: number;
-  /** Одоо тоолж болох бараа бий (countStillPossible) */
-  countDue?: boolean;
 };
 
 export type CatchupPlan = {
@@ -104,7 +102,12 @@ export type CatchupPlan = {
   emptyDays: string[];
   salesDays: string[];
   stillSelling: boolean;
+  /** Худалдан авалт, тооллогыг яагаад асуугаагүй вэ (нэг мөр). Хоосон бол хэлэх зүйлгүй. */
+  note: string;
 };
+
+/** Сүүлийн худалдан авалт, тооллогоос хойш хэдэн ажилласан өдөр болбол асуух вэ. */
+export const CATCHUP_OPEN_DAYS = 3;
 
 export const CATCHUP_FAILED_TEXT = "Тайланд юу дутууг шалгаж чадсангүй. Дутуу зүйл алга гэсэн үг биш.";
 export const CATCHUP_TITLE = "Тайлангаа гүйцээх";
@@ -163,7 +166,7 @@ function dayOf(iso: string | null | undefined): string {
 export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> = new Set()): CatchupPlan {
   const none: CatchupPlan = {
     status: "none", steps: [], current: null, position: 0, total: 0,
-    salesBlocking: false, costBlocking: false, emptyDays: [], salesDays: [], stillSelling: false,
+    salesBlocking: false, costBlocking: false, emptyDays: [], salesDays: [], stillSelling: false, note: "",
   };
   if (input.dataState === "failed" || input.zState === "failed") return { ...none, status: "failed" };
   if (input.dataState === "loading" || input.zState === "loading" || !input.data) return { ...none, status: "loading" };
@@ -258,35 +261,62 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
   const answered = Object.entries(d.answers.days || {}).filter(
     ([day]) => inRange(day) && day < today && (!d.firstDay || day >= d.firstDay),
   );
-  const workedGap = answered.filter(([, a]) => a === "worked").map(([day]) => day).sort();
+  // Эзэн өөрөө нөхсөн, кафе ажилласан өдрүүд («Борлуулалт байгаагүй» өдөр ч ажилласан өдөр).
+  const filledDays = answered.filter(([, a]) => a === "worked" || a === "no_sales").map(([day]) => day).sort();
   // Бүх барааны тооллого: нийт барааны талаас илүүг нэг өдөр тоолсон. Цөөн бараа тоолох өдөр тутмын ажлыг үүнд оруулахгүй.
   const fullCountDays = Object.entries(d.countedItems || {})
     .filter(([, n]) => d.ingredientCount > 0 && n * 2 >= d.ingredientCount)
     .map(([day]) => day);
   const fullCountAfter = (day: string) => fullCountDays.some((c) => c > day);
+  const filledUncounted = filledDays.some((day) => !fullCountAfter(day));
 
-  // Худалдан авалт: ажилласан завсар байсан, тэр хооронд орлого бүртгэгдээгүй, «Аваагүй» гэж хариулаагүй үед л.
-  const buyDays = workedGap.filter((day) => !(d.answers.noPurchase || []).some((r) => r.from <= day && day <= r.to));
-  const gapFrom = buyDays[0] || "";
-  const gapTo = buyDays[buyDays.length - 1] || "";
-  const purchasesNeeded = buyDays.length > 0 && !d.purchaseDays.some((p) => p >= gapFrom && p <= gapTo);
+  // Ээлж эсвэл борлуулалттай өнгөрсөн өдрүүд.
+  const openSet = new Set([...d.shiftDays, ...d.salesDays]);
+  const openDays = pastDaysInRange(input.startDay, input.endDay, today, d.firstDay).filter((day) => openSet.has(day));
+  const lastDay = (days: string[]) => days.filter((day) => day <= today).sort().pop() || "";
+  const saidNone = (day: string) => (d.answers.noPurchase || []).some((r) => r.from <= day && day <= r.to);
+
+  // Худалдан авалт: нөхсөн өдрүүдээс өнөөдрийг хүртэл орлогогүй, эсвэл сүүлийн орлогоос хойш 3+ өдөр ажилласан.
+  const lastPurchase = lastDay(d.purchaseDays);
+  const filledBuy = filledDays.filter((day) => !saidNone(day));
+  const filledNeedsBuy = filledBuy.length > 0 && lastPurchase < filledBuy[0];
+  const quietBuy = openDays.filter((day) => day > lastPurchase && !saidNone(day));
+  const buyDays = [...(filledNeedsBuy ? filledBuy : []), ...(quietBuy.length >= CATCHUP_OPEN_DAYS ? quietBuy : [])].sort();
+  const purchasesNeeded = buyDays.length > 0;
+
+  // Нэг «Бүх бараа» тооллого: нөхсөн өдрөөс хойш бүх барааг тоолоогүй, эсвэл сүүлийн тооллогоос хойш 3+ өдөр ажилласан.
+  const rangeEndsInPast = Boolean(input.endDay) && input.endDay < today;
+  const lastCount = lastDay(Object.entries(d.countedItems || {}).filter(([, n]) => n > 0).map(([day]) => day));
+  const countWanted = filledUncounted || openDays.filter((day) => day > lastCount).length >= CATCHUP_OPEN_DAYS;
+  const countNeeded = countWanted && !rangeEndsInPast && d.ingredientCount > 0;
+
+  const note = catchupNote({
+    undecided: cls.empty.length > 0,
+    onlyClosed: filledDays.length === 0 && answered.some(([, a]) => a === "closed"),
+    answered: answered.length > 0,
+    purchasesNeeded,
+    purchaseSaidNone: filledDays.some(saidNone) || openDays.some(saidNone),
+    purchaseRecorded: Boolean(lastPurchase),
+    countNeeded,
+    countWanted,
+    rangeEndsInPast,
+    noItems: d.ingredientCount <= 0,
+    counted: Boolean(lastCount),
+  });
 
   const stillSelling = d.shifts.some((s) => s.is_active && !s.end_time && dayOf(s.start_time) === today);
-  const inCatchup = cls.empty.length > 0 || salesStepsOpen || purchasesNeeded || workedGap.some((day) => !fullCountAfter(day));
-  if (!inCatchup) return { ...none, stillSelling };
+  const inCatchup = cls.empty.length > 0 || salesStepsOpen || purchasesNeeded || countNeeded || filledUncounted;
+  if (!inCatchup) return { ...none, stillSelling, note };
 
-  if (purchasesNeeded) steps.push({ kind: "purchases", key: "purchases", from: gapFrom, to: gapTo });
+  if (purchasesNeeded) steps.push({ kind: "purchases", key: "purchases", from: buyDays[0], to: buyDays[buyDays.length - 1] });
   if (input.recipeMissing) steps.push({ kind: "recipes", key: "recipes" });
 
   if (input.priceMissing) steps.push({ kind: "price", key: "price", left: input.priceMissing });
 
-  const rangeEndsInPast = Boolean(input.endDay) && input.endDay < today;
-  // Нэг «Бүх бараа» тооллого: хугацаа өнөөдрийг хамарсан, завсраас хойш бүх барааг хараахан тоолоогүй үед.
-  const lastGap = [...workedGap, ...cls.empty, ...salesDays].sort().pop() || "";
-  if (input.countDue && !rangeEndsInPast && !fullCountAfter(lastGap)) steps.push({ kind: "count", key: "count", stillSelling });
+  if (countNeeded) steps.push({ kind: "count", key: "count", stillSelling });
 
   // Бүх алхам дууссан бол урсгал алга болж, энгийн тайлан харагдана.
-  if (!steps.some((s) => s.kind !== "result")) return { ...none, stillSelling };
+  if (!steps.some((s) => s.kind !== "result")) return { ...none, stillSelling, note };
   steps.push({ kind: "result", key: "result" });
 
   const current = steps.find((s) => s.kind === "result" || !postponed.has(s.key)) || steps[steps.length - 1];
@@ -298,7 +328,7 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
     if (!(a === "no_sales" && shiftSet.has(day))) done += 1;
     if (a === "no_sales" || (a === "worked" && salesSet.has(day) && !salesDays.has(day))) done += 1;
   }
-  if (!purchasesNeeded && workedGap.some((day) => !fullCountAfter(day))) done += 1;
+  if (!purchasesNeeded && (filledUncounted || (countNeeded && openDays.some(saidNone)))) done += 1;
   const position = done + steps.indexOf(current) + 1;
   return {
     status: "flow",
@@ -307,9 +337,47 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
     position,
     total: done + steps.length,
     salesBlocking,
-    costBlocking: purchasesNeeded || Boolean(input.priceMissing),
+    // Өдөр бүр бүртгэдэг кафед асуулт гарсан төдийд ашгийг нь нуухгүй: зөвхөн нөхөж байгаа үед.
+    costBlocking: filledNeedsBuy || ((salesBlocking || filledUncounted) && Boolean(input.priceMissing)),
     emptyDays: cls.empty,
     salesDays: [...salesDays].sort(),
     stillSelling,
+    note,
   };
+}
+
+function catchupNote(x: {
+  undecided: boolean;
+  onlyClosed: boolean;
+  answered: boolean;
+  purchasesNeeded: boolean;
+  purchaseSaidNone: boolean;
+  purchaseRecorded: boolean;
+  countNeeded: boolean;
+  countWanted: boolean;
+  rangeEndsInPast: boolean;
+  noItems: boolean;
+  counted: boolean;
+}): string {
+  // Өдрүүд нь шийдэгдээгүй бол шалтгааныг эрт хэлэхгүй. Эзэн юу ч нөхөөгүй бол энгийн тайланд мөр нэмэхгүй.
+  if (x.undecided || !x.answered) return "";
+  if (x.onlyClosed && !x.purchasesNeeded && !x.countWanted) {
+    return "Нөхсөн өдрүүдэд кафе хаалттай байсан тул бараа авсан эсэх, тооллогыг асуугаагүй.";
+  }
+  const buy =
+    x.purchasesNeeded || x.purchaseSaidNone
+      ? ""
+      : x.purchaseRecorded
+        ? "Бараа авалт бүртгэгдсэн тул дахин асуугаагүй."
+        : "Ажилласан өдөр цөөн тул бараа авсан эсэхийг асуугаагүй.";
+  const count = x.countNeeded
+    ? ""
+    : x.noItems
+      ? "Бараа бүртгээгүй тул тооллого асуугаагүй."
+      : x.countWanted && x.rangeEndsInPast
+        ? "Сонгосон хугацаа өнөөдрийг хамраагүй тул тооллого асуугаагүй."
+        : x.counted
+          ? "Барааг аль хэдийн тоолсон тул дахин асуугаагүй."
+          : "Ажилласан өдөр цөөн тул тооллого асуугаагүй.";
+  return [buy, count].filter(Boolean).join(" ");
 }

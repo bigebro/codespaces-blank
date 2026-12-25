@@ -305,6 +305,7 @@ export default function ReportCatchup({
               </button>
             </>
           )}
+          {plan.note && <p className="text-sm text-zinc-400">{plan.note}</p>}
         </div>
       )}
 

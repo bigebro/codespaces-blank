@@ -44,16 +44,16 @@ const kinds = (p: ReturnType<typeof plan>) => p.steps.map((s) => (s.kind === "em
 
 // normal café: every past day has a shift and sales -> no flow
 const normalDays = Array.from({ length: 24 }, (_, i) => "2026-12-" + String(i + 1).padStart(2, "0"));
-const normal = data({ shiftDays: normalDays, salesDays: normalDays, shifts: normalDays.map((d) => shift(d)), purchaseDays: ["2026-12-10"], countedItems: { "2026-12-24": 3 } });
+const normal = data({ shiftDays: normalDays, salesDays: normalDays, shifts: normalDays.map((d) => shift(d)), purchaseDays: ["2026-12-23"], countedItems: { "2026-12-24": 3 } });
 {
-  const p = plan(normal, { recipeMissing: true, countDue: true });
+  const p = plan(normal, { recipeMissing: true });
   assert.equal(p.status, "none", "only recipe/count missing keeps existing list");
   assert.equal(p.salesBlocking, false);
 }
 
 // 3 fully empty days: 22, 23, 24 (records on 1..21)
 const before = normalDays.filter((d) => d <= "2026-12-21");
-const three = data({ shiftDays: before, salesDays: before, shifts: before.map((d) => shift(d)), purchaseDays: ["2026-12-10"] });
+const three = data({ shiftDays: before, salesDays: before, shifts: before.map((d) => shift(d)), purchaseDays: ["2026-12-20"], countedItems: { "2026-12-21": 3 } });
 {
   const p = plan(three);
   assert.equal(p.status, "flow");
@@ -141,9 +141,9 @@ const filled = data({
 // recipes then one count
 {
   const d = data({ ...filled, answers: { ...filled.answers, noPurchase: [{ from: "2026-12-22", to: "2026-12-24" }] } });
-  const p = plan(d, { recipeMissing: true, countDue: true });
+  const p = plan(d, { recipeMissing: true });
   assert.deepEqual(kinds(p), ["recipes", "count", "result"]);
-  const c = plan(d, { countDue: true });
+  const c = plan(d, { });
   assert.equal(c.steps.filter((s) => s.kind === "count").length, 1, "one count");
 }
 
@@ -154,7 +154,7 @@ const filled = data({
     answers: { ...filled.answers, noPurchase: [{ from: "2026-12-22", to: "2026-12-24" }] },
     shifts: [...before.map((x) => shift(x)), shift(today, { is_active: true, end_time: null })],
   });
-  const p = plan(d, { countDue: true });
+  const p = plan(d, { });
   const c = p.steps.find((s) => s.kind === "count");
   assert.ok(c && c.kind === "count" && c.stillSelling);
   assert.equal(p.salesBlocking, false);
@@ -163,7 +163,7 @@ const filled = data({
 // range ending in the past: no count
 {
   const d = data({ ...filled, answers: { ...filled.answers, noPurchase: [{ from: "2026-12-22", to: "2026-12-24" }] } });
-  const p = plan(d, { countDue: true, endDay: "2026-12-24" });
+  const p = plan(d, { endDay: "2026-12-24" });
   assert.ok(!p.steps.some((s) => s.kind === "count"), "past range: count today cannot repair");
 }
 
@@ -208,18 +208,79 @@ const filled = data({
 {
   const answers = { days: { "2026-12-23": "worked" as const }, noPurchase: [{ from: "2026-12-23", to: "2026-12-23" }] };
   const base = { ...normal, answers };
-  const small = plan(data({ ...base, countedItems: { [today]: 3 } }), { countDue: true });
+  const small = plan(data({ ...base, countedItems: { [today]: 3 } }), { });
   assert.deepEqual(kinds(small), ["count", "result"]);
   assert.equal(small.position, 4);
   assert.equal(small.total, 5);
-  assert.equal(plan(data({ ...base, countedItems: { [today]: 6 } }), { countDue: true }).status, "none");
-  assert.equal(plan(data({ ...base, countedItems: { "2026-12-22": 10 } }), { countDue: true }).status, "flow", "older full count does not cover the gap");
+  assert.equal(plan(data({ ...base, countedItems: { [today]: 6 } }), { }).status, "none");
+  assert.equal(plan(data({ ...base, countedItems: { "2026-12-22": 10 } }), { }).status, "flow", "older full count does not cover the gap");
 }
 
 // all days closed: nothing to buy, count or show
 {
   const d = data({ ...three, answers: { days: { "2026-12-22": "closed", "2026-12-23": "closed", "2026-12-24": "closed" }, noPurchase: [] } });
-  assert.equal(plan(d, { recipeMissing: true, countDue: true }).status, "none");
+  const p = plan(d, { recipeMissing: true });
+  assert.equal(p.status, "none");
+  assert.ok(p.note.includes("хаалттай") && p.note.includes("тооллог"), "says why nothing else was asked");
+}
+
+// «Ажилласан» then «Борлуулалт байгаагүй»: still an open day, asks purchases then one count
+{
+  const days = { "2026-12-22": "closed" as const, "2026-12-23": "no_sales" as const, "2026-12-24": "closed" as const };
+  const p = plan(data({ ...three, answers: { days, noPurchase: [] } }));
+  assert.deepEqual(kinds(p), ["purchases", "count", "result"]);
+  assert.equal(p.salesBlocking, false);
+  const q = plan(data({ ...three, answers: { days, noPurchase: [{ from: "2026-12-23", to: "2026-12-23" }] } }));
+  assert.equal(q.current?.kind, "count");
+  assert.equal(q.position, p.position + 1, "progress moves forward");
+  assert.equal(q.total, p.total);
+}
+
+// a receipt dated today answers the purchases step; one before the gap does not
+{
+  const today1 = plan(data({ ...filled, purchaseDays: [today] }));
+  assert.equal(today1.current?.kind, "count");
+  assert.equal(today1.costBlocking, false);
+  assert.ok(today1.note.includes("Бараа авалт бүртгэгдсэн"));
+  assert.equal(plan(data({ ...filled, purchaseDays: ["2026-12-22"] })).current?.kind, "purchases");
+}
+
+// shift days whose sales are imported later: nothing was answered, both steps still come
+{
+  const open = ["2026-12-22", "2026-12-23", "2026-12-24"];
+  const all = [...before, ...open];
+  const d = data({ ...three, shiftDays: all, shifts: all.map((x) => shift(x)) });
+  assert.deepEqual(kinds(plan(d)), [...open.map((x) => "sales:" + x), "purchases", "count", "result"]);
+  const after = plan(data({ ...d, salesDays: all }));
+  assert.deepEqual(kinds(after), ["purchases", "count", "result"]);
+  assert.equal(after.costBlocking, false, "asking alone does not hide profit");
+  assert.equal(plan(data({ ...d, salesDays: all }), { priceMissing: 1 }).costBlocking, false);
+  assert.ok(after.current?.kind === "purchases" && after.current.from === "2026-12-21" && after.current.to === "2026-12-24");
+}
+
+// 3 open days without purchase or count ask; 2 do not
+{
+  const mk = (n: number) => {
+    const ds = normalDays.slice(-n);
+    return data({ firstDay: ds[0], shiftDays: ds, salesDays: ds, shifts: ds.map((x) => shift(x)) });
+  };
+  assert.deepEqual(kinds(plan(mk(3))), ["purchases", "count", "result"]);
+  assert.equal(plan(mk(2)).status, "none");
+  assert.equal(plan(mk(2)).note, "", "nothing added for a café that answered nothing");
+}
+
+// daily 20% count: never asked for the full count, even with no purchase
+{
+  const daily = Object.fromEntries(normalDays.map((x) => [x, 2]));
+  assert.equal(plan(data({ ...normal, countedItems: daily })).status, "none");
+  assert.deepEqual(kinds(plan(data({ ...normal, purchaseDays: [], countedItems: daily }))), ["purchases", "result"]);
+}
+
+// past period: count is not asked and the reason is named
+{
+  const p = plan(filled, { endDay: "2026-12-24" });
+  assert.deepEqual(kinds(p), ["purchases", "result"]);
+  assert.ok(p.note.includes("өнөөдрийг хамраагүй"));
 }
 
 // a shift day without sales: «Борлуулалт байгаагүй» finishes it, undo asks again
@@ -228,7 +289,8 @@ const filled = data({
   const p = plan(d);
   assert.deepEqual(kinds(p), ["sales:2026-12-24", "result"], "ordinary missing sales does not ask about purchases");
   assert.ok(p.current?.kind === "sales" && p.current.canSayNoSales && !p.current.hasSales);
-  assert.equal(plan(data({ ...d, answers: { days: { "2026-12-24": "no_sales" }, noPurchase: [] } })).status, "none");
+  const said = plan(data({ ...d, answers: { days: { "2026-12-24": "no_sales" }, noPurchase: [] } }));
+  assert.deepEqual(kinds(said), ["purchases", "count", "result"], "the café was open that day");
   const z = plan(d, { zItems: [{ shiftId: "s2026-12-24", day: "2026-12-24", state: "missing" }] });
   assert.ok(z.current?.kind === "sales" && !z.current.canSayNoSales, "a Z report exists");
 }
