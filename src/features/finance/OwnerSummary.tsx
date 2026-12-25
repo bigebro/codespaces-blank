@@ -525,7 +525,7 @@ export default function OwnerSummary({
                   <Pagination page={reviewPager.page} totalPages={reviewPager.totalPages} total={reviewRows.length} unit="бараа" onPage={reviewPager.setPage} />
                 </div>
               )}
-              {show && <StretchGaps rows={liveAnalytics?.stretch_gaps} />}
+              {show && <StretchGaps rows={liveAnalytics?.stretch_gaps} singleDay={startDate === endDate} />}
             </div>
           </>
         )}

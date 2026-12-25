@@ -444,7 +444,7 @@ export default function DataGradePanel({
         )}
       </div>
 
-      <StretchGaps rows={liveAnalytics?.stretch_gaps} />
+      <StretchGaps rows={liveAnalytics?.stretch_gaps} singleDay={periodStart === periodEnd} />
 
       {lockedRows.length > 0 && (
         <details className="bg-zinc-950 border border-zinc-800 rounded-xl p-3">
