@@ -1,10 +1,42 @@
 "use client";
 import dynamic from "next/dynamic";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Coffee, ShieldAlert, CheckCircle2 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { mapAuthError } from "@/lib/authErrors";
+
+// Холбоосын мэдээлэл: src/lib/supabase.ts клиент үүсэхээс өмнө хадгалсан хаяг.
+const arrivalHref =
+  typeof window !== "undefined"
+    ? ((window as Window & { __operlinkArrivalHref?: string }).__operlinkArrivalHref ?? window.location.href)
+    : "";
+
+function readLinkParams(href: string) {
+  const params = new URLSearchParams();
+  if (!href) return params;
+  const url = new URL(href);
+  if (url.hash.length > 1) {
+    new URLSearchParams(url.hash.substring(1)).forEach((v, k) => params.set(k, v));
+  }
+  // Supabase шиг query параметр hash-ыг дарж бичнэ.
+  url.searchParams.forEach((v, k) => params.set(k, v));
+  return params;
+}
+
+const arrivalParams = readLinkParams(arrivalHref);
+// Хүчингүй/хугацаа дууссан холбоос: #error=access_denied&error_code=otp_expired&...
+const arrivalHasError = Boolean(
+  arrivalParams.get("error") || arrivalParams.get("error_code") || arrivalParams.get("error_description"),
+);
+// Хүчинтэй сэргээх холбоос: implicit урсгал #access_token=...&type=recovery, PKCE ?code=...
+const arrivalIsRecovery =
+  !arrivalHasError &&
+  ((Boolean(arrivalParams.get("access_token")) && arrivalParams.get("type") === "recovery") ||
+    Boolean(arrivalParams.get("code")));
+
+type LinkState = "checking" | "ready" | "invalid";
 
 function UpdatePasswordPage() {
   const router = useRouter();
@@ -12,6 +44,30 @@ function UpdatePasswordPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [linkState, setLinkState] = useState<LinkState>("checking");
+
+  useEffect(() => {
+    if (arrivalHasError) {
+      setLinkState("invalid");
+      return;
+    }
+    let cancelled = false;
+    // getSession нь URL-ээс сессийг уншиж дуустал хүлээдэг.
+    void supabase.auth.getSession().then(({ data }) => {
+      if (cancelled) return;
+      setLinkState((prev) => {
+        if (prev === "ready") return prev;
+        return arrivalIsRecovery && data.session ? "ready" : "invalid";
+      });
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (!cancelled && event === "PASSWORD_RECOVERY") setLinkState("ready");
+    });
+    return () => {
+      cancelled = true;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
 
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,10 +82,21 @@ function UpdatePasswordPage() {
       });
 
       if (error) throw error;
-      setSuccessMsg("Нууц үг амжилттай солигдлоо! Та нэвтэрч орно уу.");
-      setTimeout(() => router.push("/login"), 3000);
+      // Сэргээх холбоосоор аль хэдийн нэвтэрсэн тул дахин нэвтрэхийг хүсэхгүй, самбар руу оруулна.
+      setSuccessMsg("Нууц үг амжилттай солигдлоо! Самбар руу шилжиж байна...");
+      setTimeout(() => router.replace("/dashboard"), 2000);
     } catch (err: any) {
-      setErrorMsg(mapAuthError(err, "Нууц үг солиход алдаа гарлаа."));
+      const e = err as { name?: string; code?: string; message?: string } | null;
+      if (
+        e?.name === "AuthSessionMissingError" ||
+        e?.code === "session_not_found" ||
+        /session missing|session_not_found/i.test(String(e?.message || ""))
+      ) {
+        // Холбоосын сесс дууссан бол маягтын оронд шинэ холбоос авах замыг харуулна.
+        setLinkState("invalid");
+      } else {
+        setErrorMsg(mapAuthError(err, "Нууц үг солиход алдаа гарлаа."));
+      }
     } finally {
       setLoading(false);
     }
@@ -66,6 +133,32 @@ function UpdatePasswordPage() {
           </div>
         )}
 
+        {linkState === "checking" && (
+          <p className="text-zinc-400 text-xs font-semibold text-center">
+            Холбоосыг шалгаж байна...
+          </p>
+        )}
+
+        {linkState === "invalid" && (
+          <div className="space-y-5 text-center">
+            <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-4 rounded-xl flex items-start gap-2.5 text-left">
+              <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5" />
+              <p className="text-xs font-semibold leading-relaxed">
+                {arrivalHasError
+                  ? "Нууц үг сэргээх холбоос хүчингүй болсон эсвэл хугацаа нь дууссан байна. Шинэ холбоос авна уу."
+                  : "Нууц үг сэргээх холбоос олдсонгүй. Имэйлээр ирсэн холбоосоо нээнэ үү, эсвэл шинэ холбоос авна уу."}
+              </p>
+            </div>
+            <Link
+              href="/login?forgot=1"
+              className="block w-full bg-white hover:bg-zinc-200 text-zinc-950 font-black py-3.5 rounded-xl transition duration-150 text-sm shadow-lg"
+            >
+              Шинэ холбоос авах
+            </Link>
+          </div>
+        )}
+
+        {linkState === "ready" && !successMsg && (
         <form onSubmit={handleUpdate} className="space-y-5">
           <div>
             <label className="block text-zinc-400 text-xs font-bold uppercase tracking-wider mb-2">
@@ -89,6 +182,7 @@ function UpdatePasswordPage() {
             {loading ? "Хадгалж байна..." : "Нууц Үг Шинэчлэх"}
           </button>
         </form>
+        )}
       </div>
     </div>
   );

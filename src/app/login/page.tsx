@@ -129,7 +129,7 @@ export default function LoginPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("signup") === "1" || params.get("invite") || params.get("branch") || params.get("action") === "pay") return;
+    if (params.get("signup") === "1" || params.get("invite") || params.get("branch") || params.get("action") === "pay" || params.get("forgot") === "1") return;
     let cancelled = false;
     void supabase.auth.getSession().then(({ data }) => {
       if (!cancelled && data.session) router.replace("/dashboard");
@@ -170,6 +170,11 @@ export default function LoginPage() {
       if (params.get("from") === "kiosk") {
         setFromKiosk(true); // Зөвхөн Kiosk-оос дарж ирсэн үед л идэвхжинэ
       }
+
+      // Нууц үг солих хуудаснаас «Шинэ холбоос авах» дарж ирсэн бол сэргээх хэсгийг шууд нээнэ.
+      if (params.get("forgot") === "1") {
+        setIsForgotPassword(true);
+      }
     }
   }, []);
 
@@ -196,7 +201,8 @@ export default function LoginPage() {
   }, []);
 
   const handleForgotPassword = async () => {
-    if (!email) {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
       setErrorMsg("Нууц үг сэргээх имэйлээ оруулна уу.");
       return;
     }
@@ -205,30 +211,18 @@ export default function LoginPage() {
     setSuccessMsg(null);
 
     try {
-      const { data: profileExists, error: checkError } = await supabase
-        .from("profiles")
-        .select("id")
-        .eq("email", email.trim())
-        .maybeSingle();
-
-      if (checkError) throw checkError;
-
-      if (!profileExists) {
-        setErrorMsg(
-          "Уучлаарай, энэ имэйл хаяг бүртгэлгүй байна. Та зөв имэйл хаягаа оруулна уу.",
-        );
-        setLoading(false);
-        return;
-      }
-
+      // Нэвтрээгүй зочин profiles уншиж чадахгүй тул имэйл бүртгэлтэй эсэхийг энд шалгахгүй.
+      // Supabase бүртгэлгүй имэйлд ч алдаа буцаадаггүй тул бүртгэл байгаа эсэхийг илчлэхгүй.
       const { error } = await supabase.auth.resetPasswordForEmail(
-        email.trim(),
+        cleanEmail,
         {
           redirectTo: `${window.location.origin}/update-password`,
         },
       );
       if (error) throw error;
-      setSuccessMsg("Нууц үг сэргээх линкийг имэйл рүү тань илгээлээ.");
+      setSuccessMsg(
+        "Хэрэв энэ имэйл бүртгэлтэй бол нууц үг сэргээх холбоос очно. Спам хавтсаа бас шалгана уу.",
+      );
     } catch (err: any) {
       setErrorMsg(mapAuthError(err, "Имэйл илгээж чадсангүй."));
     } finally {

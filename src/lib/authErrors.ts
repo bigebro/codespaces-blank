@@ -14,7 +14,7 @@ export const AUTH_GENERIC = "Үйлдэл амжилтгүй боллоо. Да�
 const RULES: Array<{ re: RegExp; message: string }> = [
   { re: /invalid login credentials|invalid.*(email|password|credentials)|wrong password|user not found|invalid_credentials/i, message: AUTH_EMAIL_PASSWORD },
   { re: /email not confirmed|not confirmed|confirm (your )?email|email_not_confirmed/i, message: AUTH_EMAIL_UNCONFIRMED },
-  { re: /rate limit|too many requests|over_request|email rate|429/i, message: AUTH_RATE_LIMIT },
+  { re: /rate limit|too many requests|over_request|email rate|429|for security purposes.*only request this after/i, message: AUTH_RATE_LIMIT },
   { re: /failed to fetch|network|timeout|offline|fetch failed|load failed|networkerror/i, message: AUTH_NETWORK },
   { re: /user already registered|already registered|already exists|email.*already/i, message: AUTH_ALREADY_REGISTERED },
   { re: /password should|password.*least|weak password|password is too/i, message: AUTH_WEAK_PASSWORD },
