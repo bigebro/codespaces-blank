@@ -389,7 +389,7 @@ export default function ProductsPanel({
     );
     setEditingProdId(null);
 
-    await supabase
+    const { error: prodError } = await supabase
       .from("products")
       .update({
         name: newName,
@@ -397,6 +397,11 @@ export default function ProductsPanel({
         selling_price: newPrice,
       })
       .eq("id", prod.id);
+    if (prodError) {
+      setProductsList((prev: any[]) => prev.map((p) => (p.id === prod.id ? prod : p)));
+      alert(`Хадгалагдсангүй: ${prodError.message}`);
+      return;
+    }
 
     if (oldName && oldName !== newName) {
       await supabase
@@ -1065,7 +1070,7 @@ export default function ProductsPanel({
                               );
                               setEditingProdId(null);
 
-                              await supabase
+                              const { error: prodError } = await supabase
                                 .from("products")
                                 .update({
                                   name: newName,
@@ -1073,6 +1078,11 @@ export default function ProductsPanel({
                                   selling_price: newPrice,
                                 })
                                 .eq("id", prod.id);
+                              if (prodError) {
+                                setProductsList((prev) => prev.map((p) => (p.id === prod.id ? prod : p)));
+                                alert(`Хадгалагдсангүй: ${prodError.message}`);
+                                return;
+                              }
 
                               // ЭЗЭН МЕНЮ ДЭЭР АНГИЛЛЫГ ЗАСМАГЦ LEARNED_CATEGORIES БААЗ ДАВХАР ЗАСАГДАНА:
                               await supabase.from("learned_categories").upsert(
@@ -1400,16 +1410,25 @@ export default function ProductsPanel({
                 )?.name;
                 const newName = editingProduct.name.trim();
 
+                const edited = editingProduct;
+                const previous = productsList.find((p) => p.id === edited.id);
+                setProductsList((prev: any[]) => prev.map((p) => (p.id === edited.id ? { ...p, ...edited, name: newName, selling_price: parseFloat(edited.selling_price) || 0 } : p)));
+                setEditingProduct(null);
                 // 1. Бүтээгдэхүүнийг шинэчлэх
-                await supabase
+                const { error: prodError } = await supabase
                   .from("products")
                   .update({
                     name: newName,
-                    category: editingProduct.category,
+                    category: edited.category,
                     selling_price:
-                      parseFloat(editingProduct.selling_price) || 0,
+                      parseFloat(edited.selling_price) || 0,
                   })
-                  .eq("id", editingProduct.id);
+                  .eq("id", edited.id);
+                if (prodError) {
+                  if (previous) setProductsList((prev: any[]) => prev.map((p) => (p.id === edited.id ? previous : p)));
+                  alert(`Хадгалагдсангүй: ${prodError.message}`);
+                  return;
+                }
 
                 // 2. Хэрэв нэр нь өөрчлөгдсөн бол холбогдох ЖОРЫН бүтээгдэхүүний нэрийг дагаж солих!
                 if (oldName && oldName !== newName) {
@@ -1420,7 +1439,6 @@ export default function ProductsPanel({
                     .eq("product_name", oldName);
                 }
 
-                setEditingProduct(null);
                 fetchProducts();
               }}
               className="w-full bg-white hover:bg-zinc-200 text-zinc-950 font-black py-2.5 rounded-xl text-sm transition"
