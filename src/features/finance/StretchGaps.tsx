@@ -1,10 +1,10 @@
 "use client";
 
 import { Pagination, usePagination } from "@/components/shared/ListSearch";
-import { STRETCH_NOTE, STRETCH_TITLE, stretchValue, type StretchGap } from "@/lib/countStretch";
+import { STRETCH_TITLE, stretchNote, stretchValue, type StretchGap } from "@/lib/countStretch";
 
 /** Нэг хаалттай блок: хуудсыг тайлбараар дүүргэхгүй. */
-export default function StretchGaps({ rows }: { rows?: StretchGap[] | null }) {
+export default function StretchGaps({ rows, singleDay }: { rows?: StretchGap[] | null; singleDay: boolean }) {
   const list = Array.isArray(rows) ? rows : [];
   const pager = usePagination(list, 5);
   if (!list.length) return null;
@@ -14,7 +14,7 @@ export default function StretchGaps({ rows }: { rows?: StretchGap[] | null }) {
       <summary className="text-sm font-bold text-zinc-300 cursor-pointer">
         {STRETCH_TITLE} ({items} бараа)
       </summary>
-      <p className="text-xs text-zinc-400 mt-2">{STRETCH_NOTE}</p>
+      <p className="text-xs text-zinc-400 mt-2">{stretchNote(singleDay)}</p>
       <ul className="mt-2 space-y-1">
         {pager.pageItems.map((row) => (
           <li key={row.ingredient_id + row.from + row.to} className="text-sm text-zinc-300">
