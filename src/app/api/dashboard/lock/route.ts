@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { readBrowserState, shouldLockOnKioskLoad } from "@/lib/ownerKiosk";
+import { canClearShared, clearSharedDevice, readBrowserState, shouldLockOnKioskLoad } from "@/lib/ownerKiosk";
 
 export const dynamic = "force-dynamic";
 
@@ -60,5 +60,11 @@ export async function POST(request: Request) {
   if (!check.ok) {
     return NextResponse.json({ locked: true, message: "Эзний нууц үг буруу байна." }, { status: 401 });
   }
-  return locked(false);
+  const res = locked(false);
+  // Хуваалцсан тэмдэг нь зөвхөн эзэн «Энэ миний төхөөрөмж» гэж сонгосон үед арилна.
+  if (body.myDevice === true && auth.user) {
+    const { data: profile } = await supabaseAdmin.from("profiles").select("role").eq("id", auth.user.id).maybeSingle();
+    if (canClearShared({ role: profile?.role, passwordOk: true, myDevice: body.myDevice })) clearSharedDevice(res);
+  }
+  return res;
 }

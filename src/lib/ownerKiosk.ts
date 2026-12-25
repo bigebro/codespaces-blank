@@ -86,7 +86,23 @@ export function ownerKioskAllowed(s: BrowserState, deviceClientId: string | null
 
 /** Самбарын «Киоск» товч эзний горим өгөх үү. */
 export function canGrantOwnerKiosk(input: { role: string | null | undefined; locked: boolean; shared: boolean }): boolean {
-  return String(input.role || "").trim().toLowerCase() === "owner" && !input.locked && !input.shared;
+  return ownerKioskRefusal(input) === null;
+}
+
+/** Эзний горим өгөөгүй шалтгаан: самбар дээр нэг мөрөөр хэлнэ. */
+export type OwnerKioskRefusal = "not_owner" | "locked" | "shared" | "other_cafe";
+
+export function ownerKioskRefusal(input: { role: string | null | undefined; locked: boolean; shared: boolean }): OwnerKioskRefusal | null {
+  if (!isOwnerRole(input.role)) return "not_owner";
+  // Хуваалцсан тэмдгийг түрүүлж хэлнэ: түгжээг тайлсан ч тэр нь үлддэг.
+  if (input.shared) return "shared";
+  if (input.locked) return "locked";
+  return null;
+}
+
+/** «Энэ миний төхөөрөмж»: зөвхөн эзэн, нууц үгээ зөв оруулаад, өөрөө сонгосон үед. */
+export function canClearShared(input: { role: string | null | undefined; passwordOk: boolean; myDevice: unknown }): boolean {
+  return input.passwordOk && input.myDevice === true && isOwnerRole(input.role);
 }
 
 export function isOwnerRole(role: string | null | undefined): boolean {
@@ -114,6 +130,10 @@ export function markSharedDevice(res: CookieJar) {
   res.cookies.set(SHARED_COOKIE, "1", { ...cookieBase, maxAge: SHARED_MAX_AGE });
   res.cookies.set(OWNER_KIOSK_COOKIE, "", { ...cookieBase, maxAge: 0 });
   res.cookies.set(LOCK_COOKIE, "1", { ...cookieBase, maxAge: LOCK_MAX_AGE });
+}
+
+export function clearSharedDevice(res: CookieJar) {
+  res.cookies.set(SHARED_COOKIE, "", { ...cookieBase, maxAge: 0 });
 }
 
 export function clearOwnerKiosk(res: CookieJar) {
