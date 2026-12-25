@@ -101,6 +101,8 @@ import ImportTab from "@/features/imports/ImportTab";
 import TasksTab from "@/features/tasks/TasksTab";
 import MissingZSalesNotice from "@/components/MissingZSalesNotice";
 import SettingsTab from "@/features/settings/SettingsTab";
+import OwnerKioskDialog, { type OwnerKioskNotice } from "@/features/kiosk/OwnerKioskDialog";
+import { isLeftoverWorker } from "@/lib/leftoverWorker";
 import AlertsPanel from "@/features/alerts/AlertsPanel";
 import AiCfoChat from "@/features/ai-cfo/AiCfoChat";
 import CheckoutModal from "@/components/shared/CheckoutModal";
@@ -935,6 +937,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
       .catch(() => {});
   }, []);
   const [unlockPassword, setUnlockPassword] = useState("");
+  const [myDevice, setMyDevice] = useState(false);
   const [unlockError, setUnlockError] = useState("");
   // Эзний хуучин бичлэгийн засвар ба өөрчлөлтийн түүх.
   const [logEdits, setLogEdits] = useState<Record<string, any[]>>({});
@@ -1433,7 +1436,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ unlock: true, password: unlockPassword }),
+        body: JSON.stringify({ unlock: true, password: unlockPassword, myDevice }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.locked) {
@@ -1441,6 +1444,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
       } else {
         setIsKioskLocked(false);
         setUnlockPassword("");
+        setMyDevice(false);
       }
     } catch (err: any) {
       setUnlockError(err.message || "Түгжээ тайлахад алдаа гарлаа.");
@@ -1614,6 +1618,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
 
   // Эзэн самбараас киоск руу: сервер шалгаад эзний cookie тавина. Алдаа гарвал шилжихгүй.
   const [openingKiosk, setOpeningKiosk] = useState(false);
+  const [kioskNotice, setKioskNotice] = useState<OwnerKioskNotice | null>(null);
   const openOwnerKiosk = async () => {
     if (openingKiosk) return;
     setOpeningKiosk(true);
@@ -1640,9 +1645,30 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         fail();
         return;
       }
-      if (data.ownerKiosk === true && data.deviceToken && data.clientId) {
-        localStorage.setItem("kiosk_device_token", data.deviceToken);
-        localStorage.setItem("kiosk_client_id", data.clientId);
+      if (data.ownerKiosk !== true || !data.deviceToken || !data.clientId) {
+        setOpeningKiosk(false);
+        if (data.reason === "locked") {
+          setKioskNotice(null);
+          setUnlockError("Киоск нээгдсэнгүй: самбар түгжээтэй байна. Нууц үгээрээ тайлна уу.");
+          setIsKioskLocked(true);
+        } else if (data.reason === "shared" || data.reason === "other_cafe") {
+          setKioskNotice(data.reason);
+        } else {
+          setKioskNotice(null);
+          setErrorToast("Киоск нээгдсэнгүй: эзний эрхтэй хаягаар нэвтэрнэ үү.");
+        }
+        return;
+      }
+      localStorage.setItem("kiosk_device_token", data.deviceToken);
+      localStorage.setItem("kiosk_client_id", data.clientId);
+      // Ажилтны үлдсэн нэвтрэлтийг л хаяна. Ээлж, хадгалах дараалал, дуусаагүй хаалт өөрийн токентой тул хэвээр.
+      if (isLeftoverWorker(localStorage.getItem("kiosk_worker_token"), String(data.ownerId || ""))) {
+        localStorage.removeItem("kiosk_worker_token");
+      }
+      if (data.hasPin !== true) {
+        setOpeningKiosk(false);
+        setKioskNotice("no_pin");
+        return;
       }
       router.push("/kiosk");
     } catch {
@@ -2571,6 +2597,21 @@ salesLogs
               placeholder="Нууц үг оруулах..."
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-4 py-3 text-white text-sm font-semibold focus:border-zinc-700 outline-none text-center tracking-widest"
             />
+
+            {(userRole === null || userRole === "owner") && (
+              <label className="flex items-start gap-3 text-left cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={myDevice}
+                  onChange={(e) => setMyDevice(e.target.checked)}
+                  className="mt-0.5 h-5 w-5 shrink-0 accent-white"
+                />
+                <span className="text-sm text-zinc-200 font-bold">
+                  Энэ миний төхөөрөмж
+                  <span className="block text-xs text-zinc-400 font-medium">Кафены таблет дээр бүү сонгоорой.</span>
+                </span>
+              </label>
+            )}
 
             <button
               type="submit"
@@ -4099,6 +4140,14 @@ salesLogs
           </div>
         </main>
       </div>
+      {kioskNotice && (
+        <OwnerKioskDialog
+          kind={kioskNotice}
+          onClose={() => setKioskNotice(null)}
+          onRetry={() => void openOwnerKiosk()}
+          onPlainKiosk={() => router.push("/kiosk")}
+        />
+      )}
       {editingLog && (
         <LogEditModal
           log={editingLog}

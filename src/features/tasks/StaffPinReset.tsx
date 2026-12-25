@@ -31,7 +31,7 @@ export default function StaffPinReset({ workers }: { workers: any[] }) {
           "Content-Type": "application/json",
           Authorization: `Bearer ${data.session?.access_token || ""}`,
         },
-        body: JSON.stringify({ workerId, pin }),
+        body: JSON.stringify(workerId === "self" ? { pin } : { workerId, pin }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json.ok === false) {
@@ -41,7 +41,7 @@ export default function StaffPinReset({ workers }: { workers: any[] }) {
       const name = workers.find((w) => w.id === workerId);
       setPin("");
       setNotice({
-        text: `${name?.full_name || "Ажилтны"} PIN солигдлоо. Таблет дээр шинэ PIN-ээр нэвтэрнэ.`,
+        text: workerId === "self" ? "Таны PIN солигдлоо. Киоск дээр шинэ PIN-ээр нэвтэрнэ." : `${name?.full_name || "Ажилтны"} PIN солигдлоо. Таблет дээр шинэ PIN-ээр нэвтэрнэ.`,
         error: false,
       });
     } catch {
@@ -54,7 +54,7 @@ export default function StaffPinReset({ workers }: { workers: any[] }) {
   return (
     <form onSubmit={save} className="bg-zinc-900 p-6 rounded-2xl border border-zinc-800 space-y-3">
       <h3 className="text-base font-bold text-zinc-300">Ажилтны PIN солих</h3>
-      <p className="text-sm text-zinc-400">Ажилтан PIN-ээ мартсан бол энд шинэ PIN тавина.</p>
+      <p className="text-sm text-zinc-400">Ажилтан PIN-ээ мартсан бол энд шинэ PIN тавина. Өөрийн PIN-ээ ч энд солино.</p>
       <div className="flex flex-col sm:flex-row gap-2">
         <select
           value={workerId}
@@ -62,6 +62,7 @@ export default function StaffPinReset({ workers }: { workers: any[] }) {
           className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-sm text-zinc-200 font-bold"
         >
           <option value="">Ажилтан сонгох</option>
+          <option value="self">Миний өөрийн PIN</option>
           {workers.map((w) => (
             <option key={w.id} value={w.id}>
               {w.full_name || String(w.email || "").split("@")[0] || "Нэргүй"}
