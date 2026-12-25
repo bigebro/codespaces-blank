@@ -61,7 +61,6 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { EN_TO_MN_DICT, STATIC_DICT } from "../../lib/autoReconcile";
 import { SignedImg } from "../../components/shared/SignedImg";
 import { Z_MSG } from "../../lib/zReport";
@@ -1765,9 +1764,26 @@ const handleKioskBulkSave = async () => {
     payMethod: "bank" | "cash";
   } | null>(null);
 
+  // Эзэн самбараас орсон үед л «Самбар» товч. Шийдвэрийг сервер cookie-гоор гаргана.
+  const [ownerKiosk, setOwnerKiosk] = useState(false);
+  const refreshOwnerKiosk = () => {
+    fetch("/api/dashboard/owner-kiosk", {
+      cache: "no-store",
+      headers: { "x-kiosk-device": localStorage.getItem("kiosk_device_token") || "" },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setOwnerKiosk(data?.ownerKiosk === true))
+      .catch(() => setOwnerKiosk(false));
+  };
+
   useEffect(() => {
     initKioskContext();
-    fetch("/api/dashboard/lock", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    fetch("/api/dashboard/lock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceToken: localStorage.getItem("kiosk_device_token") || "" }),
+    }).catch(() => {});
+    refreshOwnerKiosk();
   }, []);
 
   useEffect(() => {
@@ -1914,6 +1930,7 @@ const initKioskContext = async () => {
     }
 
     if (data) await restoreOpenShiftSession(savedClient, data);
+    if (data?.sharedDevice === true) setOwnerKiosk(false);
   } catch (err) {
     // Сүлжээ унасан, сервер гацсан ч түлхүүрийг ХЭЗЭЭ Ч УСТГАХГҮЙ, ажилласаар байна!
     console.warn("Kiosk verify skipped due to network, using offline session.");
@@ -2107,11 +2124,13 @@ const initKioskContext = async () => {
         return;
       }
       if (pinJson.workerToken) localStorage.setItem("kiosk_worker_token", pinJson.workerToken);
+      if (pinJson.sharedDevice === true) setOwnerKiosk(false);
       const session = await kioskBootstrap();
       if (session.ingredients) setIngredients(session.ingredients);
       if (session.aliases) setLearnedAliases(session.aliases);
       if (session.recipes) setRecipesList(session.recipes);
       if (session.todayLogs) setTodayLogs(sortLogsNewestFirst(session.todayLogs));
+      if (session.sharedDevice === true) setOwnerKiosk(false);
       const liveTasks = await loadLiveTodayTasks(tenantClientId, selectedWorker, session);
       setTasks(liveTasks);
       if (!session.activeShift) {
@@ -2619,12 +2638,14 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
           >
             ?
           </button>
-          <Link
-            href="/login?from=kiosk"
-            className="text-zinc-300 hover:text-white text-xs font-bold bg-zinc-900 px-2 py-1.5 rounded-xl border border-zinc-800 active:scale-95 transition"
-          >
-            Самбар
-          </Link>
+          {ownerKiosk && (
+            <a
+              href="/dashboard"
+              className="text-zinc-300 hover:text-white text-xs font-bold bg-zinc-900 px-2 py-1.5 rounded-xl border border-zinc-800 active:scale-95 transition"
+            >
+              Самбар
+            </a>
+          )}
           {/* ЭНЭ НЬ button ХЭВЭЭРЭЭ БАЙНА (Хуудас солихгүй тул): */}
           {selectedWorker && (
             <button

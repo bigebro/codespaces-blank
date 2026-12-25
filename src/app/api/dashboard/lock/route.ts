@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { readBrowserState, shouldLockOnKioskLoad } from "@/lib/ownerKiosk";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +22,26 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
-  if (body.unlock !== true) return locked(true);
+  if (body.unlock !== true) {
+    // Эзэн самбараас орсон, хуваалцаагүй, түгжээгүй төхөөрөмж бол түгжихгүй. Бусад бүх тохиолдолд урьдын адил түгжинэ.
+    try {
+      const state = readBrowserState(request.headers.get("cookie"));
+      const deviceToken = String(body?.deviceToken || "").trim();
+      let deviceClientId: string | null = null;
+      if (state.owner && !state.locked && !state.shared && deviceToken) {
+        const { data, error } = await supabaseAdmin
+          .from("kiosk_devices")
+          .select("client_id, is_active")
+          .eq("device_token", deviceToken)
+          .maybeSingle();
+        if (!error && data?.is_active) deviceClientId = data.client_id;
+      }
+      if (!shouldLockOnKioskLoad(state, deviceClientId)) return NextResponse.json({ locked: false });
+    } catch {
+      // Тодорхойгүй бол түгжинэ.
+    }
+    return locked(true);
+  }
 
   const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   const password = String(body.password || "");

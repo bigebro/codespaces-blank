@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskDevice, requireKioskWorker } from "@/lib/kioskAuth";
+import { isOwnerRole, markSharedDevice } from "@/lib/ownerKiosk";
 import { ubDayStartIso, ubDay } from "@/lib/ubDate";
 import { sortLogsNewestFirst } from "@/lib/logSort";
 import { isMissingSchemaError } from "@/lib/countSchema";
@@ -75,7 +76,9 @@ export async function POST(request: Request) {
       const w = await requireKioskWorker(body.deviceToken, body.workerToken);
       if (!w) return NextResponse.json({ ok: false, message: "Таблет нэвтрэлт хүчингүй." }, { status: 401 });
       const logs = await loadTodayLogs(w);
-      return NextResponse.json({ ok: true, todayLogs: sortLogsNewestFirst(logs.data || []) });
+      const res = NextResponse.json({ ok: true, todayLogs: sortLogsNewestFirst(logs.data || []) });
+      if (!isOwnerRole(w.role)) markSharedDevice(res);
+      return res;
     }
     const device = await requireKioskDevice(body.deviceToken);
     if (!device) return NextResponse.json({ ok: false, message: "Төхөөрөмж идэвхгүй." }, { status: 401 });
@@ -108,6 +111,7 @@ export async function POST(request: Request) {
       shiftStatus: computeShiftStatus(recentShifts || []),
     };
     if (!worker) return NextResponse.json(base);
+    const shared = !isOwnerRole(worker.role);
 
     const today = ubDayStartIso(ubDay(new Date()));
     const todayUtc = new Date(today).toISOString();
@@ -127,9 +131,10 @@ export async function POST(request: Request) {
       loadTodayLogs(worker),
     ]);
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       ...base,
       worker,
+      sharedDevice: shared,
       ingredients: ingredients.data || [],
       aliases: aliases.data || [],
       recipes: recipes.data || [],
@@ -142,6 +147,8 @@ export async function POST(request: Request) {
         ) || null,
       todayLogs: sortLogsNewestFirst(todayLogs.data || []),
     });
+    if (shared) markSharedDevice(res);
+    return res;
   } catch (err) {
     console.error("[kiosk bootstrap]", err);
     return NextResponse.json({ ok: false, message: "Таблетын өгөгдөл татаж чадсангүй." }, { status: 500 });

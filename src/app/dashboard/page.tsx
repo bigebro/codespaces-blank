@@ -1611,9 +1611,55 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
     ],
   };
 
+  // Эзэн самбараас киоск руу: сервер шалгаад эзний cookie тавина. Алдаа гарвал шилжихгүй.
+  const [openingKiosk, setOpeningKiosk] = useState(false);
+  const openOwnerKiosk = async () => {
+    if (openingKiosk) return;
+    setOpeningKiosk(true);
+    const fail = () => {
+      setOpeningKiosk(false);
+      setErrorToast("Киоск нээж чадсангүй. Дахин оролдоно уу.");
+    };
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (!token) {
+        router.push("/login");
+        return;
+      }
+      const res = await fetch("/api/dashboard/owner-kiosk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ deviceToken: localStorage.getItem("kiosk_device_token") || "" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.ok !== true) {
+        fail();
+        return;
+      }
+      if (data.ownerKiosk === true && data.deviceToken && data.clientId) {
+        localStorage.setItem("kiosk_device_token", data.deviceToken);
+        localStorage.setItem("kiosk_client_id", data.clientId);
+      }
+      router.push("/kiosk");
+    } catch {
+      fail();
+    }
+  };
+
+  const clearOwnerKioskCookie = () =>
+    fetch("/api/dashboard/owner-kiosk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear: true }),
+    }).catch(() => null);
+
   const handleSignOut = async () => {
     setLoading(true);
     try {
+      await clearOwnerKioskCookie();
       await supabase.auth.signOut();
       router.push("/login");
     } catch (err) {
@@ -2533,6 +2579,7 @@ salesLogs
             <button
               type="button"
               onClick={async () => {
+                await clearOwnerKioskCookie();
                 await supabase.auth.signOut();
                 router.push("/login");
               }}
@@ -2844,6 +2891,16 @@ salesLogs
             >
               Тусламж
             </button>
+            {isOwner && (
+              <button
+                type="button"
+                disabled={openingKiosk}
+                onClick={() => void openOwnerKiosk()}
+                className="shrink-0 min-h-[40px] flex items-center gap-1.5 bg-white text-zinc-950 disabled:opacity-60 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer"
+              >
+                <Smartphone className="h-4 w-4" /> Киоск
+              </button>
+            )}
             <select
               value={activeClient}
               onChange={(e) => {
