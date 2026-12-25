@@ -1,4 +1,5 @@
 import { getCachedAnalytics } from "@/lib/analyticsCache";
+import { stretchLines } from "@/lib/countStretch";
 import { dashboardTrust, overviewStatusBlock, purchasePctLabel } from "@/lib/honestDashboard";
 import { gradeFactLines } from "@/lib/gradeGuide";
 import { cogsFactLine, profitFactLine } from "@/lib/dashboardFactsBlock";
@@ -88,6 +89,7 @@ export async function buildOverviewSnapshot(clientId: string, range: OverviewPer
       `- Худалдан авалтын үнийн дүнгийн хувь: ${purchasePctLabel(trust)}`,
       "Бараа тус бүрийн тоо (самбарын картай ижил өгүүлбэр. Энд байхгүй тоог битгий нэм):",
       gradeFactLines(data?.grades || []),
+      ...stretchLines(data?.stretch_gaps),
       "ДҮРЭМ: Зөвхөн дээрх тоо болон барааны мөрийг иш тат. Tool битгий дууд: эдгээр тоо самбартай ижил. Өөр хугацааны эсвэл MTD vitals-ийн тоог энэ хариултад бичиж болохгүй. Тооны эх сурвалж олдохгүй бол «—» эсвэл «өгөгдөл алга» гэж хэл, 0 гэж таамаглаж болохгүй. Хариултад зөвхөн нэг хугацаа нэрлэ (систем эхэнд нэмсэн хугацаа). Самбар «Шалгах» гэж байвал зөрүү 0 байлаа ч «Баталгаажсан» гэж битгий өөрчил. Сонгосон хугацаа өнөөдөр биш бол «Өнөөдөр (огноо)» гэсэн гарчиг битигий нэм. Дутуу эсвэл шалгах бараа байвал зөрүү бүрэн биш гэдгийг дурд. Бүртгэгдсэн хаягдал болон «Тайлбаргүй зөрүү» хоёрыг хэзээ ч нэг тоо болгон нэмж болохгүй, тусад нь хэл. Эхлэх болон эцсийн тоог тусад нь хэл. Нийт төгрөгийн дүн нь зөвхөн баталгаажсан (ногоон) мөр. Шалгах (шар) барааны хаягдал, тайлбаргүй зөрүүг нийт дүнгээс 0 гэж бүү үз — тухайн барааны мөрийг унш. Хүснэгтэд «бодит үлдэгдэл» гэж битгий нэрлэ. Хариултыг богино байлга, 2-3 зөвлөгөөөр төгсгө.",
       MN_BUSINESS_SPELLING_NOTE,
     ].join("\n");

@@ -2,6 +2,8 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateStaffPayroll, compileWorkerFraudMatrix } from "@/core/synapses/workforce.synapse";
 import { applyCountPick, gradeIngredient } from "@/lib/analytics";
+import { getCachedAnalytics } from "@/lib/analyticsCache";
+import { stretchValue, type StretchGap } from "@/lib/countStretch";
 import { ubDay } from "@/lib/ubDate";
 import { missingHoursNote } from "@/lib/lateShiftClose";
 import { addWasteLog, emptyWasteBuckets, wasteLoggedTotal } from "@/lib/shiftCycle";
@@ -101,6 +103,13 @@ export async function getFraudAndLeakagePackage(
     countsByIngredient.set(row.ingredient_id, list);
   }
 
+  // Тоологдоогүй өдрүүдтэй барааг самбартай ижлээр: нэг хугацаанд зөрүү оноохгүй.
+  const stretched = new Map<string, string[]>();
+  const board: any = await getCachedAnalytics(clientId, start, end);
+  for (const row of (board?.stretch_gaps || []) as StretchGap[]) {
+    stretched.set(row.ingredient_id, [...(stretched.get(row.ingredient_id) || []), stretchValue(row)]);
+  }
+
   let totalUnexplainedWasteMNT = 0;
   const wasteAuditItems: any[] = [];
   const missingItems: Array<{ ingredient_id: string; name: string; unit: string; status: string; reason: string }> = [];
@@ -147,14 +156,17 @@ export async function getFraudAndLeakagePackage(
     const grade = gradeIngredient(item, startDay, endDay, unitPrice);
     const realBounds = Boolean(item.has_start && item.has_end && !item.partial);
 
-    if (!realBounds) {
-      if (inPlay || grade) {
+    const stretchText = stretched.get(ing.id);
+    if (!realBounds || stretchText) {
+      if (inPlay || grade || stretchText) {
         missingItems.push({
           ingredient_id: ing.id,
           name: ing.name,
           unit: ing.unit || "",
           status: "Мэдээлэл дутуу",
-          reason: (grade?.reasons || []).filter(Boolean).join(". ") || "Эхлэх ба төгсгөлийн тооллого алга",
+          reason: stretchText
+            ? `Хэдэн өдрөөр хамт тооцсон: ${stretchText.join("; ")}`
+            : (grade?.reasons || []).filter(Boolean).join(". ") || "Эхлэх ба төгсгөлийн тооллого алга",
         });
       }
       return;
