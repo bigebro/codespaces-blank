@@ -5,6 +5,7 @@
  */
 import { addDaysStr, ubDay } from "./ubDate";
 import { zDayLabel } from "./zSalesMissing";
+import { guideStartDay } from "./guideStart";
 
 export type LoadState = "loading" | "ready" | "failed";
 /** no_sales: ээлж нээсэн ч борлуулалт хийгээгүй өдөр. */
@@ -85,6 +86,8 @@ export type CatchupInput = {
   recipeMissing?: boolean;
   /** Үнэ дутуу барааны тоо (одоо байгаа fix_list) */
   priceMissing?: number;
+  /** Кафе: эхлэх өдрийн кафе тус бүрийн тохиргоонд */
+  clientId?: string | null;
 };
 
 export type CatchupPlan = {
@@ -104,7 +107,11 @@ export type CatchupPlan = {
   stillSelling: boolean;
   /** Худалдан авалт, тооллогыг яагаад асуугаагүй вэ (нэг мөр). Хоосон бол хэлэх зүйлгүй. */
   note: string;
+  /** Өчигдөр (эхлэх өдрөөс хойш) дутуу, түүнээс өмнөх өдөр дутуугүй: ашиг харагдана, хажууд нь мөр. */
+  yesterdayOnly: boolean;
 };
+
+export const YESTERDAY_MISSING_TEXT = "Өчигдрийн мэдээлэл дутуу байна";
 
 /** Сүүлийн худалдан авалт, тооллогоос хойш хэдэн ажилласан өдөр болбол асуух вэ. */
 export const CATCHUP_OPEN_DAYS = 3;
@@ -166,13 +173,16 @@ function dayOf(iso: string | null | undefined): string {
 export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> = new Set()): CatchupPlan {
   const none: CatchupPlan = {
     status: "none", steps: [], current: null, position: 0, total: 0,
-    salesBlocking: false, costBlocking: false, emptyDays: [], salesDays: [], stillSelling: false, note: "",
+    salesBlocking: false, costBlocking: false, emptyDays: [], salesDays: [], stillSelling: false, note: "", yesterdayOnly: false,
   };
   if (input.dataState === "failed" || input.zState === "failed") return { ...none, status: "failed" };
   if (input.dataState === "loading" || input.zState === "loading" || !input.data) return { ...none, status: "loading" };
   const d = input.data;
   const today = input.today;
-  const cls = classifyDays({
+  const guideStart = guideStartDay(input.clientId);
+  const yesterday = addDaysStr(today, -1);
+  const sinceStart = (day: string) => Boolean(day) && day >= guideStart;
+  const clsAll = classifyDays({
     startDay: input.startDay,
     endDay: input.endDay,
     today,
@@ -181,6 +191,12 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
     salesDays: d.salesDays,
     answers: d.answers.days || {},
   });
+  // Эхлэх өдрөөс өмнөх өдрийн талаар асуухгүй.
+  const cls = {
+    empty: clsAll.empty.filter(sinceStart),
+    workedNoSales: clsAll.workedNoSales.filter(sinceStart),
+    closed: clsAll.closed.filter(sinceStart),
+  };
   const rangeHasToday = input.startDay <= today && today <= input.endDay;
   const inRange = (day: string) => Boolean(day) && day >= input.startDay && day <= input.endDay;
   const salesSet = new Set(d.salesDays);
@@ -189,6 +205,7 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
   const leftover = d.shifts.filter((s) => {
     const day = dayOf(s.start_time);
     if (!day || day >= today) return false;
+    if (!sinceStart(day)) return false;
     if (!inRange(day) && !rangeHasToday) return false;
     return true;
   });
@@ -199,13 +216,13 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
   // Z: ороогүй борлуулалт, шалгалт хүлээсэн мөр. Борлуулалт нь аль хэдийн орсон өдрийг дахин асуухгүй.
   const pendingDays = new Set<string>();
   for (const it of input.zItems || []) {
-    if (it.day >= today) continue;
+    if (it.day >= today || !sinceStart(it.day)) continue;
     if (!inRange(it.day) && !rangeHasToday) continue;
     if (salesSet.has(it.day) && it.state !== "review") continue;
     salesDays.add(it.day);
   }
   for (const r of input.zReviews || []) {
-    if (r.day >= today) continue;
+    if (r.day >= today || !sinceStart(r.day)) continue;
     if (!inRange(r.day) && !rangeHasToday) continue;
     salesDays.add(r.day);
     pendingDays.add(r.day);
@@ -254,12 +271,17 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
   }
 
   const salesStepsOpen = steps.some((s) => s.kind === "sales");
-  const salesBlocking = cls.empty.length > 0 || salesStepsOpen;
+  // Дутуу өдрүүд: хоосон, борлуулалтгүй ажилласан, нээлттэй ээлж, Z ороогүй/шалгалт.
+  const unfinishedDays = new Set<string>([...cls.empty, ...steps.filter((st) => st.kind === "sales").map((st) => (st as { day: string }).day)]);
+  const olderUnfinished = [...unfinishedDays].some((day) => day < yesterday);
+  const yesterdayUnfinished = unfinishedDays.has(yesterday);
+  // Зөвхөн өчигдөр дутуу бол ашиг харагдана.
+  const salesBlocking = olderUnfinished;
 
   // Гүйцээх завсар: шийдээгүй хоосон өдөр, борлуулалтгүй ажилласан өдөр, өмнөх өдрийн ээлж/Z.
   // Борлуулалт орсны дараа «Ажилласан» гэсэн хадгалсан хариултаар худалдан авалт, жор, тооллого руу үргэлжилнэ.
   const answered = Object.entries(d.answers.days || {}).filter(
-    ([day]) => inRange(day) && day < today && (!d.firstDay || day >= d.firstDay),
+    ([day]) => inRange(day) && day < today && (!d.firstDay || day >= d.firstDay) && sinceStart(day),
   );
   // Эзэн өөрөө нөхсөн, кафе ажилласан өдрүүд («Борлуулалт байгаагүй» өдөр ч ажилласан өдөр).
   const filledDays = answered.filter(([, a]) => a === "worked" || a === "no_sales").map(([day]) => day).sort();
@@ -272,7 +294,7 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
 
   // Ээлж эсвэл борлуулалттай өнгөрсөн өдрүүд.
   const openSet = new Set([...d.shiftDays, ...d.salesDays]);
-  const openDays = pastDaysInRange(input.startDay, input.endDay, today, d.firstDay).filter((day) => openSet.has(day));
+  const openDays = pastDaysInRange(input.startDay, input.endDay, today, d.firstDay).filter((day) => openSet.has(day) && sinceStart(day));
   const lastDay = (days: string[]) => days.filter((day) => day <= today).sort().pop() || "";
   const saidNone = (day: string) => (d.answers.noPurchase || []).some((r) => r.from <= day && day <= r.to);
 
@@ -329,6 +351,11 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
     if (a === "no_sales" || (a === "worked" && salesSet.has(day) && !salesDays.has(day))) done += 1;
   }
   if (!purchasesNeeded && (filledUncounted || (countNeeded && openDays.some(saidNone)))) done += 1;
+  // Худалдан авалт, үнийн түгжээ: өчигдрөөс өмнөх нөхсөн өдөр оролцсон үед л.
+  const buyBlocks = filledNeedsBuy && filledBuy.some((day) => day < yesterday);
+  const olderUncounted = filledDays.some((day) => day < yesterday && !fullCountAfter(day));
+  const costBlocking = buyBlocks || ((salesBlocking || olderUncounted) && Boolean(input.priceMissing));
+  const yesterdayOnly = yesterdayUnfinished && !olderUnfinished;
   const position = done + steps.indexOf(current) + 1;
   return {
     status: "flow",
@@ -338,11 +365,12 @@ export function planCatchup(input: CatchupInput, postponed: ReadonlySet<string> 
     total: done + steps.length,
     salesBlocking,
     // Өдөр бүр бүртгэдэг кафед асуулт гарсан төдийд ашгийг нь нуухгүй: зөвхөн нөхөж байгаа үед.
-    costBlocking: filledNeedsBuy || ((salesBlocking || filledUncounted) && Boolean(input.priceMissing)),
+    costBlocking,
     emptyDays: cls.empty,
     salesDays: [...salesDays].sort(),
     stillSelling,
     note,
+    yesterdayOnly,
   };
 }
 

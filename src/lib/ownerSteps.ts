@@ -5,8 +5,9 @@
 import { profitLockState } from "./profitLock";
 import { topFixActions } from "./honestDashboard";
 import { gradeGuide } from "./gradeGuide";
-import { ubDay } from "./ubDate";
+import { ubDay, addDaysStr } from "./ubDate";
 import { zDayLabel, type ZMissingItem } from "./zSalesMissing";
+import { guideStartDay } from "./guideStart";
 
 export type OwnerStepTarget = "tasks" | "import" | "inventory" | "recipes" | "ingredients" | "price" | "duplicate" | "date";
 
@@ -38,7 +39,8 @@ export type OwnerStepsInput = {
    * «Тайлангаа гүйцээх»: шийдээгүй хоосон өдөр, борлуулалтгүй ажилласан өдөр.
    * Өгөөгүй бол хуучин зан төлөв. Ачаалж чадаагүй бол «дууссан» гэж харуулахгүй.
    */
-  catchup?: { state: LoadState; salesBlocking: boolean; show: boolean };
+  catchup?: { state: LoadState; salesBlocking: boolean; show: boolean; yesterdayOnly?: boolean };
+  clientId?: string | null;
 };
 
 export type OwnerStepsResult = {
@@ -50,6 +52,8 @@ export type OwnerStepsResult = {
   profitText: string;
   /** Борлуулалт эсвэл өртөг дутуу: ашиг «—», бүтэн тайлан хураалттай. Зөвхөн тоолох, шалгах ажил үлдсэн бол false. */
   blocking: boolean;
+  /** Өчигдөр л дутуу, ашиг харагдаж байна: ашгийн хажууд «Өчигдрийн мэдээлэл дутуу байна». */
+  yesterdayLine: boolean;
 };
 
 /** Эдгээр алхам үлдсэн үед борлуулалт эсвэл өртөг дутуу тул ашгийг харуулахгүй. */
@@ -81,6 +85,12 @@ export function countStillPossible(row: any, endDay: string, today: string): boo
 
 export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
   const today = input.today || ubDay(new Date());
+  const guideStart = guideStartDay(input.clientId);
+  const yesterday = addDaysStr(today, -1);
+  // Эхлэх өдрөөс өмнөх, эсвэл өчигдрийн дутуу зүйл ашгийг нуухгүй. Өмнөх өдрийнх нь харагдана.
+  const dayBlocks = (day: string) => day >= guideStart && day < yesterday;
+  let yesterdayIssue = false;
+  let oldDayBlocks = false;
   const fin = input.analytics?.financial_ladder;
   const salesText = input.analyticsState === "ready" && fin ? money(fin.revenue) : "—";
   const all: OwnerStep[] = [];
@@ -92,7 +102,10 @@ export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
     const day = ubDay(s.start_time);
     if (day >= today) continue;
     if (!inRange(day, input.startDay, input.endDay) && !rangeHasToday) continue;
+    if (dayBlocks(day)) oldDayBlocks = true;
+    if (day === yesterday && day >= guideStart) yesterdayIssue = true;
     const who = String(s.character_role || "").trim() || "—";
+    if (all.some((st) => st.kind === "open_shift")) continue;
     all.push({
       key: "open_shift",
       kind: "open_shift",
@@ -101,12 +114,13 @@ export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
       button: "Ээлж харах",
       target: "tasks",
     });
-    break;
   }
 
   // 2. Хаагдсан ээлжийн ороогүй Z борлуулалт. 3. Шалгалт хүлээсэн Z мөр.
   const zInRange = (input.zItems || []).filter((it) => inRange(it.day, input.startDay, input.endDay));
   for (const it of zInRange.filter((it) => it.state !== "review")) {
+    if (dayBlocks(it.day)) oldDayBlocks = true;
+    if (it.day === yesterday && it.day >= guideStart) yesterdayIssue = true;
     all.push({
       key: "missing_z:" + it.shiftId,
       kind: "missing_z",
@@ -120,6 +134,8 @@ export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
   for (const it of zInRange.filter((it) => it.state === "review")) pending.set(it.shiftId, { shiftId: it.shiftId, day: it.day, lines: 0 });
   for (const r of input.zReviews || []) if (inRange(r.day, input.startDay, input.endDay)) pending.set(r.shiftId, r);
   for (const r of [...pending.values()].sort((a, b) => (a.day < b.day ? 1 : -1))) {
+    if (dayBlocks(r.day)) oldDayBlocks = true;
+    if (r.day === yesterday && r.day >= guideStart) yesterdayIssue = true;
     all.push({
       key: "pending_z:" + r.shiftId,
       kind: "pending_z",
@@ -177,11 +193,12 @@ export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
   const loading = !failed && (input.analyticsState === "loading" || input.shiftsState === "loading" || input.zState === "loading" || cu?.state === "loading");
   const steps = all.slice(0, OWNER_STEPS_CAP);
   // Ашиг: ачаалагдаагүй эсвэл борлуулалт, өртөг дутуу бол «—». Бусад үед одоо байгаа ашгийн түгжээгээр.
-  const blocking = lock.costMissing || all.some((step) => BLOCKING_KINDS.has(step.kind)) || Boolean(cu?.salesBlocking);
+  const blocking = lock.costMissing || all.some((step) => step.kind === "recipe") || oldDayBlocks || Boolean(cu?.salesBlocking);
   const incomplete = failed || loading || blocking || !fin;
   const profitText = incomplete ? "—" : money(fin.net_profit);
   // Хоосон өдөр урсгалд харагдана: жагсаалт хоосон ч «дууссан» биш.
   const anyLeft = all.length > 0 || Boolean(cu?.show);
   const status: OwnerStepsResult["status"] = failed ? "failed" : loading ? "loading" : anyLeft ? "steps" : "complete";
-  return { status, steps: status === "steps" ? steps : [], total: all.length, salesText, profitText, blocking };
+  const yesterdayLine = !incomplete && (yesterdayIssue || Boolean(cu?.yesterdayOnly));
+  return { status, steps: status === "steps" ? steps : [], total: all.length, salesText, profitText, blocking, yesterdayLine };
 }
