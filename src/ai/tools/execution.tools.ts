@@ -15,6 +15,9 @@ import {
 import { searchBusinessMemory } from "@/ai/memory/memory.service";
 import { createAlert } from "@/lib/alerts";
 import { parseToolArgs } from "@/types/tool.schemas";
+import { getSalesLookup } from "@/lib/aiSalesLookup";
+import { getShiftLookup } from "@/lib/aiShiftLookup";
+import { ubDay } from "@/lib/ubDate";
 import {
   forecastDemand,
   menuMatrix,
@@ -98,7 +101,20 @@ export async function executeAiTool(
       }
 
       case "skill_review_shift_handovers": {
-        const data = await getShiftHandoversPackage(context.clientId, safe.limit || 5);
+        const lookup = await getShiftLookup(context.clientId, safe, { today: ubDay(new Date()) });
+        if (!lookup.ok) return { success: false, error: lookup.error };
+        // Огноогүй үед хаалтын тооллогын хуучин жагсаалтыг хамт өгнө (ээлж хүлээлцэлт шалгах асуулт).
+        if (lookup.mode === "current") {
+          const recentHandovers = await getShiftHandoversPackage(context.clientId, safe.limit || 5);
+          return { success: true, data: { ...lookup, recentHandovers } };
+        }
+        return { success: true, data: lookup };
+      }
+
+      case "action_get_sales": {
+        const today = ubDay(new Date());
+        const data = await getSalesLookup(context.clientId, safe, { startDay: today, endDay: today });
+        if (!data.ok) return { success: false, error: data.error };
         return { success: true, data };
       }
 

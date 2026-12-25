@@ -63,11 +63,13 @@ export const operationsDefs: FunctionDeclaration[] = [
   {
     name: "skill_review_shift_handovers",
     description:
-      "TRIGGER THIS WHEN the user asks about a shift closing count: 'ээлж', 'хаалтын тооллого', 'ээлж хүлээлцэлт', 'Z-тайлан', or a named worker's last count. Do not use the live stock tool for this.",
+      "TRIGGER THIS WHEN the user asks about a shift closing count: 'ээлж', 'хаалтын тооллого', 'ээлж хүлээлцэлт', 'Z-тайлан', or a named worker's last count. Also answers who is on shift now, who had the last shift, and who worked on a date: returns who opened each shift, start and end time (UB), open or closed, missing finish time, Z photo, and whether that shift's sales were saved. Do not use the live stock tool for this.",
     parameters: {
       type: SchemaType.OBJECT,
       properties: {
         limit: { type: SchemaType.INTEGER, description: "Number of recent shifts to inspect (default 5)" },
+        startDate: { type: SchemaType.STRING, description: "Optional start day YYYY-MM-DD. Omit for who is on shift now and the latest closed shift." },
+        endDate: { type: SchemaType.STRING, description: "Optional end day YYYY-MM-DD." },
       },
     },
   },
