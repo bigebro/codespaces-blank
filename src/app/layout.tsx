@@ -23,7 +23,8 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   title: "Operlink",
   description: "Operlink — The Universal AI Operating System",
-  manifest: "/manifest.json?v=2",
+  // Үндсэн нь «Самбар» апп (нэвтрэх, нүүр, нууц үг солих г.м). Зөвхөн /kiosk «Киоск» аппыг заана.
+  manifest: "/manifest-dashboard.json",
   icons: {
     icon: "/operlink.png?v=2",
     apple: "/apple-touch-icon.png?v=2",
@@ -31,7 +32,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Operlink",
+    title: "Самбар",
   },
 };
 
@@ -59,8 +60,6 @@ export default function RootLayout({
           name="apple-mobile-web-app-status-bar-style"
           content="black-translucent"
         />
-        <meta name="apple-mobile-web-app-title" content="Smart BoH" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
 
         {/* ANDROID (GOOGLE CHROME) ТОХИРГОО: */}
         <meta name="theme-color" content="#070b14" />
