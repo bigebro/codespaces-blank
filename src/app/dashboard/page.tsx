@@ -91,6 +91,7 @@ import {
   sanitizeName,
   transliterate,
 } from "../../lib/autoReconcile";
+import { sameDrinkSize } from "@/lib/drinkSize";
 import FinanceTab from "@/features/finance/FinanceTab";
 import InventoryTab from "@/features/inventory/InventoryTab";
 import OwnerWasteForm from "@/features/inventory/OwnerWasteForm";
@@ -462,6 +463,8 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
 
   const [logCost, setLogCost] = useState(""); // NEW: Holds the total purchase cost
   const [workersList, setWorkersList] = useState<any[]>([]);
+  // Эзнийг оролцуулсан бүх профайл: эзний өөрийн ээлжид дуусах цаг асуухгүй.
+  const [payProfiles, setPayProfiles] = useState<any[]>([]);
   const [companyRoles, setCompanyRoles] = useState<any[]>([]);
 
   const [myPin, setMyPin] = useState("");
@@ -763,7 +766,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         if (
           rName === aliasMap[pClean] ||
           rTrans === pTrans ||
-          getSimilarity(rTrans, pTrans) >= 0.7 ||
+          (getSimilarity(rTrans, pTrans) >= 0.7 && sameDrinkSize(pClean, rName)) ||
           (pClean.includes("салями") && rName.includes("salami"))
         ) {
           matchedCount = rItems.length;
@@ -1768,6 +1771,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
     const targetClient = (clientId || activeClient || userClient || "").trim();
     if (!targetClient) {
       setWorkersList([]);
+      setPayProfiles([]);
       return;
     }
     setLoading(true);
@@ -1839,8 +1843,7 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         supabase
           .from("profiles")
           .select("*")
-          .eq("client_id", targetClient)
-          .neq("role", "owner"),
+          .eq("client_id", targetClient),
         supabase
           .from("client_settings")
           .select("*")
@@ -1868,7 +1871,10 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         .limit(1000);
       if (periodShifts) setShifts(periodShifts);
       if (saleData) setSalesLogs(saleData);
-      if (staffData) setWorkersList(staffData);
+      if (staffData) {
+        setPayProfiles(staffData);
+        setWorkersList(staffData.filter((p: any) => p.role && p.role !== "owner"));
+      }
       if (settData) {
         setInitialCash(settData.initial_cash?.toString() || "0");
         setInitialBank(settData.initial_bank?.toString() || "0");
@@ -3205,6 +3211,7 @@ salesLogs
                     <TasksTab
                       activeClient={activeClient}
                       workersList={workersList}
+                      payProfiles={payProfiles}
                       companyRoles={companyRoles}
                       tasks={tasks}
                       shifts={shifts}
@@ -3478,6 +3485,18 @@ salesLogs
                                                 timeZone: "Asia/Ulaanbaatar",
                                               })
                                             : "—"}
+                                          {log.created_at && log.date && ubDay(log.created_at) !== ubDay(log.date) ? (
+                                            <span className="block text-xs text-zinc-500">
+                                              Оруулсан: {new Date(log.created_at).toLocaleString("sv-SE", {
+                                                year: "numeric",
+                                                month: "2-digit",
+                                                day: "2-digit",
+                                                hour: "2-digit",
+                                                minute: "2-digit",
+                                                timeZone: "Asia/Ulaanbaatar",
+                                              })}
+                                            </span>
+                                          ) : null}
                                         </td>
                                         <td className="py-3 px-2 text-center whitespace-nowrap">
                                           <button
