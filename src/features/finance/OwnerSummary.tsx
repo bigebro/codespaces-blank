@@ -5,7 +5,7 @@ import { addDaysStr, mondayOf, ubDay, ubDayEndIso, ubDayStartIso, type RangeMode
 import { supabase } from "@/lib/supabase";
 import type { BetweenRow, BetweenSummary } from "@/lib/betweenCounts";
 import { Pagination, usePagination } from "@/components/shared/ListSearch";
-import TaxModeSwitch from "./TaxModeSwitch";
+
 
 type Gap = { name?: string; unit?: string; qty?: number; money?: number | null; ingredientId?: string | null };
 type GapView = { name: string; unit: string; qty: number; money: number | null; pct?: number | null };
@@ -311,22 +311,12 @@ export default function OwnerSummary({
     { key: "gross", label: "Нийт ашиг", value: show ? grossApprox + money(ladder.gross_profit) : "—", sub: show && Number(ladder.estimated_vat_10pct) > 0 ? "НӨАТ 10% хассан" : null },
     { key: "gross_margin", label: "Нийт ашгийн хувь", value: show && hasRevenue ? String(ladder.gross_margin || "—") : "—" },
     { key: "opex", label: "Үйл ажиллагааны зардал", value: opexDisplay, sub: opexSub, muted: show && opexValue === 0 },
-    {
-      key: "net",
-      label: "Цэвэр ашиг",
-      value: show ? netApprox + money(ladder.net_profit) : "—",
-      sub: show && hasRevenue
-        ? Number(ladder.estimated_vat_10pct) > 0 && Number(ladder.tax) > 0
-          ? "НӨАТ ба татвар хассан"
-          : Number(ladder.estimated_vat_10pct) > 0
-            ? "НӨАТ 10% хассан"
-            : Number(ladder.tax) > 0
-              ? Number(ladder.tax_pct) === 10
-                ? "10% татвар хассан"
-                : "1% татвар хассан"
-              : "Татвар тооцоогүй"
-        : null,
-    },
+   {
+   key: "net",
+   label: "Цэвэр ашиг",
+   value: show ? netApprox + money(ladder.net_profit) : "—",
+   sub: show && hasRevenue ? String(ladder.tax_label || "—") : null,
+ },
     { key: "net_margin", label: "Цэвэр ашгийн хувь", value: show && hasRevenue ? String(ladder.net_margin || "—") : "—" },
   ];
 
@@ -389,14 +379,6 @@ export default function OwnerSummary({
           </button>
         </div>
 
-        {onTaxChanged ? (
-          <TaxModeSwitch
-            clientId={cafeName}
-            currentMode={String(ladder.tax_mode || "auto")}
-            onChanged={onTaxChanged}
-            compact
-          />
-        ) : null}
 
         {loading ? (
           <div className="space-y-3" aria-busy="true">

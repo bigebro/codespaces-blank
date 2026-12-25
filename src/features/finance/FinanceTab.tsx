@@ -237,7 +237,7 @@ export default function FinanceTab({
             onLastWeek={() => goWeek(addDaysStr(mondayOf(todayUb), -7))}
             onThisMonth={() => handleMonthChange(todayUb.slice(0, 7))}
             onClose={() => setShowSummary(false)}
-            onTaxChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
+            // onTaxChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
           />
         )}
         {teamVisited && (
@@ -627,11 +627,12 @@ export default function FinanceTab({
           )}
         </div>
 
-        <TaxModeSwitch
-          clientId={activeClient}
-          currentMode={String(liveAnalytics?.financial_ladder?.tax_mode || "auto")}
-          onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
-        />
+       <TaxModeSwitch
+        clientId={activeClient}
+        currentMode={String(liveAnalytics?.financial_ladder?.tax_mode || "auto")}
+        resolvedLabel={String(liveAnalytics?.financial_ladder?.tax_label || "")}
+        onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
+      />
 
         {/* ТОХИОЛДОЛ 1: ХЭРЭВ БОРЛУУЛСАН ЦЭС ДҮНД ЖОРГҮЙ БАРАА БАЙВАЛ ШУУД ТҮГЖИНЭ */}
         {liveAnalytics?.financial_ladder?.has_unmapped_recipes ? (
