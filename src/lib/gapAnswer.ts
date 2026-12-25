@@ -1,6 +1,7 @@
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { loadBetweenCounts } from "@/lib/betweenCountsLoad";
 import { findNamedGrade } from "@/lib/dashboardFactsBlock";
+import { stretchLines } from "@/lib/countStretch";
 import { displayUnit } from "@/lib/shiftCycle";
 import { ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
@@ -61,6 +62,7 @@ export async function buildGapAnswer(clientId: string, period: OverviewPeriod, u
       }
       if (summary.noPriceItems > 0) lines.push(`Нэгжийн үнэ алга, дүнд ороогүй: ${summary.noPriceItems} бараа.`);
     }
+    lines.push(...stretchLines(data, 5));
     return lines.join("\n");
   } catch (err) {
     console.error("[gap answer]", err);

@@ -1,6 +1,7 @@
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
+import { stretchLines } from "@/lib/countStretch";
 import { ebitText, grossProfitText, netProfitText, profitMissingNotes, taxText } from "@/lib/profitLock";
 
 /** «санхүүгийн тойм», «сарын тойм», «ашиг хэд», «цэвэр ашиг», «орлого зарлага» гэх мэт санхүүгийн хураангуй асуулт. */
@@ -58,6 +59,7 @@ export function formatFinanceSummaryAnswer(data: any, label: string): string {
     `- Татвар${taxMode ? ` (${taxMode})` : ""}: ${taxText(fin, mnt(tax.active_tax_amount))}`,
     `- Цэвэр ашиг: ${netProfitText(fin, mnt(fin.net_profit))}`,
     ...profitMissingNotes(fin).map((note) => `- ${note}`),
+    ...stretchLines(data, 5),
   ].join("\n");
 }
 

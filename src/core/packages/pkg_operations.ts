@@ -2,6 +2,8 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { calculateStaffPayroll, compileWorkerFraudMatrix } from "@/core/synapses/workforce.synapse";
 import { applyCountPick, gradeIngredient } from "@/lib/analytics";
+import { getCachedAnalytics } from "@/lib/analyticsCache";
+import { stretchValue, type StretchGap } from "@/lib/countStretch";
 import { ubDay } from "@/lib/ubDate";
 import { missingHoursNote } from "@/lib/lateShiftClose";
 import { addWasteLog, emptyWasteBuckets, wasteLoggedTotal } from "@/lib/shiftCycle";
@@ -101,6 +103,16 @@ export async function getFraudAndLeakagePackage(
     countsByIngredient.set(row.ingredient_id, list);
   }
 
+  // Тоологдоогүй өдрүүдтэй барааг самбартай ижлээр: нэг хугацаанд зөрүү оноохгүй.
+  const stretched = new Map<string, string[]>();
+  const board: any = await getCachedAnalytics(clientId, start, end);
+  for (const row of (board?.stretch_gaps || []) as StretchGap[]) {
+    stretched.set(row.ingredient_id, [...(stretched.get(row.ingredient_id) || []), stretchValue(row)]);
+  }
+  const boardRange = new Map<string, any>(
+    (board?.grades || []).filter((row: any) => row.range_mode).map((row: any) => [row.ingredient_id, row]),
+  );
+
   let totalUnexplainedWasteMNT = 0;
   const wasteAuditItems: any[] = [];
   const missingItems: Array<{ ingredient_id: string; name: string; unit: string; status: string; reason: string }> = [];
@@ -147,14 +159,41 @@ export async function getFraudAndLeakagePackage(
     const grade = gradeIngredient(item, startDay, endDay, unitPrice);
     const realBounds = Boolean(item.has_start && item.has_end && !item.partial);
 
-    if (!realBounds) {
-      if (inPlay || grade) {
+    // Олон өдрөөр хуваагдсан барааны дүнг самбараас шууд авна.
+    const fromBoard = boardRange.get(ing.id);
+    if (fromBoard?.status === "Verified") {
+      const money = Math.max(0, Number(fromBoard.unexplained_money) || 0);
+      const qty = Number(fromBoard.unexplained_qty) || 0;
+      totalUnexplainedWasteMNT += money;
+      if (knownWasteQty > 0 || money > 10) {
+        wasteAuditItems.push({
+          name: ing.name,
+          unit: ing.unit,
+          theo_usage: Math.round(theoUsage * 10) / 10,
+          actual_usage: Math.round((Number(fromBoard.actual_qty) || 0) * 10) / 10,
+          logged_waste_qty: Math.round(knownWasteQty * 10) / 10,
+          logged_waste_amount: Math.round(knownWasteQty * unitPrice),
+          unexplained_qty: Math.round(qty * 10) / 10,
+          unexplained_amount: money,
+          gap_qty: Math.round(qty * 10) / 10,
+          loss_amount: money,
+          cause: knownWasteQty > 0 && money > 0 ? "Бүртгэгдсэн хаягдал болон тайлбаргүй зөрүү тусдаа" : money > 0 ? "Тайлбаргүй зөрүү" : "Бүртгэгдсэн хаягдал",
+        });
+      }
+      return;
+    }
+
+    const stretchText = stretched.get(ing.id);
+    if (!realBounds || stretchText || fromBoard) {
+      if (inPlay || grade || stretchText) {
         missingItems.push({
           ingredient_id: ing.id,
           name: ing.name,
           unit: ing.unit || "",
           status: "Мэдээлэл дутуу",
-          reason: (grade?.reasons || []).filter(Boolean).join(". ") || "Эхлэх ба төгсгөлийн тооллого алга",
+          reason: stretchText
+            ? `Хэдэн өдрөөр хамт тооцсон: ${stretchText.join("; ")}`
+            : (grade?.reasons || []).filter(Boolean).join(". ") || "Эхлэх ба төгсгөлийн тооллого алга",
         });
       }
       return;

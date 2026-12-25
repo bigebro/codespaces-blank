@@ -1,3 +1,4 @@
+import { stretchLines } from "@/lib/countStretch";
 import { dashboardItemFactsText, gradeFactLines, gradeGuide, itemVarianceFacts, type GradeGuideInput } from "@/lib/gradeGuide";
 import { dashboardTrust, overviewStatusBlock, purchasePctLabel, STATUS_LABEL, normalizeStatus } from "@/lib/honestDashboard";
 import { itemDisplayName, localizedItemName } from "@/lib/itemDisplayName";
@@ -173,6 +174,7 @@ export function renderOverviewFactsBlock(data: any, label: string): string {
     `Худалдан авалтын үнийн дүнгийн хувь: ${purchasePctLabel(board.summary)}`,
     "Бараа тус бүрийн тоо (самбарын картай ижил):",
     gradeFactLines(data?.grades || []),
+    ...stretchLines(data),
   ];
   return lines.filter(Boolean).join("\n");
 }
@@ -195,7 +197,7 @@ export function overviewAdviceLine(grades: GradeRow[] = []): string {
   const rows = (grades || []).filter((row) => String(row?.name || "").trim());
   if (rows.length === 0) return "Зөвлөмж: Энэ хугацаанд барааны өгөгдөл алга. Эхлээд таблет дээр тооллого хий.";
   const missing = rows.filter((row) => normalizeStatus(row.status) === "Missing").map(adviceItemName);
-  const check = rows.filter((row) => normalizeStatus(row.status) === "Check").map(adviceItemName);
+  const check = rows.filter((row) => normalizeStatus(row.status) === "Check" && !row.stretch_only).map(adviceItemName);
   const parts: string[] = [];
   if (missing.length) parts.push(`${adviceNameList(missing)} барааны тооллогыг таблет дээр хийж, дутуу тоог гүйцээ.`);
   if (check.length) parts.push(`${adviceNameList(check)} барааны тайлбаргүй зөрүүг хаягдлын бүртгэлтэй тулгаж шалга.`);
