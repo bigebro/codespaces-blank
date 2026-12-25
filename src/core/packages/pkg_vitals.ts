@@ -1,6 +1,9 @@
 // src/core/packages/pkg_vitals.ts
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { formatUbDateTime } from "@/lib/formatUbTime";
+import { readAllRows, checkedRow } from "@/lib/aiReadAll";
+import { ubMonthStartIso } from "@/lib/ubDate";
+import { isRealWasteLog } from "@/lib/shiftCycle";
 
 export interface BusinessVitals {
   monthToDateRevenue: number;
@@ -16,30 +19,34 @@ export interface BusinessVitals {
 
 export async function getVitals(clientId: string): Promise<BusinessVitals> {
   const now = new Date();
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const startOfMonth = ubMonthStartIso(now);
 
-  const [
-    { data: sales },
-    { data: wastes },
-    { data: settings },
-    { data: activeShift },
-  ] = await Promise.all([
-    supabaseAdmin
-      .from("sales_logs")
-      .select("total_revenue")
-      .eq("client_id", clientId.trim())
-      .gte("date", startOfMonth),
-    supabaseAdmin
-      .from("inventory_logs")
-      .select("total_cost")
-      .eq("client_id", clientId.trim())
-      .in("type", ["spoilage", "staff_meal", "testing", "other"])
-      .gte("date", startOfMonth),
+  const [sales, wastes, settings, activeShift] = await Promise.all([
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("sales_logs")
+        .select("total_revenue")
+        .eq("client_id", clientId.trim())
+        .gte("date", startOfMonth)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("inventory_logs")
+        .select("type, incident_type, quantity, total_cost, ingredient_id")
+        .eq("client_id", clientId.trim())
+        .in("type", ["spoilage", "staff_meal", "testing", "other"])
+        .gte("date", startOfMonth)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
     supabaseAdmin
       .from("client_settings")
       .select("initial_cash, initial_bank")
       .eq("client_id", clientId.trim())
-      .maybeSingle(),
+      .maybeSingle()
+      .then(checkedRow),
     supabaseAdmin
       .from("shifts")
       .select("character_role, start_time")
@@ -47,18 +54,37 @@ export async function getVitals(clientId: string): Promise<BusinessVitals> {
       .eq("is_active", true)
       .order("start_time", { ascending: false })
       .limit(1)
-      .maybeSingle(),
+      .maybeSingle()
+      .then(checkedRow),
   ]);
+
+  const wasteIds = Array.from(new Set((wastes || []).map((w) => w.ingredient_id).filter(Boolean)));
+  const unitPrice = new Map<string, number>();
+  if (wasteIds.length > 0) {
+    const ings = await readAllRows<{ id: string; unit_price: number | null }>((from, to) =>
+      supabaseAdmin
+        .from("ingredients")
+        .select("id, unit_price")
+        .eq("client_id", clientId.trim())
+        .in("id", wasteIds)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    for (const ing of ings) unitPrice.set(ing.id, Number(ing.unit_price) || 0);
+  }
 
   const mtdRevenue = (sales || []).reduce(
     (sum, s) => sum + (Number(s.total_revenue) || 0),
     0
   );
 
-  const mtdWaste = (wastes || []).reduce(
-    (sum, w) => sum + Math.abs(Number(w.total_cost) || 0),
-    0
-  );
+  // Тайлбаргүй зөрүү бүртгэсэн хаягдалд орохгүй. Өртөг нь 0 эсвэл хоосон бол тоо × нэгжийн үнэ.
+  const mtdWaste = (wastes || []).reduce((sum, w) => {
+    if (!isRealWasteLog(w)) return sum;
+    const stored = Math.abs(Number(w.total_cost) || 0);
+    const cost = stored > 0 ? stored : Math.abs(Number(w.quantity) || 0) * (unitPrice.get(w.ingredient_id) || 0);
+    return sum + cost;
+  }, 0);
 
   return {
     monthToDateRevenue: Math.round(mtdRevenue),

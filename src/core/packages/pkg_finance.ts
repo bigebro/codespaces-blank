@@ -5,6 +5,9 @@ import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { reconcileCashflow } from "@/core/synapses/cashflow.synapse";
 import { analyticsPeriod, rangeCostMultiplier } from "@/lib/ubDate";
 import { applyProfitLockToToolPnl } from "@/lib/profitLock";
+import { readAllRows, checkedRow } from "@/lib/aiReadAll";
+import { matchRecipeNames } from "@/lib/aiNameMatch";
+import { ubMonthStartIso } from "@/lib/ubDate";
 
 export async function getProfitabilityPackage(
   clientId: string,
@@ -12,39 +15,43 @@ export async function getProfitabilityPackage(
   endDate?: string
 ) {
   const now = new Date();
-  const start = startDate || new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const start = startDate || ubMonthStartIso(now);
   const end = endDate || now.toISOString();
 
-  const [
-    { data: sales },
-    { data: ingredients },
-    { data: recipes },
-    { data: inventoryLogs },
-    { data: fixedOpex },
-    { data: fixedAssets },
-    { data: settings }, 
-  ] = await Promise.all([
-    supabaseAdmin
-      .from("sales_logs")
-      .select("total_revenue, quantity_sold, product_name, payment_method")
-      .eq("client_id", clientId)
-      .gte("date", start)
-      .lte("date", end),
-    supabaseAdmin.from("ingredients").select("*").eq("client_id", clientId),
-    supabaseAdmin.from("recipes").select("*").eq("client_id", clientId),
-    supabaseAdmin
-      .from("inventory_logs")
-      .select("*")
-      .eq("client_id", clientId)
-      .gte("date", start)
-      .lte("date", end),
-    supabaseAdmin
-      .from("fixed_opex")
-      .select("monthly_cost, category, name")
-      .eq("client_id", clientId)
-      .eq("is_active", true),
-    supabaseAdmin.from("fixed_assets").select("*").eq("client_id", clientId),
-    supabaseAdmin.from("client_settings").select("*").eq("client_id", clientId).maybeSingle(),
+  const [sales, ingredients, recipes, inventoryLogs, fixedOpex, fixedAssets, settings] = await Promise.all([
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("sales_logs")
+        .select("total_revenue, quantity_sold, product_name, payment_method")
+        .eq("client_id", clientId)
+        .gte("date", start)
+        .lte("date", end)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) => supabaseAdmin.from("ingredients").select("*").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("recipes").select("*").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("inventory_logs")
+        .select("*")
+        .eq("client_id", clientId)
+        .gte("date", start)
+        .lte("date", end)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("fixed_opex")
+        .select("monthly_cost, category, name")
+        .eq("client_id", clientId)
+        .eq("is_active", true)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) => supabaseAdmin.from("fixed_assets").select("*").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    supabaseAdmin.from("client_settings").select("*").eq("client_id", clientId).maybeSingle().then(checkedRow),
   ]);
 
   const totalRevenue = (sales || []).reduce((acc, s) => acc + (Number(s.total_revenue) || 0), 0);
@@ -55,10 +62,16 @@ export async function getProfitabilityPackage(
   // Theoretical recipe cost
   let totalTheoCogs = 0;
   const ingMap = new Map((ingredients || []).map((i) => [i.id, i]));
+  const recipeNames = [...new Set((recipes || []).map((r) => String(r.product_name || "")))];
+  const ambiguousRecipeMatches = new Map<string, string>();
   (sales || []).forEach((sale) => {
-    const matched = (recipes || []).filter(
-      (r) => r.product_name.toLowerCase().trim() === sale.product_name.toLowerCase().trim()
-    );
+    const hit = matchRecipeNames(sale.product_name, recipeNames);
+    // Өөр өөр хэд хэдэн жорын нэр таарвал чимээгүй сонгохгүй, өртөгт оруулахгүй.
+    if (hit.ambiguous) {
+      ambiguousRecipeMatches.set(String(sale.product_name || ""), `${sale.product_name}: ${hit.names.join(", ")}`);
+      return;
+    }
+    const matched = (recipes || []).filter((r) => hit.names.includes(String(r.product_name || "")));
     matched.forEach((r) => {
       const ing = ingMap.get(r.ingredient_id);
       totalTheoCogs += (sale.quantity_sold || 0) * (r.amount || 0) * (Number(ing?.unit_price) || 0);
@@ -140,6 +153,19 @@ export async function getProfitabilityPackage(
   }
   // Өртөг, жор дутуу үед AI-д ашгийн тоог өгөхгүй: чат, «тайлан»-тай ижил түгжээ, шалтгаан.
   pnl = applyProfitLockToToolPnl(pnl, dashFin, dashTax);
+  // Нэр нь хэд хэдэн жортой таарсан борлуулалт жоргүй борлуулалттай адил өртөг нь дутуу: ашгийг ижил түгжээгээр нуух.
+  if (ambiguousRecipeMatches.size && dashFin) {
+    const names = [...ambiguousRecipeMatches.keys()];
+    pnl = applyProfitLockToToolPnl(
+      pnl,
+      {
+        ...dashFin,
+        has_unmapped_recipes: true,
+        unmatched_sales_names: [...(Array.isArray(dashFin.unmatched_sales_names) ? dashFin.unmatched_sales_names : []), ...names],
+      },
+      dashTax,
+    );
+  }
 
   // ШИНЭ: 1. E-Barimt-ийн харьцааг бодох (purchases_summary)
   let ebarimtPurchases = 0;
@@ -169,6 +195,9 @@ export async function getProfitabilityPackage(
 
   return {
     period: { start, end },
+    ...(ambiguousRecipeMatches.size
+      ? { ambiguous_recipe_names: [...ambiguousRecipeMatches.values()], ambiguous_recipe_note: "Эдгээр борлуулалтын нэр хэд хэдэн жорын нэртэй таарсан тул жорын өртөгт оруулаагүй. Аль жор болохыг тодруулна уу." }
+      : {}),
     pnl,
     fixedOpexList: fixedOpex || [],
        purchases_summary: {
@@ -189,31 +218,33 @@ export async function getCashflowPackage(
   endDate?: string
 ) {
   const now = new Date();
-  const start = startDate || new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const start = startDate || ubMonthStartIso(now);
   const end = endDate || now.toISOString();
 
-  const [
-    { data: sales },
-    { data: logs },
-    { data: settings },
-    { data: fixedAssets },
-    { data: fixedOpex },
-  ] = await Promise.all([
-    supabaseAdmin
-      .from("sales_logs")
-      .select("total_revenue, payment_method")
-      .eq("client_id", clientId)
-      .gte("date", start)
-      .lte("date", end),
-    supabaseAdmin
-      .from("inventory_logs")
-      .select("*")
-      .eq("client_id", clientId)
-      .gte("date", start)
-      .lte("date", end),
-    supabaseAdmin.from("client_settings").select("*").eq("client_id", clientId).maybeSingle(),
-    supabaseAdmin.from("fixed_assets").select("*").eq("client_id", clientId),
-    supabaseAdmin.from("fixed_opex").select("monthly_cost").eq("client_id", clientId).eq("is_active", true),
+  const [sales, logs, settings, fixedAssets, fixedOpex] = await Promise.all([
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("sales_logs")
+        .select("total_revenue, payment_method")
+        .eq("client_id", clientId)
+        .gte("date", start)
+        .lte("date", end)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("inventory_logs")
+        .select("*")
+        .eq("client_id", clientId)
+        .gte("date", start)
+        .lte("date", end)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    supabaseAdmin.from("client_settings").select("*").eq("client_id", clientId).maybeSingle().then(checkedRow),
+    readAllRows((from, to) => supabaseAdmin.from("fixed_assets").select("*").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("fixed_opex").select("monthly_cost").eq("client_id", clientId).eq("is_active", true).order("id", { ascending: true }).range(from, to)),
   ]);
 
   let cashRevenue = 0;
