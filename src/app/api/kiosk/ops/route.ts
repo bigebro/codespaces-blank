@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskWorker } from "@/lib/kioskAuth";
 import { buildCyclePlan } from "@/lib/cyclePlan";
@@ -8,6 +9,55 @@ import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/s
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
+import { CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+import { ubDay } from "@/lib/ubDate";
+
+
+// Цагийн асуултын нөхцөл: closeInfo болон close хоёуланд сервер өөрөө шалгана.
+async function serverHoursAsk(
+  worker: { clientId: string; workerId: string; workerName: string; role: string },
+  shift: { id: string; start_time: string | null; character_role: string | null },
+  nowIso: string,
+) {
+  const [{ data: profile }, { data: shiftLogs }, { data: past }] = await Promise.all([
+    supabaseAdmin.from("profiles").select("salary_type, role").eq("id", worker.workerId).eq("client_id", worker.clientId).maybeSingle(),
+    supabaseAdmin.from("inventory_logs").select("staff_id").eq("client_id", worker.clientId).eq("shift_id", shift.id).limit(2000),
+    supabaseAdmin
+      .from("shifts")
+      .select("character_role, start_time, end_time, is_active")
+      .eq("client_id", worker.clientId)
+      .eq("character_role", String(shift.character_role || ""))
+      .eq("is_active", false)
+      .order("start_time", { ascending: false })
+      .limit(60),
+  ]);
+  const staff = new Set((shiftLogs || []).map((row: { staff_id?: string | null }) => row.staff_id).filter(Boolean));
+  return hoursAsk({
+    startTime: shift.start_time,
+    nowIso,
+    salaryType: profile?.salary_type ?? "hourly",
+    role: profile?.role ?? worker.role,
+    staffCount: Math.max(1, staff.size),
+    prefill: prefillEndClock(past || [], String(shift.character_role || "")),
+    samePerson: worker.workerName === String(shift.character_role || ""),
+  });
+}
+
+// Хойшлуулсан тооллого: хаагдсан ээлжүүд ба барааны тооллого сүүлд бичигдсэн цаг (огнооны хүрээнээс үл хамаарна).
+async function loadPostponed(clientId: string) {
+  const [closed, last] = await Promise.all([
+    supabaseAdmin.from("shifts").select("id, start_time, is_active, closing_checklist").eq("client_id", clientId).eq("is_active", false).order("start_time", { ascending: false }).limit(60),
+    supabaseAdmin.from("inventory_logs").select("created_at").eq("client_id", clientId).eq("type", "count").not("ingredient_id", "is", null).order("created_at", { ascending: false }).limit(1),
+  ]);
+  if (closed.error || last.error) return null;
+  return { closed: closed.data || [], ...postponedState(closed.data || [], last.data?.[0]?.created_at || null) };
+}
+
+/** Ижил хойшлуулалтын ижил мөр үргэлж ижил id-тэй: давхар товшилт хоёр дахь удаагаа бичигдэхгүй. */
+function rowId(key: string) {
+  const h = createHash("sha256").update(key).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -262,6 +312,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "shift.closeInfo") {
+      const id = String(body.id || "");
+      const { data: shift } = await supabaseAdmin
+        .from("shifts")
+        .select("id, start_time, character_role")
+        .eq("id", id)
+        .eq("client_id", worker.clientId)
+        .eq("is_active", true)
+        .maybeSingle();
+      if (!shift) return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
+      const prompt = lateClosePrompt(shift.start_time, nowIso);
+      if (!prompt) return NextResponse.json({ ok: true, prompt: null, hours: { ask: false, question: null, prefill: null } });
+      const hours = await serverHoursAsk(worker, { id, start_time: shift.start_time, character_role: shift.character_role }, nowIso);
+      return NextResponse.json({ ok: true, prompt, hours });
+    }
+
     if (action === "shift.close") {
       const id = String(body.id || "");
       const counts = Array.isArray(body.counts) ? body.counts : [];
@@ -270,14 +336,59 @@ export async function POST(request: Request) {
         ...(Array.isArray(body.unexplained) ? body.unexplained : []),
       ].map((row: any) => String(row.ingredientId || row.ingredient_id || "")).filter(Boolean);
       const ids = [...counts.map((c: any) => String(c.ingredient_id || "")).filter(Boolean), ...extraIds];
+      const postponed = body.postpone_count === true;
       if (counts.some((c: any) => !c.ingredient_id)) return fail("Бараа дутуу байна.");
       if (ids.length > 0) {
         const { data: own } = await supabaseAdmin.from("ingredients").select("id").eq("client_id", worker.clientId).in("id", [...new Set(ids)]);
         const ownIds = new Set((own || []).map((r: any) => r.id));
         if (ids.some((x: string) => !ownIds.has(x))) return fail("Бараа олдсонгүй.", 403);
       }
-      const { data: openShift } = await supabaseAdmin.from("shifts").select("id").eq("id", id).eq("client_id", worker.clientId).eq("is_active", true).maybeSingle();
+      const { data: openShift } = await supabaseAdmin.from("shifts").select("id, start_time, character_role").eq("id", id).eq("client_id", worker.clientId).eq("is_active", true).maybeSingle();
       if (!openShift) return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
+      // Өмнөх бизнесийн өдрийн ээлжийг маргааш нь хаавал тооллого, хаягдал, зөрүү, касс тухайн өдрийн төгсгөлд бичигдэнэ.
+      const logDate = closeLogDate(openShift.start_time, nowIso);
+      // Цагийн ажилтан дууссан цагаа оруулсан бол ээлжийн дуусах цаг нь тэр.
+      // Хожуу хаалтад цаг оруулаагүй бол end_time хоосон (цаг тодорхойгүй). Тухайн өдөртөө хаавал хаасан агшин хэвээр.
+      const late = isLateClose(openShift.start_time, nowIso);
+      // Тооллогогүй хаалт: зөвхөн эзний өөрийн сонголт. Үүргийг сервер өөрөө профайлаас уншина.
+      if (postponed && !canPostponeCount(worker.role)) return fail("Тооллогогүй ээлж хаах эрх зөвхөн эзэнд бий. Тоолоод хаана уу.", 403);
+      if (!postponed && counts.length === 0) return fail("Эхлээд тооллогоо дуусгана уу.");
+      if (postponed && counts.length > 0) return fail("Тооллогогүй хаалтад тооллого илгээхгүй.");
+      let endTime: string | null = late && !closedSameNight(openShift.start_time, nowIso) ? null : nowIso;
+      if (late && typeof body.end_time_answer === "string" && body.end_time_answer.trim()) {
+        const allowed = await serverHoursAsk(worker, { id, start_time: openShift.start_time, character_role: openShift.character_role }, nowIso);
+        if (allowed.ask) {
+          const answered = answeredEndIso(String(openShift.start_time || ""), body.end_time_answer);
+          if (!answered) return fail("Дууссан цаг буруу байна. Ээлж эхэлснээс хойшхи цагийг бичнэ үү.");
+          endTime = answered;
+        }
+      }
+      // Хожуу хаалт: logDate-ээс хойш бүртгэлтэй барааг олж, тэдгээрийн мөрийг хаасан агшнаар бичнэ.
+      const movedIds = new Set<string>();
+      let salesBeforeCount = false;
+      if (late) {
+        const closeIds = [...new Set(ids)];
+        if (closeIds.length) {
+          const { data: moved, error: movedError } = await supabaseAdmin
+            .from("inventory_logs")
+            .select("ingredient_id")
+            .eq("client_id", worker.clientId)
+            .in("ingredient_id", closeIds)
+            .gt("date", logDate)
+            .limit(5000);
+          if (movedError) return fail("Хаалтыг хадгалж чадсангүй. Дахин оролдоно уу.", 500);
+          for (const row of moved || []) if (row.ingredient_id) movedIds.add(String(row.ingredient_id));
+        }
+        const { data: salesAfter, error: salesError } = await supabaseAdmin
+          .from("sales_logs")
+          .select("id")
+          .eq("client_id", worker.clientId)
+          .gt("date", logDate)
+          .limit(1);
+        if (salesError) return fail("Хаалтыг хадгалж чадсангүй. Дахин оролдоно уу.", 500);
+        salesBeforeCount = (salesAfter || []).length > 0;
+      }
+      const rowDate = (ingredientId: string | null | undefined) => lateCloseRowDate(late, ingredientId, movedIds, logDate, nowIso);
       const logs: Record<string, unknown>[] = [];
       for (const item of counts) {
         const qty = Number(item.quantity);
@@ -287,12 +398,14 @@ export async function POST(request: Request) {
           clientId: worker.clientId,
           ingredientId: item.ingredient_id,
           quantity: qty,
-          now: nowIso,
+          now: rowDate(item.ingredient_id),
           workerName: worker.workerName,
           workerId: worker.workerId,
           shiftId: id,
           incidentType: "daily_cycle_count",
-          notes: `Ээлж хаалтын тооллого: ${item.name || ""}`,
+          notes: (`Ээлж хаалтын тооллого: ${item.name || ""}` +
+            (late && movedIds.has(String(item.ingredient_id)) ? CHECK_MOVED_NOTE : "") +
+            (salesBeforeCount ? CHECK_SALES_NOTE : "")).slice(0, 500),
           countMethod: method === "exact" || method === "rough" || method === "bottle" ? method : undefined,
           countDetail: item.count_detail && typeof item.count_detail === "object" ? item.count_detail : undefined,
         }));
@@ -314,10 +427,11 @@ export async function POST(request: Request) {
           created_by: worker.workerId,
           staff_id: worker.workerId,
           shift_id: id,
-          date: nowIso,
+          date: rowDate(item.ingredientId || item.ingredient_id),
         });
       }
-      for (const item of Array.isArray(body.unexplained) ? body.unexplained : []) {
+      // Хойшлуулсан хаалт: тайлбаргүй зөрүү бичихгүй.
+      for (const item of postponed ? [] : Array.isArray(body.unexplained) ? body.unexplained : []) {
         const qty = Number(item.qty ?? item.quantity);
         if (!Number.isFinite(qty) || qty === 0) continue;
         const cost = item.money == null ? null : Number(item.money);
@@ -333,7 +447,7 @@ export async function POST(request: Request) {
           created_by: worker.workerId,
           staff_id: worker.workerId,
           shift_id: id,
-          date: nowIso,
+          date: rowDate(item.ingredientId || item.ingredient_id),
         });
       }
       const cash = Number(body.cash);
@@ -351,7 +465,7 @@ export async function POST(request: Request) {
           created_by: worker.workerId,
           staff_id: worker.workerId,
           shift_id: id,
-          date: nowIso,
+          date: logDate,
         });
       }
       if (logs.length) {
@@ -365,9 +479,11 @@ export async function POST(request: Request) {
         .from("shifts")
         .update({
           is_active: false,
-          end_time: nowIso,
+          end_time: endTime,
           pos_z_image_url: body.pos_z_image_url || null,
-          closing_checklist: body.closing_checklist || [],
+          closing_checklist: postponed
+            ? [...(Array.isArray(body.closing_checklist) ? body.closing_checklist.filter((r: any) => r && !r.ingredient_id) : []), postponedMarker(nowIso)]
+            : body.closing_checklist || [],
         })
         .eq("id", id)
         .eq("client_id", worker.clientId);
@@ -457,6 +573,81 @@ export async function POST(request: Request) {
           .eq("client_id", worker.clientId);
         if (error) return fail(error.message, 500);
       }
+      return NextResponse.json({ ok: true });
+    }
+
+    // Ээлж хаалттай үед: эзэнд хойшлуулсан тооллогоо оруулах эсэхийг асууна. Бусдад асуухгүй.
+    if (action === "count.pendingInfo" || action === "count.postponed" || action === "count.beforeOpen") {
+      const owner = canPostponeCount(worker.role);
+      if (!owner && action !== "count.pendingInfo") return fail("Хойшлуулсан тооллогыг зөвхөн эзэн оруулна.", 403);
+      if (!owner) return NextResponse.json({ ok: true, ask: false });
+      const [state, open] = await Promise.all([
+        loadPostponed(worker.clientId),
+        supabaseAdmin.from("shifts").select("id").eq("client_id", worker.clientId).eq("is_active", true).limit(1),
+      ]);
+      if (!state || open.error) return fail("Шалгаж чадсангүй. Дахин оролдоно уу.", 500);
+      const shiftOpen = (open.data || []).length > 0;
+      if (action === "count.pendingInfo") return NextResponse.json({ ok: true, ask: state.pending && !shiftOpen });
+      if (!state.pending || !state.shift?.id) return NextResponse.json({ ok: true, skipped: true });
+      if (action === "count.postponed") {
+        if (state.laterAt && ubDay(state.laterAt) === ubDay(nowIso)) return NextResponse.json({ ok: true, skipped: true });
+        const checklist = checklistRows(state.shift.closing_checklist).map((r) => (isPostponedMarker(r) ? { ...r, later_at: nowIso } : r));
+        const { error } = await supabaseAdmin.from("shifts").update({ closing_checklist: checklist }).eq("id", state.shift.id).eq("client_id", worker.clientId);
+        if (error) return fail(error.message, 500);
+        return NextResponse.json({ ok: true });
+      }
+      if (shiftOpen) return fail("Ээлж нээлттэй байна. Тооллогоо ээлж хаахдаа хийнэ үү.", 409);
+      const rows = Array.isArray(body.counts) ? body.counts : [];
+      const waste = Array.isArray(body.waste) ? body.waste : [];
+      const countIds = rows.map((c: any) => String(c?.ingredient_id || ""));
+      if (!rows.length || countIds.some((x: string) => !x)) return fail("Эхлээд тооллогоо дуусгана уу.");
+      if (new Set(countIds).size !== countIds.length) return fail("Нэг бараа хоёр удаа орсон байна.");
+      const allIds = [...new Set([...countIds, ...waste.map((w: any) => String(w?.ingredientId || w?.ingredient_id || ""))])];
+      const { data: own } = await supabaseAdmin.from("ingredients").select("id").eq("client_id", worker.clientId).in("id", allIds);
+      if ((own || []).length !== allIds.length) return fail("Бараа олдсонгүй.", 403);
+      const logDate = pendingCountDate(state.closed, nowIso);
+      const [moved, sales] = await Promise.all([
+        supabaseAdmin.from("inventory_logs").select("ingredient_id").eq("client_id", worker.clientId).in("ingredient_id", allIds).gt("date", logDate).limit(5000),
+        supabaseAdmin.from("sales_logs").select("id").eq("client_id", worker.clientId).gt("date", logDate).limit(1),
+      ]);
+      if (moved.error || sales.error) return fail("Тооллогыг хадгалж чадсангүй. Дахин оролдоно уу.", 500);
+      const movedIds = new Set<string>((moved.data || []).map((r: any) => String(r.ingredient_id || "")));
+      const salesBefore = (sales.data || []).length > 0;
+      const rowDate = (ingredientId: string) => lateCloseRowDate(true, ingredientId, movedIds, logDate, nowIso);
+      const key = (kind: string, ingredientId: string) => rowId(`${worker.clientId}|${state.postponedAt}|${kind}|${ingredientId}`);
+      const out: Record<string, unknown>[] = [];
+      for (const item of rows) {
+        const qty = Number(item.quantity);
+        if (!Number.isFinite(qty) || qty < 0) return fail("Тооллогын тоо буруу байна.");
+        const ingredientId = String(item.ingredient_id);
+        const method = String(item.count_method || "");
+        out.push({ id: key("count", ingredientId), ...buildCountLog({
+          clientId: worker.clientId, ingredientId, quantity: qty, now: rowDate(ingredientId),
+          workerName: worker.workerName, workerId: worker.workerId, shiftId: null, incidentType: "daily_cycle_count",
+          notes: (`Хойшлуулсан тооллого: ${item.name || ""}` + (movedIds.has(ingredientId) ? CHECK_MOVED_NOTE : "") + (salesBefore ? CHECK_SALES_NOTE : "")).slice(0, 500),
+          countMethod: method === "exact" || method === "rough" || method === "bottle" ? method : undefined,
+          countDetail: item.count_detail && typeof item.count_detail === "object" ? item.count_detail : undefined,
+        }) });
+      }
+      for (const [index, item] of waste.entries()) {
+        const type = String(item.type || "");
+        if (!["spoilage", "testing", "staff_meal", "other"].includes(type)) return fail("Хаягдлын төрөл буруу.");
+        const qty = Number(item.qty ?? item.quantity);
+        if (!Number.isFinite(qty) || qty < 0) return fail("Хаягдлын тоо буруу.");
+        if (qty === 0) continue;
+        const ingredientId = String(item.ingredientId || item.ingredient_id);
+        out.push({ id: key(`waste${index}`, ingredientId), client_id: worker.clientId, ingredient_id: ingredientId, quantity: -Math.abs(qty), type, incident_type: "shift_waste", notes: String(item.reason || "Хаягдал").slice(0, 500), worker_name: worker.workerName, created_by: worker.workerId, staff_id: worker.workerId, date: rowDate(ingredientId) });
+      }
+      let inserted = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(out));
+      if (inserted.error && isMissingSchemaError(inserted.error)) inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(out));
+      if (inserted.error?.code === "23505") {
+        // Зэрэг ирсэн хоёр дахь хүсэлт: бүх мөр аль хэдийн хадгалагдсан бол амжилттай, үгүй бол мэдэгдэнэ.
+        const { data: saved } = await supabaseAdmin.from("inventory_logs").select("id").eq("client_id", worker.clientId).in("id", out.map((r) => r.id as string));
+        if ((saved || []).length === out.length) return NextResponse.json({ ok: true, skipped: true });
+        return fail("Тооллого өөр дэлгэцээс хадгалагдсан байна. Жагсаалтаа дахин шалгана уу.", 409);
+      }
+      if (inserted.error) return fail(inserted.error.message, 500);
+      clearAnalyticsCache(worker.clientId);
       return NextResponse.json({ ok: true });
     }
 
