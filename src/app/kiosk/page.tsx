@@ -64,9 +64,12 @@ import Link from "next/link";
 import { EN_TO_MN_DICT, STATIC_DICT } from "../../lib/autoReconcile";
 import { SignedImg } from "../../components/shared/SignedImg";
 import { Z_MSG } from "../../lib/zReport";
+
 import HelpPanel, { MESSENGER_URL, copyErrorText, type HelpItem } from "../../components/HelpPanel";
 import ErrorActions, { looksLikeError } from "../../components/ErrorActions";
 import type { ShiftStatus } from "../../lib/shiftStatus";
+// Ээлж хаасны дараа борлуулалт ороогүй эсвэл орох нь тодорхойгүй үед таблетад харуулах нэг мөр.
+const Z_NOT_ADDED = "Энэ ээлжийн борлуулалт автоматаар ороогүй. Эзэнд хэлнэ үү.";
 
 const KIOSK_HELP: HelpItem[] = [
   { q: "Ээлжийг хэрхэн эхлүүлэх вэ?", a: "Эхний дэлгэц дээр өөрийн нэрээ сонгоод PIN кодоо оруулна. Дараа нь хүсвэл гал тогооны зураг дарж, тэмдэглэл бичээд «Ээлж Албан Ёсоор Эхлүүлэх» товчийг дарна." },
@@ -2430,10 +2433,16 @@ const handleCloseShift = async (skipRead = false) => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "read", imageBase64: zBase64, mimeType: zMime, imagePath: posZUrl }),
-        }).catch(() => undefined);
+        })
+          .then(async (res) => {
+            const j = await res.json().catch(() => null);
+            if (!res.ok || !j?.ok || j.status === "photo_only" || j.status === "blocked") setZResultNote(Z_NOT_ADDED);
+          })
+          .catch(() => setZResultNote(Z_NOT_ADDED));
       }
       setZBgNote(readQueued);
-      setZResultNote(null);
+      // Уншилт эхлээгүй бол (алгассан, зураг хадгалагдаагүй) ажилтанд шууд хэлнэ.
+      setZResultNote(readQueued ? null : Z_NOT_ADDED);
       if (readQueued) {
         const pollShiftId = currentShift?.id;
         void (async () => {
@@ -2446,7 +2455,12 @@ const handleCloseShift = async (skipRead = false) => {
                 body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: pollShiftId, action: "status" }),
               });
               const st = await res.json().catch(() => null);
-              if (!st?.ok || st.status === "pending" || st.status === "none") continue;
+              if (!st?.ok) {
+                setZBgNote(false);
+                setZResultNote(Z_NOT_ADDED);
+                return;
+              }
+              if (st.status === "pending" || st.status === "none") continue;
               setZBgNote(false);
               if (st.status === "duplicate") setZResultNote("Энэ Z тайлан өмнө нь бүртгэгдсэн тул дахин хадгалсангүй.");
               else if (st.status === "review") setZResultNote("Z тайлан хадгалагдаагүй, эзний шалгалтад үлдсэн.");
@@ -2457,6 +2471,9 @@ const handleCloseShift = async (skipRead = false) => {
               // дараагийн оролдлого
             }
           }
+          // 60 секундэд дуусаагүй: борлуулалт орсон эсэх тодорхойгүй.
+          setZBgNote(false);
+          setZResultNote(Z_NOT_ADDED);
         })();
       }
       setStep("shift_closed");
