@@ -62,7 +62,7 @@ export async function buildGapAnswer(clientId: string, period: OverviewPeriod, u
       }
       if (summary.noPriceItems > 0) lines.push(`Нэгжийн үнэ алга, дүнд ороогүй: ${summary.noPriceItems} бараа.`);
     }
-    lines.push(...stretchLines(data?.stretch_gaps, 5));
+    lines.push(...stretchLines(data, 5));
     return lines.join("\n");
   } catch (err) {
     console.error("[gap answer]", err);

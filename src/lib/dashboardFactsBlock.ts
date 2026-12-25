@@ -174,7 +174,7 @@ export function renderOverviewFactsBlock(data: any, label: string): string {
     `Худалдан авалтын үнийн дүнгийн хувь: ${purchasePctLabel(board.summary)}`,
     "Бараа тус бүрийн тоо (самбарын картай ижил):",
     gradeFactLines(data?.grades || []),
-    ...stretchLines(data?.stretch_gaps),
+    ...stretchLines(data),
   ];
   return lines.filter(Boolean).join("\n");
 }

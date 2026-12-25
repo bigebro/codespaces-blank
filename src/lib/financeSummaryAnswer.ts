@@ -59,7 +59,7 @@ export function formatFinanceSummaryAnswer(data: any, label: string): string {
     `- Татвар${taxMode ? ` (${taxMode})` : ""}: ${taxText(fin, mnt(tax.active_tax_amount))}`,
     `- Цэвэр ашиг: ${netProfitText(fin, mnt(fin.net_profit))}`,
     ...profitMissingNotes(fin).map((note) => `- ${note}`),
-    ...stretchLines(data?.stretch_gaps, 5),
+    ...stretchLines(data, 5),
   ].join("\n");
 }
 
