@@ -24,6 +24,7 @@ import {
   transliterate,
   getSimilarity,
 } from "@/lib/autoReconcile";
+import { aliasCrossesSizes, sameDrinkSize } from "@/lib/drinkSize";
 import { useProducts } from "./useProducts";
 import { AutoPilotChange } from "@/types/dashboard";
 const UNIVERSAL_CATEGORIES = [
@@ -333,7 +334,7 @@ export default function ProductsPanel({
         if (
           rName === aliasMap[pClean] ||
           rTrans === pTrans ||
-          getSimilarity(rTrans, pTrans) >= 0.7 ||
+          (getSimilarity(rTrans, pTrans) >= 0.7 && sameDrinkSize(pClean, rName)) ||
           (pClean.includes("салями") && rName.includes("salami"))
         ) {
           matchedCount = rItems.length;
@@ -628,6 +629,10 @@ export default function ProductsPanel({
                         }
 
                         const posName = item.name.trim();
+                        if (aliasCrossesSizes(posName, selectedOldName) || aliasCrossesSizes(selectedOldName, posName)) {
+                          alert(`"${posName}" ба "${selectedOldName}" өөр хэмжээтэй байна. Хэмжээ бүр өөрийн жортой байх ёстой тул нэгтгэсэнгүй. Энэ хэмжээнд тусдаа жор оруулна уу.`);
+                          return;
+                        }
                         const existingProd = productsList.find(
                           (p) =>
                             p.name.toLowerCase().trim() ===
@@ -713,7 +718,8 @@ export default function ProductsPanel({
                         // 5. "СОЛЬЖ НЭГТГЭХ" дарахад системийг сургах (learned_menus-д хадгалах):
                         if (
                           cleanString(posName).toLowerCase() !==
-                          cleanString(selectedOldName).toLowerCase()
+                            cleanString(selectedOldName).toLowerCase() &&
+                          !aliasCrossesSizes(posName, selectedOldName)
                         ) {
                           await supabase.from("learned_menus").upsert(
                             [

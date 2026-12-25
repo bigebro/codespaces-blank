@@ -1,11 +1,79 @@
 // src/features/tasks/TasksTab.tsx
 "use client";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CheckSquare, Activity, Camera } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import StaffPinReset from "./StaffPinReset";
 import ZReportCell from "./ZReportCell";
 import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
+import { daysSinceCountLine, missingHoursNote, ownerCanFillEnd, postponedState } from "@/lib/lateShiftClose";
+
+// Эзэн: дуусах цаг нь тодорхойгүй хаагдсан ээлжид цагийн ажилтны дууссан цагийг оруулна.
+function ShiftEndEntry({ shiftId, onSaved }: { shiftId: string; onSaved: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const { data: session } = await supabase.auth.getSession();
+      const res = await fetch("/api/dashboard/shift-end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + (session.session?.access_token || "") },
+        body: JSON.stringify({ shiftId, end: value }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || out.ok === false) throw new Error(out.message || "Хадгалж чадсангүй.");
+      setOpen(false);
+      await onSaved();
+    } catch (e: any) {
+      setErr(e?.message || "Хадгалж чадсангүй.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="mt-1 text-xs font-bold text-amber-300 underline">
+        Дууссан цаг оруулах
+      </button>
+    );
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      <input type="time" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Дууссан цаг" className="bg-zinc-800 text-zinc-200 rounded-lg px-2 py-1 text-sm border border-zinc-700" />
+      <button type="button" disabled={busy || !value} onClick={save} className="bg-zinc-200 text-zinc-900 rounded-lg px-2 py-1 text-xs font-bold disabled:opacity-50">
+        Хадгалах
+      </button>
+      <button type="button" onClick={() => { setOpen(false); setErr(""); }} className="text-xs text-zinc-400">
+        Болих
+      </button>
+      {err && <span className="text-xs text-red-300">{err}</span>}
+    </div>
+  );
+}
+
+// Тооллого хойшилсон үед л харагдах мөр. Огнооны хүрээнээс үл хамааран өөрөө татна.
+function CountPendingLine({ clientId, refresh }: { clientId: string; refresh: unknown }) {
+  const [line, setLine] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      supabase.from("shifts").select("id, start_time, is_active, closing_checklist").eq("client_id", clientId).eq("is_active", false).order("start_time", { ascending: false }).limit(60),
+      supabase.from("inventory_logs").select("created_at").eq("client_id", clientId).eq("type", "count").not("ingredient_id", "is", null).order("created_at", { ascending: false }).limit(1),
+      supabase.from("ingredients").select("last_counted_at").eq("client_id", clientId).not("last_counted_at", "is", null).order("last_counted_at", { ascending: false }).limit(1),
+    ]).then(([closed, entered, counted]) => {
+      if (cancelled) return;
+      const failed = closed.error || entered.error || counted.error;
+      const pending = !failed && postponedState(closed.data || [], entered.data?.[0]?.created_at || null).pending;
+      setLine(pending ? daysSinceCountLine((counted.data || []).map((r) => r.last_counted_at), new Date().toISOString()) : null);
+    });
+    return () => { cancelled = true; };
+  }, [clientId, refresh]);
+  return line ? <p className="mb-3 text-sm text-zinc-300">{line}</p> : null;
+}
 
 const SHIFT_STEP = 10;
 const LIST_PAGE = 10;
@@ -13,6 +81,7 @@ const LIST_PAGE = 10;
 interface TasksTabProps {
   activeClient: string;
   workersList: any[];
+  payProfiles: any[];
   companyRoles: any[];
   tasks: any[];
   shifts: any[];
@@ -27,6 +96,7 @@ interface TasksTabProps {
 export default function TasksTab({
   activeClient,
   workersList,
+  payProfiles,
   companyRoles,
   tasks,
   shifts,
@@ -583,6 +653,7 @@ export default function TasksTab({
               <Activity className="h-5 w-5" /> Хаагдсан ээлжүүдийн түүх (Shift
               History)
             </h3>
+            <CountPendingLine clientId={activeClient} refresh={shifts} />
             {zReviewCount > 0 && (
               <p className="mb-3 text-sm font-bold text-amber-300">Шалгах Z: {zReviewCount} ээлж</p>
             )}
@@ -641,8 +712,14 @@ export default function TasksTab({
                               <span>
                               {s.end_time
                                 ? new Date(s.end_time).toLocaleString("mn-MN")
-                                : "-"}
+                                : "—"}
                               </span>
+                              {!s.end_time && payProfiles.length > 0 && ownerCanFillEnd(s, payProfiles) && (
+                                <div>
+                                  <p className="text-xs text-amber-300">{missingHoursNote(1)}</p>
+                                  <ShiftEndEntry shiftId={String(s.id)} onSaved={() => fetchDatabaseData(activeClient)} />
+                                </div>
+                              )}
                             </div>
                             <div className="flex justify-between gap-2 md:block font-semibold">
                               <span className="md:hidden text-xs text-zinc-500 font-bold">Даалгаврын гүйцэтгэл</span>
