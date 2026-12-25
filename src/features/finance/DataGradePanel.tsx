@@ -9,7 +9,12 @@ import { itemPurchaseLine, itemReasonsLine } from "@/lib/dashboardFactsBlock";
 import StretchGaps from "./StretchGaps";
 import ErrorActions from "../../components/ErrorActions";
 import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
-import { ownerNextSteps, STEPS_FAILED_TEXT, STEPS_LOADING_TEXT, type LoadState, type OwnerStep } from "@/lib/ownerSteps";
+import ReportCatchup, { CatchupAnswerList } from "./ReportCatchup";
+import { getPostponed, savePostponed } from "./catchupReturn";
+import { missingRecipeList, profitLockState } from "@/lib/profitLock";
+import { planCatchup, type CatchupAnswers, type CatchupData } from "@/lib/reportCatchup";
+import { readCatchupData } from "@/lib/reportCatchupLoad";
+import { countStillPossible, ownerNextSteps, STEPS_FAILED_TEXT, STEPS_LOADING_TEXT, type LoadState, type OwnerStep } from "@/lib/ownerSteps";
 import { readOwnerShifts, readOwnerZ, type OwnerShiftRow, type ZReviewRow } from "@/lib/ownerStepsLoad";
 import type { ZMissingItem } from "@/lib/zSalesMissing";
 
@@ -87,6 +92,7 @@ export default function DataGradePanel({
   loading: analyticsLoading = false,
   onOpenStep,
   onReportFold,
+  onCatchupGo,
 }: {
   liveAnalytics: any;
   onChanged: () => Promise<void> | void;
@@ -98,6 +104,8 @@ export default function DataGradePanel({
   onOpenStep?: (target: "tasks" | "import" | "inventory" | "recipes") => void;
   /** Борлуулалт, өртөг дутуу үед true: бүтэн тайланг хураана. */
   onReportFold?: (fold: boolean) => void;
+  /** «Тайлангаа гүйцээх»: өөр таб руу тухайн өдөртэй нь очно. */
+  onCatchupGo?: (tab: "import" | "tasks" | "inventory" | "settings", from?: string, to?: string) => void;
 }) {
   const isActions = variant === "actions";
   const [shiftRows, setShiftRows] = useState<OwnerShiftRow[] | null>(null);
@@ -134,6 +142,58 @@ export default function DataGradePanel({
   useEffect(() => {
     void loadStepsData();
   }, [loadStepsData, liveAnalytics, reloadNonce]);
+  // Салбар, хугацаа солигдоход өмнөх хугацааны өдрүүдийг шинэ хугацаанд бүү ашигла.
+  const [catchupLoad, setCatchupLoad] = useState<{ key: string; data: CatchupData | null }>({ key: "", data: null });
+  const [, setPostponeTick] = useState(0);
+  const catchupStart = String(startDate || liveAnalytics?.period_start || "").slice(0, 10);
+  const catchupEnd = String(endDate || liveAnalytics?.period_end || "").slice(0, 10);
+  const catchupKey = `${clientId}|${catchupStart}|${catchupEnd}`;
+  const catchupData = catchupLoad.key === catchupKey ? catchupLoad.data : null;
+  const catchupState: LoadState = catchupLoad.key !== catchupKey ? "loading" : catchupLoad.data ? "ready" : "failed";
+  useEffect(() => {
+    if (!isActions || !clientId || !catchupStart || !catchupEnd) return;
+    let alive = true;
+    readCatchupData(clientId, catchupStart, catchupEnd).then(
+      (d) => {
+        if (alive) setCatchupLoad({ key: catchupKey, data: d });
+      },
+      () => {
+        if (alive) setCatchupLoad({ key: catchupKey, data: null });
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [isActions, clientId, catchupStart, catchupEnd, catchupKey, liveAnalytics, reloadNonce]);
+  const saveAnswers = (answers: CatchupAnswers) =>
+    setCatchupLoad((prev) => (prev.key === catchupKey && prev.data ? { key: prev.key, data: { ...prev.data, answers } } : prev));
+  const postpone = (keys: Set<string>) => {
+    savePostponed(catchupKey, keys);
+    setPostponeTick((n) => n + 1);
+  };
+  const catchupToday = ubDay(new Date());
+  const catchupCountDue = (Array.isArray(liveAnalytics?.fix_list) ? liveAnalytics.fix_list : []).some((row: any) =>
+    countStillPossible(row, catchupEnd, catchupToday),
+  );
+  // Энэ хугацаанд зарагдсан (хэрэглэсэн) барааны дутуу үнэ л алхам болно.
+  const priceRows: Grade[] = (Array.isArray(liveAnalytics?.fix_list) ? liveAnalytics.fix_list : []).filter(
+    (row: Grade) => row?.action === "price" && row.fixable !== false && Number(row.theoretical_qty || 0) > 0,
+  );
+  const catchupPlan = isActions
+    ? planCatchup({
+        data: catchupData,
+        dataState: clientId ? catchupState : "failed",
+        zItems: zData?.items ?? null,
+        zReviews: zData?.reviews ?? null,
+        zState: clientId ? zState : "failed",
+        startDay: catchupStart,
+        endDay: catchupEnd,
+        today: catchupToday,
+        recipeMissing: Boolean(liveAnalytics?.financial_ladder?.has_unmapped_recipes),
+        priceMissing: priceRows.length,
+        countDue: catchupCountDue,
+      }, getPostponed(catchupKey))
+    : null;
   const board = dashboardTrust(liveAnalytics);
   const trust = board.summary;
   const gap = Number(liveAnalytics?.verified_gap ?? liveAnalytics?.financial_ladder?.verified_gap ?? 0);
@@ -269,6 +329,13 @@ export default function DataGradePanel({
         zState: clientId ? zState : "failed",
         startDay: String(startDate || liveAnalytics?.period_start || "").slice(0, 10),
         endDay: String(endDate || liveAnalytics?.period_end || "").slice(0, 10),
+        catchup: catchupPlan
+          ? {
+              state: catchupPlan.status === "failed" ? "failed" : catchupPlan.status === "loading" ? "loading" : "ready",
+              salesBlocking: catchupPlan.salesBlocking || catchupPlan.costBlocking,
+              show: catchupPlan.status === "flow",
+            }
+          : undefined,
       })
     : null;
   const foldReport = stepsResult?.status === "steps" && stepsResult.blocking;
@@ -405,8 +472,39 @@ export default function DataGradePanel({
   );
 
   if (variant === "actions" && stepsResult) {
+    // «Тайлангаа гүйцээх» гарвал «Эхлээд хийх 3 ажил»-ын оронд гарна (хоёулаа биш).
+    if (catchupPlan?.status === "flow" && catchupData) {
+      const priceRow = priceRows[0];
+      return (
+        <ReportCatchup
+          clientId={clientId}
+          plan={catchupPlan}
+          answers={catchupData.answers}
+          startDay={catchupStart}
+          endDay={catchupEnd}
+          recipeNames={missingRecipeList(profitLockState(liveAnalytics?.financial_ladder || {}))}
+          priceStep={priceRow ? { name: priceRow.name, button: actionButton(priceRow) } : null}
+          salesText={stepsResult.salesText}
+          profitText={stepsResult.profitText}
+          onGoTab={(tab, from, to) => onCatchupGo?.(tab, from, to)}
+          onAnswers={saveAnswers}
+          onReload={() => {
+            setReloadNonce((n) => n + 1);
+            void onChanged();
+          }}
+          onLater={(key) => postpone(new Set([...getPostponed(catchupKey), key]))}
+          onResume={() => postpone(new Set())}
+        >
+          {error && <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
+          {dialogs}
+        </ReportCatchup>
+      );
+    }
+    const answerList = catchupData ? (
+      <CatchupAnswerList answers={catchupData.answers} startDay={catchupStart} endDay={catchupEnd} onAnswers={saveAnswers} />
+    ) : null;
     // Юу ч үлдээгүй бол алхмууд алга болж, бүтэн тайлан өөрөө нээлттэй.
-    if (stepsResult.status === "complete") return null;
+    if (stepsResult.status === "complete") return answerList;
     const stepButton = (step: OwnerStep) => {
       if (step.row && (step.kind === "price" || step.kind === "duplicate" || step.kind === "date")) return actionButton(step.row);
       return (
@@ -467,6 +565,7 @@ export default function DataGradePanel({
         {error && <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
         {notice && <p className="text-sm text-emerald-300">{notice}</p>}
         {dialogs}
+        {answerList}
       </section>
     );
   }

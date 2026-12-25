@@ -13,6 +13,8 @@ export async function GET(request: Request) {
     .from("agent_alerts")
     .select("id, kind, title, body, payload, evidence, status, created_at")
     .eq("client_id", session.clientId)
+    // «Тайлангаа гүйцээх»-ийн хариултууд мэдэгдэл биш: жагсаалтад гарахгүй, 40-ийн хязгаарыг эзлэхгүй.
+    .not("kind", "in", "(report_catchup_day,report_catchup_purchase)")
     .order("created_at", { ascending: false })
     .limit(40);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

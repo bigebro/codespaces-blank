@@ -34,6 +34,11 @@ export type OwnerStepsInput = {
   startDay: string;
   endDay: string;
   today?: string;
+  /**
+   * «Тайлангаа гүйцээх»: шийдээгүй хоосон өдөр, борлуулалтгүй ажилласан өдөр.
+   * Өгөөгүй бол хуучин зан төлөв. Ачаалж чадаагүй бол «дууссан» гэж харуулахгүй.
+   */
+  catchup?: { state: LoadState; salesBlocking: boolean; show: boolean };
 };
 
 export type OwnerStepsResult = {
@@ -167,13 +172,16 @@ export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
     });
   }
 
-  const failed = input.analyticsState === "failed" || input.shiftsState === "failed" || input.zState === "failed";
-  const loading = input.analyticsState === "loading" || input.shiftsState === "loading" || input.zState === "loading";
+  const cu = input.catchup;
+  const failed = input.analyticsState === "failed" || input.shiftsState === "failed" || input.zState === "failed" || cu?.state === "failed";
+  const loading = !failed && (input.analyticsState === "loading" || input.shiftsState === "loading" || input.zState === "loading" || cu?.state === "loading");
   const steps = all.slice(0, OWNER_STEPS_CAP);
   // Ашиг: ачаалагдаагүй эсвэл борлуулалт, өртөг дутуу бол «—». Бусад үед одоо байгаа ашгийн түгжээгээр.
-  const blocking = lock.costMissing || all.some((step) => BLOCKING_KINDS.has(step.kind));
+  const blocking = lock.costMissing || all.some((step) => BLOCKING_KINDS.has(step.kind)) || Boolean(cu?.salesBlocking);
   const incomplete = failed || loading || blocking || !fin;
   const profitText = incomplete ? "—" : money(fin.net_profit);
-  const status: OwnerStepsResult["status"] = failed ? "failed" : loading ? "loading" : all.length > 0 ? "steps" : "complete";
+  // Хоосон өдөр урсгалд харагдана: жагсаалт хоосон ч «дууссан» биш.
+  const anyLeft = all.length > 0 || Boolean(cu?.show);
+  const status: OwnerStepsResult["status"] = failed ? "failed" : loading ? "loading" : anyLeft ? "steps" : "complete";
   return { status, steps: status === "steps" ? steps : [], total: all.length, salesText, profitText, blocking };
 }
