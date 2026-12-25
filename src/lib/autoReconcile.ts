@@ -1,3 +1,4 @@
+import { aliasCrossesSizes, sameDrinkSize } from "./drinkSize";
 // src/lib/autoReconcile.ts
 
 // =========================================================================
@@ -472,6 +473,10 @@ export function calculateMatchScore(posName: string, candidateName: string): num
     const posClean = sanitizeName(posName);
   const candClean = sanitizeName(candidateName);
 
+  // Яг ижил нэр хэмжээний дүрмээс үл хамааран үргэлж таарна.
+  if (posClean === candClean && posClean !== "") return 1.0;
+  if (!sameDrinkSize(posName, candidateName)) return 0;
+
   // Яг ижил нэр
   if (posClean === candClean) return 1.0;
   if (transliterate(posClean) === transliterate(candClean)) return 0.99;
@@ -502,7 +507,8 @@ export function calculateMatchScore(posName: string, candidateName: string): num
       intersection++;
     } else {
       for (const ct of candTokens) {
-        if (ct.includes(t) || t.includes(ct)) {
+        // Ганц үсэгтэй токен ("c") бараг бүх нэрэнд таардаг тул хэсэгчилсэн тааралтад тооцохгүй.
+        if (Math.min(ct.length, t.length) >= 2 && (ct.includes(t) || t.includes(ct))) {
           intersection += 0.7;
           break;
         }
@@ -881,7 +887,7 @@ export function evaluateSaleItem(
   const posModifier = getVariantModifier(cleanPos);
 
   // 0. ХЭРЭВ ЭЗЭН ӨМНӨ НЬ СОЛЬЖ НЭГТГЭСЭН БОЛ: (Auto-Link)
-  const learnedMatch = learnedMenus.find(lm => sanitizeName(lm.pos_name) === cleanPos);
+  const learnedMatch = learnedMenus.find(lm => sanitizeName(lm.pos_name) === cleanPos && !aliasCrossesSizes(rawPosName, String(lm.official_product_name || "")));
   if (learnedMatch) {
     const exactProd = productsList.find(p => sanitizeName(p.name) === sanitizeName(learnedMatch.official_product_name));
     if (exactProd) {
@@ -918,7 +924,7 @@ export function evaluateSaleItem(
   }
 
   // Б. aliasMap санах ойд заасан эсэх
-  const directAlias = aliasMap[cleanPos];
+  const directAlias = aliasCrossesSizes(rawPosName, aliasMap[cleanPos] || "") ? undefined : aliasMap[cleanPos];
   if (directAlias) {
     const prod = productsList.find(p => sanitizeName(p.name) === sanitizeName(directAlias));
     if (prod) {

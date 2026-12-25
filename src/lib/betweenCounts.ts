@@ -1,4 +1,5 @@
 import { calculateMatchScore } from "./autoReconcile";
+import { findRecipeNameMatch } from "./drinkSize";
 import { addWasteLog, emptyWasteBuckets, wasteLoggedTotal, type WasteBuckets } from "./shiftCycle";
 
 /**
@@ -123,7 +124,8 @@ function clean(value: string) {
 }
 
 /**
- * Борлуулалтыг жороор орцын зарцуулалт болгоно. Яг ижил нэр эхэлж, үгүй бол 0.8-аас дээш таарсан жор.
+ * Борлуулалтыг жороор орцын зарцуулалт болгоно. Яг ижил нэр эхэлж, үгүй бол 0.8-аас дээш таарсан жор
+ * (өөр хэмжээтэй нэр рүү таарахгүй). Өөрийн жортой бараа бусад жороос дутуу орцоо зээлэхгүй.
  * Барааны нэр бүрийг нэг удаа л тааруулна (олон мөртэй үед хурдан).
  */
 export function recipeUsageEvents(
@@ -138,7 +140,6 @@ export function recipeUsageEvents(
     list.push({ product_name: String(recipe.product_name), ingredient_id: recipe.ingredient_id, amount: Number(recipe.amount) || 0 });
     byProduct.set(key, list);
   }
-  const ingredientIds = [...new Set((recipes || []).map((r) => r?.ingredient_id).filter((id): id is string => Boolean(id)))];
   const cache = new Map<string, Map<string, number>>();
 
   function amountsFor(productName: string) {
@@ -147,20 +148,10 @@ export function recipeUsageEvents(
     if (hit) return hit;
     const result = new Map<string, number>();
     const exact = byProduct.get(key) || [];
-    for (const recipe of exact) if (!result.has(recipe.ingredient_id)) result.set(recipe.ingredient_id, recipe.amount);
-    const missing = ingredientIds.filter((id) => !result.has(id));
-    if (missing.length) {
-      const best = new Map<string, { score: number; amount: number }>();
-      for (const list of byProduct.values()) {
-        for (const recipe of list) {
-          if (result.has(recipe.ingredient_id)) continue;
-          const score = calculateMatchScore(String(productName || ""), recipe.product_name);
-          const current = best.get(recipe.ingredient_id);
-          if (score >= 0.8 && (!current || score > current.score)) best.set(recipe.ingredient_id, { score, amount: recipe.amount });
-        }
-      }
-      for (const [id, row] of best) result.set(id, row.amount);
-    }
+    // Өөрийн жортой (эсвэл яг ижил нэрээр таарсан) бараа бусад жороос орц зээлэхгүй.
+    const ownName = exact.length ? key : findRecipeNameMatch(String(productName || ""), byProduct.keys(), calculateMatchScore);
+    const own = ownName === undefined ? [] : byProduct.get(ownName) || [];
+    for (const recipe of own) if (!result.has(recipe.ingredient_id)) result.set(recipe.ingredient_id, recipe.amount);
     cache.set(key, result);
     return result;
   }
