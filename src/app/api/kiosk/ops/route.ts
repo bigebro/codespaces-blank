@@ -12,6 +12,13 @@ import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields 
 import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
 import { ubDay } from "@/lib/ubDate";
 
+function closeRowId(shiftId: string, index: number) {
+  const hex = createHash("sha256").update(`close:${shiftId}:${index}`).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 
 // Цагийн асуултын нөхцөл: closeInfo болон close хоёуланд сервер өөрөө шалгана.
 async function serverHoursAsk(
@@ -152,7 +159,18 @@ export async function POST(request: Request) {
       .limit(1)
       .maybeSingle()
   : { data: null };
-    const shiftId = openShiftRow?.id || null;
+    let shiftId = openShiftRow?.id || null;
+    if (action === "logs.insert" && typeof body.shift_id === "string" && body.shift_id) {
+      // Товч дарах үед авсан ээлж: дараалалд хүлээсэн бичлэг өөр ээлжид орохгүй.
+      const { data: captured } = await supabaseAdmin
+        .from("shifts")
+        .select("id, character_role")
+        .eq("id", body.shift_id)
+        .eq("client_id", worker.clientId)
+        .maybeSingle();
+      if (!captured || String(captured.character_role || "") !== worker.workerName) return fail("Ээлж олдсонгүй. Дахин нэвтэрнэ үү.", 409);
+      shiftId = captured.id;
+    }
 
     if (action === "logs.insert") {
       const rows = Array.isArray(body.logs) ? body.logs : [];
@@ -172,6 +190,23 @@ export async function POST(request: Request) {
           existingOpening: (existingOpening || []).length > 0,
         });
         if (!decision.write) return NextResponse.json({ ok: true, ids: decision.ids });
+      }
+      // Дахин оролдлого давхар хадгалахгүй: клиент өөрөө үүсгэсэн id.
+      const clientIds = rows.map((row: { id?: unknown }) => (typeof row.id === "string" ? row.id : ""));
+      if (clientIds.some(Boolean)) {
+        if (!clientIds.every((id: string) => UUID_RE.test(id))) return fail("Бүртгэлийн дугаар буруу байна.");
+        const { data: existingIds, error: existingIdsError } = await supabaseAdmin
+          .from("inventory_logs")
+          .select("id, client_id")
+          .in("id", clientIds);
+        if (existingIdsError) return fail(existingIdsError.message, 500);
+        if ((existingIds || []).some((r: { client_id: string }) => r.client_id !== worker.clientId)) {
+          return fail("Энэ бүртгэлийн дугаар өөр кафед хамаарна.", 409, { code: "foreign_id" });
+        }
+        if ((existingIds || []).length === clientIds.length) {
+          return NextResponse.json({ ok: true, ids: clientIds, already: true });
+        }
+        if ((existingIds || []).length > 0) return fail("Зарим мөр аль хэдийн хадгалагдсан байна. Жагсаалтаа шалгана уу.", 409);
       }
       const prepared: Record<string, any>[] = [];
       for (const row of rows) {
@@ -231,6 +266,7 @@ export async function POST(request: Request) {
           }
         }
         prepared.push({
+          ...(typeof row.id === "string" && row.id ? { id: row.id } : {}),
           client_id: worker.clientId,
           ingredient_id: ingredientId,
           non_food_item: ingredientId ? null : row.non_food_item || null,
@@ -260,6 +296,12 @@ export async function POST(request: Request) {
       let inserted = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(prepared)).select("id");
       if (inserted.error && isMissingSchemaError(inserted.error)) {
         inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(prepared)).select("id");
+      }
+      if (inserted.error?.code === "23505" && clientIds.some(Boolean)) {
+        // Зэрэг ирсэн давтан хүсэлт: бүгд энэ кафед хадгалагдсан бол амжилттай.
+        const { data: saved } = await supabaseAdmin.from("inventory_logs").select("id").eq("client_id", worker.clientId).in("id", clientIds);
+        if ((saved || []).length === clientIds.length) return NextResponse.json({ ok: true, ids: clientIds, already: true });
+        return fail("Энэ бүртгэлийн дугаар өөр кафед хамаарна.", 409, { code: "foreign_id" });
       }
       const { data, error } = inserted;
       if (error) return fail(error.message, 500);
@@ -376,7 +418,17 @@ export async function POST(request: Request) {
         if (ids.some((x: string) => !ownIds.has(x))) return fail("Бараа олдсонгүй.", 403);
       }
       const { data: openShift } = await supabaseAdmin.from("shifts").select("id, start_time, character_role").eq("id", id).eq("client_id", worker.clientId).eq("is_active", true).maybeSingle();
-      if (!openShift) return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
+      if (!openShift) {
+        // Давтан хүсэлт: энэ ээлж аль хэдийн хаагдсан бол дахин юу ч бичихгүй, амжилттай гэж хариулна.
+        const { data: closedShift } = await supabaseAdmin.from("shifts").select("id, is_active").eq("id", id).eq("client_id", worker.clientId).maybeSingle();
+        if (closedShift && closedShift.is_active === false) {
+          // Энэ хүсэлтийн мөр хадгалагдсан эсэхийг шалгана: өөр газраас хаагдсан бол тооллого, касс ороогүй гэж үнэнээр хэлнэ.
+          const { data: ownRow } = await supabaseAdmin.from("inventory_logs").select("id").eq("client_id", worker.clientId).eq("id", closeRowId(id, 0)).maybeSingle();
+          if (ownRow) return NextResponse.json({ ok: true, already: true });
+          return fail("Энэ ээлж өмнө нь хаагдсан байна. Одоо оруулсан тооллого, касс хадгалагдаагүй.", 409, { code: "closed_elsewhere" });
+        }
+        return fail("Ээлж аль хэдийн хаагдсан эсвэл олдсонгүй.", 409);
+      }
       // Өмнөх бизнесийн өдрийн ээлжийг маргааш нь хаавал тооллого, хаягдал, зөрүү, касс тухайн өдрийн төгсгөлд бичигдэнэ.
       const logDate = closeLogDate(openShift.start_time, nowIso);
       // Цагийн ажилтан дууссан цагаа оруулсан бол ээлжийн дуусах цаг нь тэр.
@@ -500,12 +552,27 @@ export async function POST(request: Request) {
           date: logDate,
         });
       }
+      // Мөр бүрийн id ээлжээс тогтмол үүснэ: хаалт дундаасаа тасарч дахин илгээгдвэл мөр давхардахгүй.
+      logs.forEach((row, index) => {
+        row.id = closeRowId(id, index);
+      });
       if (logs.length) {
         let inserted = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(logs));
         if (inserted.error && isMissingSchemaError(inserted.error)) {
           inserted = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(logs));
         }
-        if (inserted.error) return fail(inserted.error.message, 500);
+        if (inserted.error?.code === "23505") {
+          const rowIds = logs.map((row) => row.id as string);
+          const { data: saved } = await supabaseAdmin.from("inventory_logs").select("id").eq("client_id", worker.clientId).in("id", rowIds);
+          const have = new Set((saved || []).map((r: { id: string }) => r.id));
+          const missing = logs.filter((row) => !have.has(row.id as string));
+          if (missing.length === logs.length) return fail("Хаалтын бүртгэлийн дугаар давхцаж байна.", 409);
+          if (missing.length) {
+            let again = await supabaseAdmin.from("inventory_logs").insert(withDefaultCountDetail(missing));
+            if (again.error && isMissingSchemaError(again.error)) again = await supabaseAdmin.from("inventory_logs").insert(withoutCountMethodFields(missing));
+            if (again.error) return fail(again.error.message, 500);
+          }
+        } else if (inserted.error) return fail(inserted.error.message, 500);
       }
       const { error: shiftError } = await supabaseAdmin
         .from("shifts")

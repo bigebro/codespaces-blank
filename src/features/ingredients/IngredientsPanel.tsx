@@ -118,13 +118,17 @@ export default function IngredientsPanel({
       prev.map((i) => (i.id === ing.id ? updatedObj : i)),
     );
     setEditingIngId(null);
-    await saveIngredientRow({
+    const { error: saveError } = await saveIngredientRow({
       name: updatedObj.name,
       unit: updatedObj.unit,
       unit_price: updatedObj.unit_price,
       par_level: updatedObj.par_level,
       allow_rough_count: updatedObj.allow_rough_count,
     }, ing.id);
+    if (saveError) {
+      setIngredients((prev: any[]) => prev.map((i) => (i.id === ing.id ? ing : i)));
+      alert(`Хадгалагдсангүй: ${saveError.message || "Дахин оролдоно уу."}`);
+    }
     fetchIngredients();
   };
 
@@ -755,19 +759,19 @@ export default function IngredientsPanel({
                       ? null
                       : Number(editingIngredient.density_g_per_ml),
                 };
-                let { error } = await supabase.from("ingredients").update(withBottle).eq("id", editingIngredient.id);
+                const edited = editingIngredient;
+                const previous = ingredients.find((i) => i.id === edited.id);
+                setIngredients((prev) => prev.map((i) => (i.id === edited.id ? edited : i)));
+                setEditingIngredient(null);
+                let { error } = await supabase.from("ingredients").update(withBottle).eq("id", edited.id);
                 if (error && /does not exist|schema cache|could not find the/i.test(error.message || "")) {
-                  ({ error } = await supabase.from("ingredients").update(base).eq("id", editingIngredient.id));
+                  ({ error } = await supabase.from("ingredients").update(base).eq("id", edited.id));
                 }
 
-                if (error) alert(error.message);
-                else {
-                  setIngredients((prev) =>
-                    prev.map((i) =>
-                      i.id === editingIngredient.id ? editingIngredient : i,
-                    ),
-                  );
-                  setEditingIngredient(null);
+                if (error) {
+                  if (previous) setIngredients((prev) => prev.map((i) => (i.id === edited.id ? previous : i)));
+                  alert(`Хадгалагдсангүй: ${error.message}`);
+                } else {
                   fetchIngredients();
                 }
               }}

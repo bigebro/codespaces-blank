@@ -6,11 +6,14 @@ export function kioskTokens() {
   };
 }
 
-export async function kioskOps(action: string, payload: Record<string, unknown> = {}) {
+export type KioskTokens = { deviceToken: string; workerToken: string };
+
+/** tokens: товч дарах үед авсан ажилтны токен (дараа ажилтан солигдсон ч тэр хэвээр). */
+export async function kioskOps(action: string, payload: Record<string, unknown> = {}, tokens?: KioskTokens) {
   const res = await fetch("/api/kiosk/ops", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...kioskTokens(), action, ...payload }),
+    body: JSON.stringify({ ...(tokens || kioskTokens()), action, ...payload }),
   });
   const data = await res.json().catch(() => ({}));
   if (res.ok && data.ok !== false && (action === "logs.insert" || action === "logs.delete") && typeof window !== "undefined") {
