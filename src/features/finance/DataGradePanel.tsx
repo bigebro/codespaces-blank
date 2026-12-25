@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { ubDay } from "@/lib/ubDate";
 import { COMPLETE_PERIOD, INCOMPLETE_PERIOD, STATUS_LABEL, SURPLUS_NOTE, topFixActions, unlockLine, dashboardTrust, trustConfirmedLine } from "@/lib/honestDashboard";
@@ -9,6 +9,9 @@ import { itemPurchaseLine, itemReasonsLine } from "@/lib/dashboardFactsBlock";
 import StretchGaps from "./StretchGaps";
 import ErrorActions from "../../components/ErrorActions";
 import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
+import { ownerNextSteps, STEPS_FAILED_TEXT, STEPS_LOADING_TEXT, type LoadState, type OwnerStep } from "@/lib/ownerSteps";
+import { readOwnerShifts, readOwnerZ, type OwnerShiftRow, type ZReviewRow } from "@/lib/ownerStepsLoad";
+import type { ZMissingItem } from "@/lib/zSalesMissing";
 
 const GRADE_CAP = 8;
 
@@ -78,11 +81,59 @@ export default function DataGradePanel({
   liveAnalytics,
   onChanged,
   variant = "full",
+  clientId = "",
+  startDate = "",
+  endDate = "",
+  loading: analyticsLoading = false,
+  onOpenStep,
+  onReportFold,
 }: {
   liveAnalytics: any;
   onChanged: () => Promise<void> | void;
   variant?: "full" | "actions";
+  clientId?: string;
+  startDate?: string;
+  endDate?: string;
+  loading?: boolean;
+  onOpenStep?: (target: "tasks" | "import" | "inventory" | "recipes") => void;
+  /** Борлуулалт, өртөг дутуу үед true: бүтэн тайланг хураана. */
+  onReportFold?: (fold: boolean) => void;
 }) {
+  const isActions = variant === "actions";
+  const [shiftRows, setShiftRows] = useState<OwnerShiftRow[] | null>(null);
+  const [shiftsState, setShiftsState] = useState<LoadState>("loading");
+  const [zData, setZData] = useState<{ items: ZMissingItem[]; reviews: ZReviewRow[] } | null>(null);
+  const [zState, setZState] = useState<LoadState>("loading");
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const loadStepsData = useCallback(async () => {
+    if (!isActions || !clientId) return;
+    // Дахин ачаалахад өмнөх алхмууд дэлгэцээс алга болж анивчихгүй.
+    setShiftsState((s) => (s === "ready" ? s : "loading"));
+    setZState((s) => (s === "ready" ? s : "loading"));
+    await Promise.all([
+      readOwnerShifts(clientId).then(
+        (rows) => {
+          setShiftRows(rows);
+          setShiftsState("ready");
+        },
+        () => setShiftsState("failed"),
+      ),
+      readOwnerZ(clientId).then(
+        (data) => {
+          setZData(data);
+          setZState("ready");
+        },
+        () => setZState("failed"),
+      ),
+    ]);
+  }, [isActions, clientId]);
+  useEffect(() => {
+    setShiftsState("loading");
+    setZState("loading");
+  }, [clientId]);
+  useEffect(() => {
+    void loadStepsData();
+  }, [loadStepsData, liveAnalytics, reloadNonce]);
   const board = dashboardTrust(liveAnalytics);
   const trust = board.summary;
   const gap = Number(liveAnalytics?.verified_gap ?? liveAnalytics?.financial_ladder?.verified_gap ?? 0);
@@ -205,6 +256,25 @@ export default function DataGradePanel({
     .map((x) => x.row);
   const gradePager = usePagination(gradeFiltered, GRADE_CAP, gradeQ);
   const gradeVisible = gradePager.pageItems;
+
+  const analyticsState: LoadState = liveAnalytics ? "ready" : analyticsLoading ? "loading" : "failed";
+  const stepsResult = isActions
+    ? ownerNextSteps({
+        analytics: liveAnalytics,
+        analyticsState,
+        shifts: shiftRows,
+        shiftsState: clientId ? shiftsState : "failed",
+        zItems: zData?.items ?? null,
+        zReviews: zData?.reviews ?? null,
+        zState: clientId ? zState : "failed",
+        startDay: String(startDate || liveAnalytics?.period_start || "").slice(0, 10),
+        endDay: String(endDate || liveAnalytics?.period_end || "").slice(0, 10),
+      })
+    : null;
+  const foldReport = stepsResult?.status === "steps" && stepsResult.blocking;
+  useEffect(() => {
+    if (isActions) onReportFold?.(foldReport);
+  }, [isActions, foldReport, onReportFold]);
 
   if (!trust && variant === "full") return null;
 
@@ -334,27 +404,65 @@ export default function DataGradePanel({
     </>
   );
 
-  if (variant === "actions") {
+  if (variant === "actions" && stepsResult) {
+    // Юу ч үлдээгүй бол алхмууд алга болж, бүтэн тайлан өөрөө нээлттэй.
+    if (stepsResult.status === "complete") return null;
+    const stepButton = (step: OwnerStep) => {
+      if (step.row && (step.kind === "price" || step.kind === "duplicate" || step.kind === "date")) return actionButton(step.row);
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            if (step.target === "tasks" || step.target === "import" || step.target === "inventory" || step.target === "recipes") onOpenStep?.(step.target);
+          }}
+          className="shrink-0 bg-white text-zinc-950 font-bold text-xs px-3 py-2 rounded-xl"
+        >
+          {step.button}
+        </button>
+      );
+    };
     return (
       <section className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
-        <h3 className="text-base font-black text-white">Эхлээд хийх 3 ажил</h3>
-        {topRows.length === 0 ? (
-          <p className="text-sm text-zinc-300">{trust.total > 0 && trust.verified === trust.total ? COMPLETE_PERIOD : INCOMPLETE_PERIOD}</p>
-        ) : (
-          topRows.map((row) => (
-            <div key={row.ingredient_id} className="flex flex-col sm:flex-row sm:items-center gap-3 bg-zinc-950 border border-zinc-800 rounded-xl p-3">
-              <div className="flex-1 min-w-0">
-                <p className="font-bold text-zinc-100">{row.name}</p>
-                <p className="text-xs text-zinc-400 mt-1">
-                  {Number(row.purchase_value) > 0
-                    ? unlockLine(row.purchase_value, row.theo_money)
-                    : gradeGuide(row).facts[0]}
-                </p>
-                <p className="text-xs text-zinc-300 mt-1">{gradeGuide(row).steps[0]}</p>
-              </div>
-              {actionButton(row)}
+        <div className="grid grid-cols-2 gap-3 text-sm">
+            <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800">
+              <p className="text-zinc-400">Борлуулалт</p>
+              <p className="text-lg font-black text-white font-mono">{stepsResult.salesText}</p>
             </div>
-          ))
+            <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800">
+              <p className="text-zinc-400">Ашиг</p>
+              <p className="text-lg font-black text-white font-mono">{stepsResult.profitText}</p>
+              {stepsResult.status === "steps" && stepsResult.blocking && <p className="text-xs text-zinc-400 mt-1">Доорх ажил дуусмагц гарна.</p>}
+            </div>
+        </div>
+        <h3 className="text-base font-black text-white">Эхлээд хийх 3 ажил</h3>
+        {stepsResult.status === "loading" && <p className="text-sm text-zinc-300">{STEPS_LOADING_TEXT}</p>}
+        {stepsResult.status === "failed" && (
+          <div className="text-rose-300 space-y-2">
+            <p className="text-sm">{STEPS_FAILED_TEXT}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setReloadNonce((n) => n + 1);
+                if (!liveAnalytics) void onChanged();
+              }}
+              className="text-xs font-bold px-3 py-2 rounded-xl border border-zinc-700 text-zinc-200"
+            >
+              Дахин оролдох
+            </button>
+          </div>
+        )}
+        {stepsResult.status === "steps" &&
+          stepsResult.steps.map((step) => (
+            <div key={step.key} className="flex flex-col sm:flex-row sm:items-center gap-3 bg-zinc-950 border border-zinc-800 rounded-xl p-3">
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-zinc-100">{step.title}</p>
+                {step.detail && <p className="text-xs text-zinc-400 mt-1">{step.detail}</p>}
+              </div>
+              {stepButton(step)}
+            </div>
+          ))}
+        {stepsResult.status === "steps" && stepsResult.total > stepsResult.steps.length && (
+          <p className="text-xs text-zinc-400">Бусад {stepsResult.total - stepsResult.steps.length} ажил эдгээрийн дараа гарна.</p>
         )}
         {error && <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div>}
         {notice && <p className="text-sm text-emerald-300">{notice}</p>}

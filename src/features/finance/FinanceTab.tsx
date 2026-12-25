@@ -150,6 +150,17 @@ export default function FinanceTab({
   const [teamVisited, setTeamVisited] = useState(false);
   if (financeView === "team" && !teamVisited) setTeamVisited(true);
   const [showSummary, setShowSummary] = useState(false);
+  const [reportFolded, setReportFolded] = useState(false);
+  const [fullReportOpen, setFullReportOpen] = useState(false);
+  const openOwnerStep = (target: "tasks" | "import" | "inventory" | "recipes") => {
+    if (target === "recipes") {
+      setCatalogTab("recipes");
+      setActiveTab("settings");
+      return;
+    }
+    setActiveTab(target);
+    if (target === "tasks" || target === "inventory") void fetchDatabaseData(activeClient, startDate, endDate, false, "tasks");
+  };
   const [spikeSearch, setSpikeSearch] = useState("");
   const [isSpikesExpanded, setIsSpikesExpanded] = useState(false);
   const [marginSearch, setMarginSearch] = useState("");
@@ -634,6 +645,27 @@ export default function FinanceTab({
         onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
       />
 
+        <DataGradePanel
+          variant="actions"
+          liveAnalytics={liveAnalytics}
+          clientId={activeClient}
+          startDate={startDate}
+          endDate={endDate}
+          loading={loading}
+          onOpenStep={openOwnerStep}
+          onReportFold={setReportFolded}
+          onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
+        />
+        {reportFolded && (
+          <button
+            type="button"
+            onClick={() => setFullReportOpen((v) => !v)}
+            className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold bg-zinc-900 text-zinc-300 border border-zinc-800"
+          >
+            {fullReportOpen ? "Бүтэн тайлан хаах" : "Бүтэн тайлан харах"}
+          </button>
+        )}
+        <div className={reportFolded && !fullReportOpen ? "hidden" : "space-y-6"}>
         {/* ТОХИОЛДОЛ 1: ХЭРЭВ БОРЛУУЛСАН ЦЭС ДҮНД ЖОРГҮЙ БАРАА БАЙВАЛ ШУУД ТҮГЖИНЭ */}
         {liveAnalytics?.financial_ladder?.has_unmapped_recipes ? (
           <div className="bg-zinc-800/60 border-2 border-zinc-700 p-6 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xl">
@@ -1372,13 +1404,7 @@ export default function FinanceTab({
               </div>
             );
           })()}
-        {liveAnalytics && (
-          <DataGradePanel
-            variant="actions"
-            liveAnalytics={liveAnalytics}
-            onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
-          />
-        )}
+        </div>
         </>
         </div>
       </div>
