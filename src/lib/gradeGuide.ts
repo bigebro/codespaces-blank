@@ -20,6 +20,9 @@ export type GradeGuideInput = {
   gap_money?: number | null;
   measured_from?: string | null;
   stretch_only?: boolean;
+  range_mode?: boolean;
+  window_from?: string;
+  window_to?: string;
   stretches?: StretchGap[];
   waste_spoilage?: number | null;
   waste_spill?: number | null;
@@ -133,8 +136,8 @@ export function itemVarianceFacts(row: GradeGuideInput): ItemVarianceFacts {
 /** Самбарын барааны картай ижил өгүүлбэрүүд. AI үүнийг шууд хэрэглэнэ. */
 export function dashboardItemFactsText(row: GradeGuideInput): string {
   const stretches = (row.stretches || []).map(stretchValue).join("; ");
-  if (row.stretch_only) return `Энэ хугацааны өртгийг жороор тооцсон. Тооллого хоорондын зөрүү: ${stretches || "—"}.`;
-  return [...gradeGuide(row).facts, ...(stretches ? [`Хугацааны захын зөрүү: ${stretches}.`] : [])].join(" ");
+  if (row.stretch_only) return `Энэ хугацааны өртгийг жороор тооцсон. ${stretches ? `${stretches}.` : ""}`.trim();
+  return [...gradeGuide(row).facts, ...(stretches ? [`Ашигт ороогүй: ${stretches}.`] : [])].join(" ");
 }
 
 function isNotableGrade(row: any) {
@@ -201,7 +204,12 @@ export function gradeGuide(row: GradeGuideInput): GradeGuide {
   } else if (actual != null && partial) {
     facts.push(`Хэмжсэн хугацаанд бодитоор ${qty(actual)}${unitText} гарсан.`);
   }
-  if (row.stretches?.length && !row.stretch_only) facts.push("Тоолоогүй өдрийн хэрэглээг жороор нэмсэн.");
+  if (row.range_mode && row.window_from && row.window_to && row.window_from !== row.window_to) {
+    const short = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
+    facts.push(`Зөрүүг ${short(row.window_from)}–${short(row.window_to)} тооллогоор тооцсон. Тоолоогүй өдрийн хэрэглээг жороор нэмсэн.`);
+  } else if (row.stretches?.some((item) => item.kind !== "open") && !row.stretch_only) {
+    facts.push("Тоолоогүй өдрийн хэрэглээг жороор нэмсэн.");
+  }
   if (!wasteKnown) {
     facts.push("Хаягдлын бүртгэл энэ мөрөнд ирээгүй. Мэдээлэл дутуу.");
   } else if (logged <= 0.0001) {

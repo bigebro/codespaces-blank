@@ -6,14 +6,14 @@ import { findRecipeNameMatch } from './drinkSize';
 import { recipeUsageEvents } from './betweenCounts';
 import { analyticsPeriod, rangeCostMultiplier, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
-import { addWasteLog, cleanLogNotes, cycleCountQuota, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
+import { addWasteLog, wasteLoggedTotal, cleanLogNotes, cycleCountQuota, displayUnit, emptyWasteBuckets, isRealWasteLog, logTypeLabel, staffDisplayName } from './shiftCycle';
 import { sortLogsNewestFirst } from './logSort';
 import { formatUbTime } from './formatUbTime';
 import { assemblePhase4 } from './phase4';
 import { isMissingSchemaError } from './countSchema';
 import { ROUGH_REASON, isRoughCountMethod } from './roughCount';
 import { resolveCafeTax } from './taxMode';
-import { anyBetween, applyStretch, splitStretch, stretchGap, type StretchGap } from './countStretch';
+import { anyBetween, applyRange, applyStretch, openTail, rangeSplit, splitStretch, stretchGap, type StretchGap } from './countStretch';
 
 function addCalendarDays(day: string, days: number) {
   const [year, month, date] = day.split("-").map(Number);
@@ -204,7 +204,7 @@ export function applyCountPick(item: any, history: CountSnap[], startDay: string
 }
 
 export function gradeIngredient(item: any, startDay: string, endDay: string, price: number) {
-  const inPeriod = item.stretch_only || item.in_period_log || item.purchased !== 0 || item.theoretical > 0 || (item.purchase_value || 0) > 0 || (item.has_start && item.has_end) || item.partial;
+  const inPeriod = item.stretch_only || Boolean(item.range_window) || item.in_period_log || item.purchased !== 0 || item.theoretical > 0 || (item.purchase_value || 0) > 0 || (item.has_start && item.has_end) || item.partial;
   if (!inPeriod) return null;
   const partial = Boolean(item.partial && item.measured_from && item.has_end);
   const reasons: string[] = [];
@@ -229,6 +229,7 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
       + qtyBetween(item.purchases_after, item.start_count_date, item.end_count_date);
     actualQty = Number(item.start) + bought - Number(item.end_count_qty ?? item.end);
   } else if (item.has_start && item.has_end) {
+    // range_mode: range_actual-д орлого, зөрүү, жор, бүртгэсэн хаягдал аль хэдийн орсон.
     const bought = item.in_period_span
       ? Number(
           item.span_purchased ??
@@ -241,7 +242,7 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
       item.in_period_span && item.span_theoretical !== undefined && item.span_theoretical !== null
         ? Number(item.span_theoretical)
         : Number(item.theoretical);
-    actualQty = Number(item.start) + bought - Number(item.end);
+    actualQty = item.range_mode ? Number(item.range_actual) : Number(item.start) + bought - Number(item.end);
     gapQty = actualQty - theo;
     const scale = Math.max(Math.abs(theo), Math.abs(actualQty));
     if (scale > 0.5 && Math.abs(gapQty) / scale > 0.3) {
@@ -305,6 +306,7 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
     measured_from: partial ? item.measured_from : null,
     measured_until: partial ? (item.measured_until || null) : null,
     stretch_only: Boolean(item.stretch_only),
+    range_mode: Boolean(item.range_mode),
   };
 }
 
@@ -695,6 +697,7 @@ export async function getAnalyticsData(
   // Өмнөх өдрөөс хуучин эхлэх тоотой бараа байвал л тэр тооллогоос хугацааны эхлэл хүртэлх борлуулалтыг нэмж уншина.
   // Өдөр бүр хаалтаа тоолдог кафед энэ хүсэлт гарахгүй.
   const periodStartMs = new Date(finalStartDate).getTime();
+  const singleDay = startDay === endDay;
   const staleStarts: number[] = [];
   for (const key in historyByKey) {
     const history = historyByKey[key];
@@ -722,7 +725,7 @@ for (const key in master) {
   const history = historyByKey[key];
   master[key].purchases_after = afterPurchases[key] || [];
   applyCountPick(master[key], history, startDay, countEndDay, afterLimit);
-  const split = splitStretch({
+  const bounds = {
     history,
     picked: {
       start: history.find((row) => row.date === master[key].start_count_date) || null,
@@ -730,11 +733,20 @@ for (const key in master) {
     },
     startDay,
     endDay: countEndDay,
-    afterLimit,
     saleTimes,
     purchaseTimes: (purchaseRowsByKey[key] || []).map((row) => new Date(row.date).getTime()),
-  });
-  if (split) applyStretch(master[key], split);
+  };
+  // Нэг өдөр: зөрүүг хасахгүй, огноотой харуулна. Олон өдөр: хаалтын тооллоготой хугацаанд нь хасна.
+  if (singleDay) {
+    const split = splitStretch({ ...bounds, afterLimit });
+    if (split) applyStretch(master[key], split);
+    master[key].open_tail = openTail(bounds);
+    if (master[key].open_tail?.to) master[key].open_tail = null;
+  } else {
+    const split = rangeSplit(bounds);
+    if (split) applyRange(master[key], split);
+    master[key].open_tail = split?.tail || null;
+  }
 }
 
  
@@ -919,6 +931,8 @@ for (const key in master) {
   const fullInventory: any[] = [];
   const grades: any[] = [];
   const stretchPending: Array<{ grade: any; item: any }> = [];
+  const openRows: StretchGap[] = [];
+  const periodEndForRange = new Date(finalEndDate).getTime();
   const wasteAuditItems: any[] = [];
 
   for (const key in master) {
@@ -946,6 +960,10 @@ for (const key in master) {
     const finalSuggestion = Math.max(0, Math.round(suggestedOrder * 100) / 100);
 
  let weightedPrice = m.unit_price;
+    // Хараахан тоолоогүй төгсгөл: зөрүүний тоогүй, сүүлийн тооллогын огноотой.
+    if (m.open_tail && !m.open_tail.to) {
+      openRows.push({ kind: "open", ingredient_id: m.id, name: m.name, unit: m.unit, from: ubDay(m.open_tail.from.date), to: "", qty: 0, money: null });
+    }
     const totalPurchaseCost = m.purchase_value || 0;
     const startQty = m.has_start || m.stretch_only ? Math.max(0, Number(m.price_start_qty ?? m.start) || 0) : 0;
     const totalAvailableQty = startQty + m.purchased;
@@ -956,6 +974,25 @@ for (const key in master) {
           : totalPurchaseCost / m.purchased;
     }
 
+    // Олон өдрийн тооцоо хугацаа бүрт нэг үнээр: зөрүү хуваагдсан ч нийлбэр таарна.
+    let rangeWasteQty = 0;
+    if (m.range_mode) {
+      const logged = loggedEvents[m.name];
+      rangeWasteQty = logged ? logged.spoilage + logged.spill + logged.testing + logged.staff_meal + logged.other : 0;
+      if (m.range_window) {
+        const from = m.range_window.from.date;
+        const to = m.range_window.to.date;
+        const inWindow = emptyWasteBuckets();
+        for (const log of rawInventoryLogs) {
+          const at = log.date ? new Date(log.date).getTime() : NaN;
+          if (log.ingredient_id === m.id && at > new Date(from).getTime() && at <= new Date(to).getTime() && at <= periodEndForRange) addWasteLog(inWindow, log, m.id);
+        }
+        m.window_purchased = qtyBetween(purchaseRowsByKey[m.name], from, to);
+        // зөрүү (эхний + орлого − эцсийн − жор − хаягдал, window дотор) + хугацааны жор + хугацааны хаягдал
+        const difference = Number(m.start) + m.window_purchased - Number(m.end) - qtyBetween(allUsageByIng.get(m.id), from, to) - wasteLoggedTotal(inWindow);
+        m.range_actual = from === to ? m.theoretical + rangeWasteQty : difference + m.theoretical + rangeWasteQty;
+      }
+    }
     if (m.in_period_span && m.start_count_date && m.end_count_date) {
       m.span_purchased =
         qtyBetween(m.purchases, m.start_count_date, m.end_count_date) +
@@ -984,7 +1021,15 @@ for (const key in master) {
     grade.has_end = Boolean(m.has_end);
     grade.start_qty = m.has_start ? Number(m.start) : null;
     grade.end_qty = m.has_end ? Number(m.end) : null;
-    grade.purchased_qty = Number(m.in_period_span ? m.span_purchased : m.purchased) || 0;
+    grade.purchased_qty = Number(m.range_window ? m.window_purchased : m.in_period_span ? m.span_purchased : m.purchased) || 0;
+    // Баталгаажаагүй мөрийн өртөг = жор + энэ хугацаанд бүртгэсэн хаягдал.
+    if (m.range_mode) {
+      grade.held_waste_money = rangeWasteQty * weightedForMoney;
+      if (m.range_window) {
+        grade.window_from = ubDay(m.range_window.from.date);
+        grade.window_to = ubDay(m.range_window.to.date);
+      }
+    }
     grade.waste_spoilage = waste.spoilage;
     grade.waste_spill = waste.spill;
     grade.waste_testing = waste.testing;
@@ -995,7 +1040,7 @@ for (const key in master) {
     grade.unexplained_qty = null;
     grade.unexplained_money = null;
     grades.push(grade);
-    if (m.stretch_outside) stretchPending.push({ grade, item: m });
+    if (m.stretch_outside || m.open_tail) stretchPending.push({ grade, item: m });
 
     if (grade.status === "Missing") {
       fullInventory.push({
@@ -1028,7 +1073,7 @@ for (const key in master) {
 
     const actual = m.stretch_only
       ? m.theoretical
-      : m.partial || m.in_period_span ? Number(grade.actual_qty) : Number(m.start) + m.purchased - Number(m.end);
+      : m.partial || m.in_period_span || m.range_mode ? Number(grade.actual_qty) : Number(m.start) + m.purchased - Number(m.end);
     const safeActual = actual;
     const actualMoney = Math.round(grade.actual_money) || 0;
     const theoMoney = Math.round(grade.theo_money) || 0;
@@ -1136,8 +1181,14 @@ for (const key in master) {
 
   // Хугацааны захыг давсан хэсгийн зөрүү: хоёр бодит тооллогын хооронд бүтнээр нь, огноотой.
   const stretchRows: StretchGap[] = [];
-  if (stretchPending.length) {
-    const lastMs = Math.max(0, ...stretchPending.flatMap(({ item }) => item.stretch_outside.map((pair: any) => new Date(pair.to.date).getTime())));
+  // Хугацааны дотор хаагдаагүй, дараа нь тоолсон хэсэг бүр: хоёр бодит тооллогын хооронд бүтнээр нь, огноотой.
+  const listed = stretchPending.map(({ grade, item }) => ({
+    grade,
+    item,
+    pairs: (item.stretch_outside || (item.open_tail?.to ? [item.open_tail] : [])) as any[],
+  }));
+  if (listed.length) {
+    const lastMs = Math.max(0, ...listed.flatMap(({ pairs }) => pairs.map((pair: any) => new Date(pair.to.date).getTime())));
     const { data: laterWaste } = lastMs > periodEndMs
       ? await fetchPagedWithSchemaFallback(
           (select, from, to) =>
@@ -1158,21 +1209,25 @@ for (const key in master) {
       ...rawInventoryLogs.filter((log: any) => log.type !== "purchase" && log.date && new Date(log.date).getTime() <= periodEndMs),
       ...laterWaste,
     ];
-    for (const { grade, item } of stretchPending) {
-      const rows = item.stretch_outside.map((pair: any) =>
+    for (const { grade, item, pairs } of listed) {
+      const rows = pairs.map((pair: any) =>
         stretchGap({
           item: { id: item.id, name: item.name, unit: item.unit, unit_price: item.unit_price },
           pair,
           purchases: purchaseRowsByKey[item.name] || [],
           usage: allUsageByIng.get(item.id) || [],
           wasteLogs,
+          kind: singleDay ? "day" : "later",
         }),
       );
-      grade.stretches = rows;
+      const open = openRows.filter((row) => row.ingredient_id === item.id);
+      grade.stretches = [...rows, ...open];
       stretchRows.push(...rows);
     }
-    stretchRows.sort((a, b) => Math.abs(b.money || 0) - Math.abs(a.money || 0) || a.name.localeCompare(b.name));
   }
+  stretchRows.push(...openRows);
+  // Дүнтэй нь эхэндээ, хараахан тоолоогүй нь ард.
+  stretchRows.sort((a, b) => Number(a.kind === "open") - Number(b.kind === "open") || Math.abs(b.money || 0) - Math.abs(a.money || 0) || a.name.localeCompare(b.name));
 
   // Эзэн «Бодит зөрүү мөн» гэж баталсан «Шалгах» барааг энэ хугацаанд баталгаажсан болгоно.
   let confirmedIds = new Set<string>();
@@ -1363,7 +1418,7 @@ for (const key in master) {
   const verifiedTheo = verifiedRows.reduce((sum, row) => sum + (Number(row.theo_money) || 0), 0);
   const unverifiedTheo = grades
     .filter((row) => row.status !== "Verified")
-    .reduce((sum, row) => sum + (Number(row.theo_money) || 0), 0);
+    .reduce((sum, row) => sum + (Number(row.theo_money) || 0) + (Number(row.held_waste_money) || 0), 0);
   const dataTrust = buildDataTrust(grades);
   // Зөвхөн олон өдрөөр тооцсон мөрөнд засах зүйл алга: тусдаа жагсаалтад харагдана.
   const fixList = grades

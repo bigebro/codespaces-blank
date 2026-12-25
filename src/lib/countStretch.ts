@@ -15,6 +15,8 @@ export type StretchSplit = {
 };
 
 export type StretchGap = {
+  /** day: нэг өдрийн тайлан; later: хаалтын тооллого нь хугацаанаас хойш; open: хараахан тоолоогүй (зөрүү мэдэгдэхгүй). */
+  kind: "day" | "later" | "open";
   ingredient_id: string;
   name: string;
   unit: string;
@@ -121,6 +123,7 @@ export function stretchGap(input: {
   purchases: Array<{ qty: number; date: string }>;
   usage: Array<{ qty: number; date: string }>;
   wasteLogs: any[];
+  kind: "day" | "later";
 }): StretchGap {
   const { item, pair } = input;
   const from = ms(pair.from.date);
@@ -135,6 +138,7 @@ export function stretchGap(input: {
   const raw = pair.from.qty + sum(input.purchases) - pair.to.qty - sum(input.usage);
   const qty = Math.round((raw > 0 ? Math.max(0, raw - wasteLoggedTotal(waste)) : raw) * 100) / 100 || 0;
   return {
+    kind: input.kind,
     ingredient_id: item.id,
     name: item.name,
     unit: item.unit,
@@ -145,28 +149,123 @@ export function stretchGap(input: {
   };
 }
 
-export const STRETCH_TITLE = "Хэдэн өдрөөр хамт тооцсон зөрүү";
-export const STRETCH_NOTE = "Өдөр бүр тоолоогүй тул зөрүүг хоёр тооллогын хооронд нийтэд нь харуулна. Сонгосон хугацааны ашгаас хасаагүй.";
+export type RangeSplit = {
+  /** Энэ хугацаанаас хасах хэмжилт: өмнөх сүүлчийн тооллогоос хугацааны доторх сүүлчийн тооллого хүртэл. */
+  window: StretchPair | null;
+  /** Хугацааны доторх цорын ганц, хамгийн анхны тооллого (эхлэх тоогүй тул зөрүү бодохгүй). */
+  only: StretchSnap | null;
+  /** Хаагдаагүй төгсгөл: to нь хугацаанаас хойшхи тооллого, байхгүй бол хараахан тоолоогүй. */
+  tail: { from: StretchSnap; to: StretchSnap | null } | null;
+};
 
-export function stretchRange(row: { from: string; to: string }) {
-  const short = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
-  return `${short(row.from)}–${short(row.to)} нийт`;
+/** Сүүлийн тооллогоос хойш [startDay, endDay] дотор борлуулалт гарсан ч тоолоогүй бол тэр тооллого, дараагийнхтай нь. */
+export function openTail(input: {
+  history: StretchSnap[];
+  startDay: string;
+  endDay: string;
+  saleTimes: number[];
+}): RangeSplit["tail"] {
+  const counts = [...input.history].sort((a, b) => ms(a.date) - ms(b.date));
+  const base = counts.filter((row) => ubDay(row.date) <= input.endDay).pop();
+  if (!base || ubDay(base.date) >= input.endDay) return null;
+  const after = Math.max(ms(base.date), ms(ubDayStartIso(input.startDay)));
+  if (!anyBetween(input.saleTimes, after, ms(ubDayEndIso(input.endDay)))) return null;
+  return { from: base, to: counts.find((row) => ubDay(row.date) > input.endDay) || null };
 }
 
-/** «12/20–12/22 нийт 100 гр дутуу (5,000 ₮)» */
+/**
+ * Нэгээс олон өдрийн хугацаа: тооллого хоорондын зөрүү бүхэлдээ хаалтын тооллого орсон хугацаанд, яг нэг удаа.
+ * Тооллогын өдөр нь түүний огноо. null = өмнөх тооцоо хэвээр (хоёр зах тоологдсон, эсвэл огт тоологдоогүй).
+ */
+export function rangeSplit(input: {
+  history: StretchSnap[];
+  picked: { start: StretchSnap | null; end: StretchSnap | null };
+  startDay: string;
+  endDay: string;
+  saleTimes: number[];
+  purchaseTimes: number[];
+}): RangeSplit | null {
+  const { history, picked, startDay, endDay, saleTimes, purchaseTimes } = input;
+  if (!history.length) return null;
+  const counts = [...history].sort((a, b) => ms(a.date) - ms(b.date));
+  const startMs = ms(ubDayStartIso(startDay));
+  const before = counts.filter((row) => ubDay(row.date) < startDay).pop() || null;
+  const inside = counts.filter((row) => ubDay(row.date) >= startDay && ubDay(row.date) <= endDay);
+  const startCovered = Boolean(
+    before &&
+      (ubDay(before.date) >= addDaysStr(startDay, -1) ||
+        (!anyBetween(saleTimes, ms(before.date), startMs) && !anyBetween(purchaseTimes, ms(before.date), startMs))),
+  );
+  const firstDay = inside[0] ? ubDay(inside[0].date) : "";
+  // Өмнө нь тооллогогүй бол эхний өдрийн нээлтийн тооллого (өмнөх тооцооны сонгосон эхлэл)-оос эхэлнэ.
+  const opening = picked.start && ubDay(picked.start.date) === firstDay ? picked.start : null;
+  const a = before || opening || inside.filter((row) => ubDay(row.date) === firstDay).pop() || null;
+  // Нээлтийн тооллогоос өмнө энэ хугацаанд борлуулалт, орлого байхгүй бол эхлэл бүрэн хаагдсан.
+  const openedFirst = Boolean(!before && a && !anyBetween(saleTimes, startMs, ms(a.date)) && !anyBetween(purchaseTimes, startMs, ms(a.date)));
+  if ((startCovered || openedFirst) && picked.start?.date === a!.date && picked.end && ubDay(picked.end.date) === endDay) return null;
+
+  const b = inside[inside.length - 1] || null;
+  let window: StretchPair | null = a && b && ms(b.date) > ms(a.date) ? { from: a, to: b } : null;
+  // Бүтэн амарсан хугацаа: зөрүү 0, дараагийн тооллогыг энд татахгүй.
+  if (!window && before && !b && !anyBetween(saleTimes, startMs, ms(ubDayEndIso(endDay)))) window = { from: before, to: before };
+  return { window, only: window || before ? null : b, tail: openTail({ history, startDay, endDay, saleTimes }) };
+}
+
+/** Хугацааны тооцоонд бэлдэнэ. Өртөг = жор + бүртгэсэн хаягдал + window-ийн зөрүү. */
+export function applyRange(item: any, split: RangeSplit) {
+  const { window, only, tail } = split;
+  item.range_mode = true;
+  item.range_window = window;
+  item.partial = false;
+  item.in_period_span = false;
+  item.measured_from = null;
+  item.measured_until = null;
+  item.next_count = null;
+  item.stretch_only = !window && Boolean(tail?.to);
+  const from: any = window?.from ?? (tail?.to ? null : tail?.from) ?? null;
+  const to: any = window?.to ?? (tail ? null : only);
+  item.has_start = Boolean(from);
+  item.start = from ? from.qty : null;
+  item.start_count_date = from?.date ?? null;
+  item.start_count_method = from?.method || null;
+  item.has_end = Boolean(to);
+  item.end = to ? to.qty : null;
+  item.end_count_qty = to ? to.qty : null;
+  item.end_count_date = to?.date ?? null;
+  item.end_count_method = to?.method || null;
+}
+
+export const STRETCH_TITLE = "Ашигт ороогүй тооллогын зөрүү";
+
+export function stretchNote(singleDay: boolean) {
+  return singleDay
+    ? "Эдгээр нь энэ өдрийн ашигт ороогүй. Зөрүүг олон өдрийн тайланд хаалтын тооллого орсон хугацаанаас хасна."
+    : "Эдгээр нь энэ хугацааны ашигт ороогүй. Зөрүүг хаалтын тооллого орсон хугацаанаас нэг удаа хасна.";
+}
+
+const shortDay = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))}`;
+
+export function stretchRange(row: { from: string; to: string }) {
+  return `${shortDay(row.from)}–${shortDay(row.to)} нийт`;
+}
+
+/** «12/20–12/22 нийт 100 гр дутуу (5,000 ₮), энэ өдрийн ашигт ороогүй» */
 export function stretchValue(row: StretchGap) {
-  if (row.qty === 0) return `${stretchRange(row)} зөрүүгүй`;
+  if (row.kind === "open") return `сүүлд ${shortDay(row.from)}-нд тоолсон, дараа нь тоолоогүй, зөрүү —`;
+  const tail = row.kind === "day" ? "энэ өдрийн ашигт ороогүй" : `дараа нь ${shortDay(row.to)}-нд тоолсон, энэ хугацааны ашигт ороогүй`;
+  if (row.qty === 0) return `${stretchRange(row)} зөрүүгүй, ${tail}`;
   const unit = displayUnit(row.unit || "");
   const money = row.money === null ? "—" : `${Math.abs(row.money).toLocaleString("en-US")} ₮`;
-  return `${stretchRange(row)} ${Math.abs(row.qty).toLocaleString("en-US")}${unit ? ` ${unit}` : ""} ${row.qty > 0 ? "дутуу" : "илүү"} (${money})`;
+  return `${stretchRange(row)} ${Math.abs(row.qty).toLocaleString("en-US")}${unit ? ` ${unit}` : ""} ${row.qty > 0 ? "дутуу" : "илүү"} (${money}), ${tail}`;
 }
 
 /** Чат болон AI-д: гарчиг, тайлбар, хамгийн их дүнтэй мөрүүд. Мөр байхгүй бол хоосон. */
-export function stretchLines(rows: StretchGap[] | null | undefined, limit = 8): string[] {
-  if (!rows?.length) return [];
+export function stretchLines(data: any, limit = 8): string[] {
+  const rows: StretchGap[] = data?.stretch_gaps || [];
+  if (!rows.length) return [];
   const items = new Set(rows.map((row) => row.ingredient_id)).size;
   return [
-    `${STRETCH_TITLE} (${items} бараа). ${STRETCH_NOTE}`,
+    `${STRETCH_TITLE} (${items} бараа). ${stretchNote(data.period_start === data.period_end)}`,
     ...rows.slice(0, limit).map((row) => `- ${row.name}: ${stretchValue(row)}`),
     ...(rows.length > limit ? [`- бусад ${rows.length - limit} мөрийг Санхүү хэсгээс харна.`] : []),
   ];
