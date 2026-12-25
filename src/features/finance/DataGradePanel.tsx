@@ -12,7 +12,7 @@ import ListSearch, { Pagination, usePagination } from "@/components/shared/ListS
 import ReportCatchup, { CatchupAnswerList } from "./ReportCatchup";
 import { getPostponed, savePostponed } from "./catchupReturn";
 import { missingRecipeList, profitLockState } from "@/lib/profitLock";
-import { planCatchup, type CatchupAnswers, type CatchupData } from "@/lib/reportCatchup";
+import { planCatchup, YESTERDAY_MISSING_TEXT, type CatchupAnswers, type CatchupData } from "@/lib/reportCatchup";
 import { readCatchupData } from "@/lib/reportCatchupLoad";
 import { ownerNextSteps, STEPS_FAILED_TEXT, STEPS_LOADING_TEXT, type LoadState, type OwnerStep } from "@/lib/ownerSteps";
 import { readOwnerShifts, readOwnerZ, type OwnerShiftRow, type ZReviewRow } from "@/lib/ownerStepsLoad";
@@ -92,6 +92,7 @@ export default function DataGradePanel({
   loading: analyticsLoading = false,
   onOpenStep,
   onReportFold,
+  onYesterdayLine,
   onCatchupGo,
 }: {
   liveAnalytics: any;
@@ -104,6 +105,8 @@ export default function DataGradePanel({
   onOpenStep?: (target: "tasks" | "import" | "inventory" | "recipes") => void;
   /** Борлуулалт, өртөг дутуу үед true: бүтэн тайланг хураана. */
   onReportFold?: (fold: boolean) => void;
+  /** Өчигдөр л дутуу, ашиг харагдана: бүтэн тайлангийн ашгийн хажууд мөр. */
+  onYesterdayLine?: (show: boolean) => void;
   /** «Тайлангаа гүйцээх»: өөр таб руу тухайн өдөртэй нь очно. */
   onCatchupGo?: (tab: "import" | "tasks" | "inventory" | "settings", from?: string, to?: string) => void;
 }) {
@@ -188,6 +191,7 @@ export default function DataGradePanel({
         today: catchupToday,
         recipeMissing: Boolean(liveAnalytics?.financial_ladder?.has_unmapped_recipes),
         priceMissing: priceRows.length,
+        clientId,
       }, getPostponed(catchupKey))
     : null;
   const board = dashboardTrust(liveAnalytics);
@@ -330,14 +334,20 @@ export default function DataGradePanel({
               state: catchupPlan.status === "failed" ? "failed" : catchupPlan.status === "loading" ? "loading" : "ready",
               salesBlocking: catchupPlan.salesBlocking || catchupPlan.costBlocking,
               show: catchupPlan.status === "flow",
+              yesterdayOnly: catchupPlan.yesterdayOnly,
             }
           : undefined,
+        clientId,
       })
     : null;
   const foldReport = stepsResult?.status === "steps" && stepsResult.blocking;
   useEffect(() => {
     if (isActions) onReportFold?.(foldReport);
   }, [isActions, foldReport, onReportFold]);
+  const yesterdayLine = Boolean(stepsResult?.yesterdayLine);
+  useEffect(() => {
+    if (isActions) onYesterdayLine?.(yesterdayLine);
+  }, [isActions, yesterdayLine, onYesterdayLine]);
 
   if (!trust && variant === "full") return null;
 
@@ -482,6 +492,7 @@ export default function DataGradePanel({
           priceStep={priceRow ? { name: priceRow.name, button: actionButton(priceRow) } : null}
           salesText={stepsResult.salesText}
           profitText={stepsResult.profitText}
+          yesterdayLine={stepsResult.yesterdayLine}
           onGoTab={(tab, from, to) => onCatchupGo?.(tab, from, to)}
           onAnswers={saveAnswers}
           onReload={() => {
@@ -528,6 +539,7 @@ export default function DataGradePanel({
             <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800">
               <p className="text-zinc-400">Ашиг</p>
               <p className="text-lg font-black text-white font-mono">{stepsResult.profitText}</p>
+              {stepsResult.yesterdayLine && <p className="text-xs text-amber-200 mt-1">{YESTERDAY_MISSING_TEXT}</p>}
               {stepsResult.status === "steps" && stepsResult.blocking && <p className="text-xs text-zinc-400 mt-1">Доорх ажил дуусмагц гарна.</p>}
             </div>
         </div>
