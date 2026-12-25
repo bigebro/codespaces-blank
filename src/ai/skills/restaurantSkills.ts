@@ -1,6 +1,9 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { evaluateMenuItemEconomics } from "@/core/synapses/menu.synapse";
 import { getProcurementForecastPackage } from "@/core/packages/pkg_inventory";
+import { readAllRows, checkedRow } from "@/lib/aiReadAll";
+import { matchRecipeNames } from "@/lib/aiNameMatch";
+import { ubDay } from "@/lib/ubDate";
 
 /** Observed Mongolian public holidays used as demand multipliers. Lunar dates included for the current seasons. */
 const HOLIDAYS = new Set([
@@ -51,39 +54,56 @@ function isHoliday(date: Date): boolean {
 
 export async function forecastDemand(clientId: string) {
   const since = new Date(Date.now() - 56 * 24 * 60 * 60 * 1000).toISOString();
-  const [{ data: sales }, { data: recipes }, { data: products }] = await Promise.all([
-    supabaseAdmin
-      .from("sales_logs")
-      .select("date, product_name, quantity_sold")
-      .eq("client_id", clientId)
-      .gte("date", since),
-    supabaseAdmin
-      .from("recipes")
-      .select("product_name, ingredient_id, amount")
-      .eq("client_id", clientId),
-    supabaseAdmin.from("products").select("name, category").eq("client_id", clientId),
+  const [sales, recipes, products] = await Promise.all([
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("sales_logs")
+        .select("date, product_name, quantity_sold")
+        .eq("client_id", clientId)
+        .gte("date", since)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("recipes")
+        .select("product_name, ingredient_id, amount")
+        .eq("client_id", clientId)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) =>
+      supabaseAdmin.from("products").select("name, category").eq("client_id", clientId).order("id", { ascending: true }).range(from, to),
+    ),
   ]);
 
-  const buckets = new Map<string, Map<number, number[]>>();
+  // Нэг өдрийн борлуулалтыг эхлээд өдрөөр нэгтгэнэ (нэг өдөрт олон мөр байж болно).
+  // Дараа нь тухайн гарагт кафе борлуулалт бүртгэсэн өдрүүдийн дунджийг авна: тухайн бараа
+  // зарагдаагүй өдөр 0 гэж орно. Борлуулалт огт бүртгэгдээгүй өдөр (оруулаагүй байж болно) тооцогдохгүй.
+  const perProductDay = new Map<string, Map<string, number>>();
+  const recordedDays = new Map<string, number>();
   for (const row of sales || []) {
     const name = String(row.product_name || "").trim();
-    if (!name) continue;
-    const dow = ubCalendar(new Date(row.date)).dow;
-    if (!buckets.has(name)) buckets.set(name, new Map());
-    const byDay = buckets.get(name)!;
-    const list = byDay.get(dow) || [];
-    list.push(Number(row.quantity_sold) || 0);
-    byDay.set(dow, list);
+    if (!name || !row.date) continue;
+    const day = ubDay(row.date);
+    recordedDays.set(day, ubCalendar(new Date(row.date)).dow);
+    if (!perProductDay.has(name)) perProductDay.set(name, new Map());
+    const byDate = perProductDay.get(name)!;
+    byDate.set(day, (byDate.get(day) || 0) + (Number(row.quantity_sold) || 0));
+  }
+  const openDaysByDow = new Map<number, string[]>();
+  for (const [day, dow] of recordedDays) {
+    openDaysByDow.set(dow, [...(openDaysByDow.get(dow) || []), day]);
   }
 
   const days = Array.from({ length: 7 }, (_, i) => new Date(Date.now() + (i + 1) * 24 * 60 * 60 * 1000));
 
-  const byProduct = Array.from(buckets.entries()).map(([product, byDay]) => {
+  const byProduct = Array.from(perProductDay.entries()).map(([product, byDate]) => {
     const daily = days.map((date) => {
       const cal = ubCalendar(date);
-      const samples = byDay.get(cal.dow) || [];
-      const avg = samples.length
-        ? samples.reduce((s, n) => s + n, 0) / samples.length
+      const openDays = openDaysByDow.get(cal.dow) || [];
+      const avg = openDays.length
+        ? openDays.reduce((sum, day) => sum + (byDate.get(day) || 0), 0) / openDays.length
         : 0;
       const units = Math.max(0, Math.round(avg * (isHoliday(date) ? 1.35 : 1)));
       return { date: cal.date, units, holiday: isHoliday(date) };
@@ -97,10 +117,15 @@ export async function forecastDemand(clientId: string) {
   });
 
   const prep = new Map<string, number>();
+  const recipeNameList = [...new Set((recipes || []).map((r) => String(r.product_name || "")))];
+  const ambiguousProducts: string[] = [];
   for (const product of byProduct) {
-    const lines = (recipes || []).filter(
-      (r) => String(r.product_name).toLowerCase() === product.product.toLowerCase(),
-    );
+    const hit = matchRecipeNames(product.product, recipeNameList);
+    if (hit.ambiguous) {
+      ambiguousProducts.push(`${product.product}: ${hit.names.join(", ")}`);
+      continue;
+    }
+    const lines = (recipes || []).filter((r) => hit.names.includes(String(r.product_name || "")));
     for (const line of lines) {
       const add = product.totalUnits * (Number(line.amount) || 0);
       prep.set(line.ingredient_id, (prep.get(line.ingredient_id) || 0) + add);
@@ -108,13 +133,17 @@ export async function forecastDemand(clientId: string) {
   }
 
   const ingredientIds = Array.from(prep.keys());
-  const { data: ingredients } = ingredientIds.length
-    ? await supabaseAdmin
-        .from("ingredients")
-        .select("id, name, unit")
-        .eq("client_id", clientId)
-        .in("id", ingredientIds)
-    : { data: [] as { id: string; name: string; unit: string }[] };
+  const ingredients = ingredientIds.length
+    ? await readAllRows<{ id: string; name: string; unit: string }>((from, to) =>
+        supabaseAdmin
+          .from("ingredients")
+          .select("id, name, unit")
+          .eq("client_id", clientId)
+          .in("id", ingredientIds)
+          .order("id", { ascending: true })
+          .range(from, to),
+      )
+    : [];
 
   const prepQuantities = (ingredients || []).map((ing) => ({
     ingredientId: ing.id,
@@ -123,24 +152,41 @@ export async function forecastDemand(clientId: string) {
     quantity: Math.round((prep.get(ing.id) || 0) * 100) / 100,
   }));
 
-  return { horizonDays: 7, byProduct, prepQuantities };
+  return {
+    horizonDays: 7,
+    byProduct,
+    prepQuantities,
+    ...(ambiguousProducts.length
+      ? { ambiguous_recipe_names: ambiguousProducts, ambiguous_recipe_note: "Эдгээр барааны нэр хэд хэдэн жорын нэртэй таарсан тул бэлтгэлийн тооцоонд оруулаагүй. Аль жор болохыг тодруулна уу." }
+      : {}),
+  };
 }
 
 export async function menuMatrix(clientId: string) {
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-  const [{ data: products }, { data: recipes }, { data: ingredients }, { data: sales }, { data: settings }] =
-    await Promise.all([
-      supabaseAdmin.from("products").select("id, name, category, selling_price").eq("client_id", clientId),
-      supabaseAdmin.from("recipes").select("product_name, ingredient_id, amount").eq("client_id", clientId),
-      supabaseAdmin.from("ingredients").select("id, name, unit, unit_price").eq("client_id", clientId),
-      supabaseAdmin.from("sales_logs").select("product_name, quantity_sold").eq("client_id", clientId).gte("date", since),
-      supabaseAdmin.from("client_settings").select("category_margins").eq("client_id", clientId).maybeSingle(),
-    ]);
+  const [products, recipes, ingredients, sales, settings] = await Promise.all([
+    readAllRows((from, to) => supabaseAdmin.from("products").select("id, name, category, selling_price").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("recipes").select("product_name, ingredient_id, amount").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("ingredients").select("id, name, unit, unit_price").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("sales_logs").select("product_name, quantity_sold").eq("client_id", clientId).gte("date", since).order("id", { ascending: true }).range(from, to)),
+    supabaseAdmin.from("client_settings").select("category_margins").eq("client_id", clientId).maybeSingle().then(checkedRow),
+  ]);
 
+  // Борлуулалтын нэрийг цэсний нэртэй тулгана: яг ижил нь түрүүнд, дараа нь том/жижиг үсэг, зай, латин/кирилл ялгахгүй.
   const salesMap: Record<string, number> = {};
+  const productNames = (products || []).map((p) => String(p.name || ""));
+  const productKeys = new Map<string, string[]>();
+  for (const saleName of new Set((sales || []).map((row) => String(row.product_name || "")))) {
+    const hit = matchRecipeNames(saleName, productNames);
+    productKeys.set(saleName, hit.ambiguous ? [] : hit.names.map((n) => n.toLowerCase().trim()));
+  }
   for (const row of sales || []) {
-    const key = String(row.product_name || "").toLowerCase().trim();
-    salesMap[key] = (salesMap[key] || 0) + (Number(row.quantity_sold) || 0);
+    const saleName = String(row.product_name || "");
+    const keys = productKeys.get(saleName) || [];
+    const targets = keys.length ? keys : [saleName.toLowerCase().trim()];
+    for (const key of new Set(targets)) {
+      salesMap[key] = (salesMap[key] || 0) + (Number(row.quantity_sold) || 0);
+    }
   }
 
   const economics = evaluateMenuItemEconomics(
@@ -184,30 +230,49 @@ export async function menuMatrix(clientId: string) {
 
 export async function proposeShiftPlan(clientId: string, laborTarget = 0.28) {
   const since = new Date(Date.now() - 28 * 24 * 60 * 60 * 1000).toISOString();
-  const [{ data: sales }, { data: staff }, { data: shifts }] = await Promise.all([
-    supabaseAdmin
-      .from("sales_logs")
-      .select("date, total_revenue")
-      .eq("client_id", clientId)
-      .gte("date", since),
-    supabaseAdmin
-      .from("profiles")
-      .select("id, full_name, role, base_rate, salary_type")
-      .eq("client_id", clientId),
-    supabaseAdmin
-      .from("shifts")
-      .select("character_role, start_time, end_time")
-      .eq("client_id", clientId)
-      .gte("start_time", since),
+  const [sales, staff, shifts] = await Promise.all([
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("sales_logs")
+        .select("date, total_revenue")
+        .eq("client_id", clientId)
+        .gte("date", since)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("profiles")
+        .select("id, full_name, role, base_rate, salary_type")
+        .eq("client_id", clientId)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("shifts")
+        .select("character_role, start_time, end_time")
+        .eq("client_id", clientId)
+        .gte("start_time", since)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
   ]);
 
+  // Эхлээд өдөр бүрийн нийт борлуулалтыг гаргаад, дараа нь тухайн гарагийн өдрүүдийн дунджийг авна.
   const byDow = new Map<number, number[]>();
   const byHour = new Map<number, number>();
+  const dayTotals = new Map<string, { dow: number; revenue: number }>();
+  for (const row of sales || []) {
+    if (!row.date) continue;
+    const cal = ubCalendar(new Date(row.date));
+    const prev = dayTotals.get(cal.date) || { dow: cal.dow, revenue: 0 };
+    prev.revenue += Number(row.total_revenue) || 0;
+    dayTotals.set(cal.date, prev);
+  }
+  for (const d of dayTotals.values()) byDow.set(d.dow, [...(byDow.get(d.dow) || []), d.revenue]);
   for (const row of sales || []) {
     const cal = ubCalendar(new Date(row.date));
-    const list = byDow.get(cal.dow) || [];
-    list.push(Number(row.total_revenue) || 0);
-    byDow.set(cal.dow, list);
     byHour.set(cal.hour, (byHour.get(cal.hour) || 0) + (Number(row.total_revenue) || 0));
   }
 
@@ -282,13 +347,14 @@ export async function buildPurchaseProposal(clientId: string, supplierId?: strin
 
   let supplier: { id: string; name: string; phone: string | null; email: string | null } | null = null;
   if (supplierId) {
-    const { data } = await supabaseAdmin
-      .from("suppliers")
-      .select("id, name, phone, email")
-      .eq("id", supplierId)
-      .eq("client_id", clientId)
-      .maybeSingle();
-    supplier = data;
+    supplier = checkedRow(
+      await supabaseAdmin
+        .from("suppliers")
+        .select("id, name, phone, email")
+        .eq("id", supplierId)
+        .eq("client_id", clientId)
+        .maybeSingle(),
+    );
   }
 
   return { supplier, lines, totalCost };
