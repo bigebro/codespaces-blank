@@ -583,7 +583,7 @@ export function buildCountLog(input: {
   now: string;
   workerName: string;
   workerId: string;
-  shiftId: string;
+  shiftId: string | null;
   incidentType: string;
   notes: string;
   countMethod?: string;

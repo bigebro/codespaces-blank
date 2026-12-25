@@ -307,7 +307,7 @@ export async function getShiftHandoversPackage(clientId: string, limit = 10) {
       }
     }
 
-    const cycleItems = (Array.isArray(savedChecklist) ? savedChecklist : []).map(
+    const cycleItems = (Array.isArray(savedChecklist) ? savedChecklist : []).filter((item: any) => item && item.ingredient_id).map(
       (item: any) => ({
         ...item,
         count_category: "daily_cycle_count",

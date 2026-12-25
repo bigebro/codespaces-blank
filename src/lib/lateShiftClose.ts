@@ -212,3 +212,75 @@ export function missingHoursNote(count: number): string | null {
   if (count === 1) return "Дуусах цаг нь ороогүй 1 ээлжийн цаг цалинд ороогүй байна.";
   return `Дуусах цаг нь ороогүй ${count} ээлжийн цаг цалинд ороогүй байна.`;
 }
+
+/** Тооллогыг хойшлуулсан тэмдэг: closing_checklist дотор, барааны мөр биш. */
+export const COUNT_POSTPONED = "count_postponed";
+
+export function postponedMarker(closedAt: string) {
+  return { marker: COUNT_POSTPONED, counted_at: closedAt };
+}
+
+/** Тооллогыг зөвхөн эзэн хойшлуулна. Бусад бүх үүрэг тоолоод хаана. */
+export function canPostponeCount(role: string | null | undefined): boolean {
+  return String(role || "").trim().toLowerCase() === "owner";
+}
+
+export function checklistRows(checklist: unknown): any[] {
+  let list: unknown = checklist;
+  if (typeof list === "string") {
+    try { list = JSON.parse(list); } catch { return []; }
+  }
+  return Array.isArray(list) ? list : [];
+}
+
+export function isPostponedMarker(row: any): boolean {
+  return Boolean(row && typeof row === "object" && row.marker === COUNT_POSTPONED);
+}
+
+export type PostShift = { id?: string; start_time?: string | null; is_active?: boolean | null; closing_checklist?: unknown };
+
+const timeOf = (v: string | null | undefined) => {
+  const t = new Date(String(v || "")).getTime();
+  return Number.isFinite(t) ? t : -Infinity;
+};
+
+/**
+ * Хойшлуулсан тооллого хүлээгдэж байна уу. lastEnteredAt = барааны жинхэнэ тооллого сүүлд бичигдсэн цаг (created_at).
+ * Хойшлуулснаас хойш бичигдсэн тооллого байвал хүлээгдэхгүй.
+ */
+export function postponedState(shifts: PostShift[], lastEnteredAt: string | null) {
+  let shift: PostShift | null = null;
+  let closedAt = -Infinity;
+  let laterAt: string | null = null;
+  for (const s of shifts || []) {
+    if (!s || s.is_active !== false) continue;
+    const marker = checklistRows(s.closing_checklist).find(isPostponedMarker);
+    if (!marker) continue;
+    const at = timeOf(marker.counted_at || s.start_time);
+    if (at > closedAt) { closedAt = at; shift = s; laterAt = marker.later_at || null; }
+  }
+  const pending = shift != null && Math.max(closedAt, timeOf(laterAt)) > timeOf(lastEnteredAt);
+  return { pending, shift, laterAt, postponedAt: shift ? new Date(closedAt).toISOString() : null };
+}
+
+/** «Сүүлийн тооллогоос хойш N хоног өнгөрсөн.» 2000-01-01 = хэзээ ч тоолоогүй (мөр харуулахгүй). */
+export function daysSinceCountLine(lastCountedAts: (string | null | undefined)[], nowIso: string): string | null {
+  const last = Math.max(-Infinity, ...lastCountedAts.map(timeOf));
+  if (!Number.isFinite(last) || new Date(last).getUTCFullYear() <= 2000) return null;
+  const a = new Date(`${ubDay(new Date(last))}T00:00:00+08:00`).getTime();
+  const b = new Date(`${ubDay(nowIso)}T00:00:00+08:00`).getTime();
+  const days = Math.round((b - a) / 86400000);
+  if (!(days >= 1)) return null;
+  return `Сүүлийн тооллогоос хойш ${days} хоног өнгөрсөн.`;
+}
+
+/**
+ * Хаалттай үед оруулсан тооллогын огноо. Борлуулалт ээлжийн өдрийн 12:00-д бичигддэг.
+ * Тухайн өдрийн ээлж хаагдсаны дараа (мөн орой) бол одоогийн цаг: тэр өдрийн борлуулалтаас хойш.
+ * Дараагийн ээлж нээхээс өмнө (өөр өдөр) бол өчигдрийн төгсгөл: өнөөдрийн борлуулалтаас өмнө.
+ */
+export function pendingCountDate(shifts: PostShift[], nowIso: string): string {
+  const soldToday = (shifts || []).some((s) => s?.start_time && ubDay(s.start_time) === ubDay(nowIso));
+  if (soldToday) return nowIso;
+  return new Date(ubDayEndIso(addDaysStr(ubDay(nowIso), -1))).toISOString();
+}
