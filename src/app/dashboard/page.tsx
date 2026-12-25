@@ -8,6 +8,7 @@ import { readDashboardRangeStorage, writeDashboardRangeStorage } from "../../lib
 import { roleLabel } from "../../lib/roleLabel";
 import ErrorActions from "../../components/ErrorActions";
 import LogEditModal, { LOG_EDIT_FIELD_LABELS, logEditValue } from "../../features/inventory/LogEditModal";
+import { newRowId } from "@/lib/saveQueue";
 import { displaySourceNote, logTypeLabel, staffDisplayName, wasteFeedDetail } from "../../lib/shiftCycle";
 import { planLabel } from "../../lib/planLabel";
 import { SignedImg } from "../../components/shared/SignedImg";
@@ -2187,7 +2188,6 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
     if (isNonFood && !nonFoodName) return;
     if (!logQty) return;
 
-    setLoading(true);
     const parsedQty = parseFloat(logQty);
     const finalQty = isNonFood
       ? Math.abs(parsedQty)
@@ -2198,11 +2198,21 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
     const finalType = isNonFood ? "purchase" : logType;
     const currentDate = new Date().toISOString();
 
+    const draft = { selectedIngredientId, nonFoodName, isNonFood, logQty, logNote, logCost };
+    // Маягт шууд цэвэрлэгдэнэ; амжилтгүй бол бичсэн утга буцаж ирнэ.
+    setSelectedIngredientId("");
+    setNonFoodName("");
+    setIsNonFood(false);
+    setLogQty("");
+    setLogNote("");
+    setLogCost("");
+    const rowId = newRowId();
     try {
       const { data: logData, error } = await supabase
         .from("inventory_logs")
         .insert([
           {
+            id: rowId,
             client_id: activeClient, //
             ingredient_id: isNonFood ? null : selectedIngredientId,
             non_food_item: isNonFood ? nonFoodName : null,
@@ -2217,21 +2227,20 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         .select()
         .single();
 
-      if (error) throw error;
-
-      if (logData) {
-        setSelectedIngredientId("");
-        setNonFoodName("");
-        setIsNonFood(false);
-        setLogQty("");
-        setLogNote("");
-        setLogCost("");
-        await fetchDatabaseData(activeClient);
-      }
+      if (error && error.code === "23505") {
+        const { data: mine } = await supabase.from("inventory_logs").select("id").eq("id", rowId).eq("client_id", activeClient).maybeSingle();
+        if (!mine) throw error;
+      } else if (error) throw error;
+      void logData;
+      await fetchDatabaseData(activeClient);
     } catch (err: any) {
+      setSelectedIngredientId(draft.selectedIngredientId);
+      setNonFoodName(draft.nonFoodName);
+      setIsNonFood(draft.isNonFood);
+      setLogQty(draft.logQty);
+      setLogNote(draft.logNote);
+      setLogCost(draft.logCost);
       setErrorToast(`Бүртгэл хийхэд алдаа гарлаа: ${err.message}`);
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -4096,6 +4105,7 @@ salesLogs
           name={ingredients.find((i) => i.id === editingLog.ingredient_id)?.name || editingLog.non_food_item || "—"}
           unit={ingredients.find((i) => i.id === editingLog.ingredient_id)?.unit || "ш"}
           onClose={() => setEditingLog(null)}
+          onFailed={(log) => setEditingLog((prev: any) => prev || log)}
           onSaved={(saved, edits) => {
             setInventoryLogs((prev) => prev.map((row) => (row.id === saved.id ? { ...row, ...saved } : row)));
             if (edits.length) {

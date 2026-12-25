@@ -154,11 +154,19 @@ export default function InventoryTab({
     setIngredients((prev) =>
       prev.map((ing) => (ing.id === id ? { ...ing, [column]: finalVal } : ing)),
     );
+    const before = ingredients.find((ing) => ing.id === id)?.[column];
     // Update Supabase securely in the background [3]
-    await supabase
+    const { error } = await supabase
       .from("ingredients")
       .update({ [column]: finalVal })
       .eq("id", id);
+    if (error) {
+      // Хадгалагдаагүй: хуучин утгыг буцааж, шалтгааныг хэлнэ.
+      setIngredients((prev) =>
+        prev.map((ing) => (ing.id === id ? { ...ing, [column]: before } : ing)),
+      );
+      alert(`Хадгалагдсангүй: ${error.message}`);
+    }
   };
 // GRID ТООЛЛОГО БӨӨНӨӨР ХАДГАЛАХ
   const handleBulkSave = async () => {

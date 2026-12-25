@@ -22,12 +22,15 @@ export default function LogEditModal({
   unit,
   onClose,
   onSaved,
+  onFailed,
 }: {
   log: any;
   name: string;
   unit: string;
   onClose: () => void;
   onSaved: (log: any, edits: any[]) => void;
+  /** Ард нь хадгалах үед амжилтгүй болбол цонхыг бичсэн утгатай нь буцааж нээнэ. */
+  onFailed?: (log: any) => void;
 }) {
   const isPurchase = log.type === "purchase";
   const [qty, setQty] = useState(String(Math.abs(Number(log.quantity) || 0)));
@@ -41,6 +44,9 @@ export default function LogEditModal({
   const save = async () => {
     setSaving(true);
     setError("");
+    // «Орц» / «Зардал» солиогүй бол цонх шууд хаагдана; needs_create асуулт гарч болзошгүй үед хариу хүлээнэ.
+    const background = !(isPurchase && kind !== savedKind);
+    if (background) onClose();
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const res = await fetch("/api/inventory/edit", {
@@ -59,6 +65,7 @@ export default function LogEditModal({
       });
       const json = await res.json().catch(() => ({}));
       if (res.status === 409 && json.code === "needs_create") {
+        if (background) onFailed?.(log);
         setConfirmCreate(true);
         setError(json.message || "Каталогт алга. «Орц» болговол шинэ орц үүснэ.");
         return;
@@ -67,6 +74,11 @@ export default function LogEditModal({
       onSaved(json.log || log, json.edits || []);
       onClose();
     } catch (err: any) {
+      if (background) {
+        onFailed?.(log);
+        alert(`Засвар хадгалагдсангүй: ${err?.message || "Дахин оролдоно уу."}`);
+        return;
+      }
       setError(err?.message || "Засвар хадгалагдсангүй.");
     } finally {
       setSaving(false);
