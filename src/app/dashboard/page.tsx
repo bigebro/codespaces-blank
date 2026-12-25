@@ -98,6 +98,7 @@ import OwnerWasteForm from "@/features/inventory/OwnerWasteForm";
 import { AutoPilotChange } from "@/types/dashboard";
 import ImportTab from "@/features/imports/ImportTab";
 import TasksTab from "@/features/tasks/TasksTab";
+import MissingZSalesNotice from "@/components/MissingZSalesNotice";
 import SettingsTab from "@/features/settings/SettingsTab";
 import AlertsPanel from "@/features/alerts/AlertsPanel";
 import AiCfoChat from "@/features/ai-cfo/AiCfoChat";
@@ -2963,6 +2964,10 @@ salesLogs
                   {userRole === "owner" && (
                   <KeepAliveTab key={activeClient} active={activeTab === "dashboard"}>
                     <>
+                      <MissingZSalesNotice
+                        clientId={activeClient}
+                        onEnterSales={() => setActiveTab("import")}
+                      />
                       {tenantInfo && tenantInfo.daysLeft <= 3 && (
                         <div className="mb-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
                           {tenantInfo.daysLeft < 0
