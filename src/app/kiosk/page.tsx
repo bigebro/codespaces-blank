@@ -387,17 +387,24 @@ async function uploadEvidencePhoto(
       typeof window !== "undefined"
         ? localStorage.getItem("kiosk_device_token") || ""
         : "";
-    if (!deviceToken) return null;
+    if (!deviceToken) {
+      if (folder !== "pos_z_reports") alert("Зураг хадгалагдсангүй. Бичлэг зураггүй хадгалагдана.");
+      return null;
+    }
     const form = new FormData();
     form.append("deviceToken", deviceToken);
     form.append("folder", folder);
     form.append("file", compressedFile);
     const res = await fetch("/api/kiosk/upload", { method: "POST", body: form });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || !json.path) return null;
+    if (!res.ok || !json.path) {
+      if (folder !== "pos_z_reports") alert("Зураг хадгалагдсангүй. Бичлэг зураггүй хадгалагдана.");
+      return null;
+    }
     return json.path as string;
   } catch (err) {
     console.error("Storage upload error:", err);
+    if (folder !== "pos_z_reports") alert("Зураг хадгалагдсангүй. Бичлэг зураггүй хадгалагдана.");
     return null;
   }
 }
@@ -1159,6 +1166,8 @@ function KioskPage() {
     | "pending_count"
   >("initializing");
   const [zRetake, setZRetake] = useState(false);
+  // Z зураг хоёр удаа хадгалагдаагүй: тооллогоо алдахгүйгээр дэлгэц дээр үлдээж, дахин оролдох эсвэл зураггүй хаахыг асууна.
+  const [zUploadFailed, setZUploadFailed] = useState(false);
   const [zBgNote, setZBgNote] = useState(false);
   // Z тайлан хадгалагдаагүй эсвэл эзний шалгалтад үлдсэн бол таблетад шууд харуулах богино мөр.
   const [zResultNote, setZResultNote] = useState<string | null>(null);
@@ -2261,7 +2270,7 @@ const initKioskContext = async () => {
       setCountStreak(Number(plan.streak) || 0);
       setCounts({});
       setActualCashDrawer("");
-      setPosZFile(null);
+      setPosZFile(null); setZUploadFailed(false);
       setStep("close_shift");
     } catch (err: any) {
       setMsgTone("error");
@@ -2319,7 +2328,7 @@ const initKioskContext = async () => {
 
   // 0 МИЛЛИСЕКУНДЭД ШУУД ХААГДАЖ ГАРДАГ ХАМГИЙН ХУРДАН ХААЛТ
 
-const handleCloseShift = async (skipRead = false) => {
+const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
     if (!postponeClose && (!cycleResult || cycleResult.counts.length === 0)) {
       setMsg("Эхлээд тооллогоо дуусгана уу.");
       return;
@@ -2397,7 +2406,15 @@ const handleCloseShift = async (skipRead = false) => {
       let posZUrl = null;
       if (fileToUpload) {
         posZUrl = await uploadEvidencePhoto(fileToUpload, "pos_z_reports");
+        if (!posZUrl) posZUrl = await uploadEvidencePhoto(fileToUpload, "pos_z_reports");
       }
+      if (fileToUpload && !posZUrl && !withoutPhoto) {
+        releaseSaveLock(closeSaveRef);
+        setZUploadFailed(true);
+        setMsg("Z тайлангийн зураг хадгалагдсангүй. Тооллого, касс хэвээр байна. Дахин оролдох эсвэл зураггүй хаана уу.");
+        return;
+      }
+      setZUploadFailed(false);
 
       await kioskOps("shift.close", {
         id: currentShift?.id,
@@ -2484,7 +2501,7 @@ const handleCloseShift = async (skipRead = false) => {
       setCounts({});
       setCycleResult(null);
       setCloseItems([]);
-      setPosZFile(null);
+      setPosZFile(null); setZUploadFailed(false);
       setActualCashDrawer("");
 
       await fetchKioskData(tenantClientId);
@@ -3013,7 +3030,7 @@ const handleCloseShift = async (skipRead = false) => {
                       setPostponeClose(true);
                       setCycleResult(null);
                       setActualCashDrawer("");
-                      setPosZFile(null);
+                      setPosZFile(null); setZUploadFailed(false);
                       setStep("close_shift");
                     }}
                     className="shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 font-black px-3 py-2 rounded-lg text-xs cursor-pointer"
@@ -5334,6 +5351,29 @@ const handleCloseShift = async (skipRead = false) => {
                         <p className="text-xs font-bold text-emerald-300">Зураг сонгогдлоо</p>
                       </div>
                     ) : null}
+                    {zUploadFailed && (
+                      <div className="mb-1.5 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2 space-y-1.5">
+                        <p className="text-xs font-bold text-amber-300">Z тайлангийн зураг хадгалагдсангүй. Тооллого, касс хэвээр байна.</p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCloseShift()}
+                            disabled={isAiLoading}
+                            className="flex-1 bg-white text-zinc-950 font-black py-2 rounded-lg text-xs disabled:opacity-40 cursor-pointer"
+                          >
+                            Дахин оролдох
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCloseShift(false, true)}
+                            disabled={isAiLoading}
+                            className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-2 rounded-lg text-xs disabled:opacity-40 cursor-pointer"
+                          >
+                            Зураггүй хаах
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {zRetake && (
                       <div className="mb-1.5 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2 space-y-1.5">
                         <p className="text-xs font-bold text-amber-300">{Z_MSG.retake}</p>
@@ -5356,7 +5396,7 @@ const handleCloseShift = async (skipRead = false) => {
                         className="hidden"
                         onChange={(e) => {
                           if (e.target.files?.[0]) {
-                            setPosZFile(e.target.files[0]);
+                            setPosZFile(e.target.files[0]); setZUploadFailed(false);
                             setZRetake(false);
                           }
                         }}
@@ -5375,7 +5415,7 @@ const handleCloseShift = async (skipRead = false) => {
                         className="hidden"
                         onChange={(e) => {
                           if (e.target.files?.[0]) {
-                            setPosZFile(e.target.files[0]);
+                            setPosZFile(e.target.files[0]); setZUploadFailed(false);
                             setZRetake(false);
                           }
                         }}
