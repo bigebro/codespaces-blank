@@ -9,7 +9,7 @@ import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/s
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
-import { CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
 import { ubDay } from "@/lib/ubDate";
 
 
@@ -32,13 +32,16 @@ async function serverHoursAsk(
       .limit(60),
   ]);
   const staff = new Set((shiftLogs || []).map((row: { staff_id?: string | null }) => row.staff_id).filter(Boolean));
+  const name = String(shift.character_role || "");
+  const prefill = prefillEndClock(past || [], name, shift.start_time);
   return hoursAsk({
     startTime: shift.start_time,
     nowIso,
     salaryType: profile?.salary_type ?? "hourly",
     role: profile?.role ?? worker.role,
     staffCount: Math.max(1, staff.size),
-    prefill: prefillEndClock(past || [], String(shift.character_role || "")),
+    prefill,
+    askEmpty: !prefill && Boolean(prefillEndClock(past || [], name)),
     samePerson: worker.workerName === String(shift.character_role || ""),
   });
 }
@@ -481,9 +484,13 @@ export async function POST(request: Request) {
           is_active: false,
           end_time: endTime,
           pos_z_image_url: body.pos_z_image_url || null,
-          closing_checklist: postponed
-            ? [...(Array.isArray(body.closing_checklist) ? body.closing_checklist.filter((r: any) => r && !r.ingredient_id) : []), postponedMarker(nowIso)]
-            : body.closing_checklist || [],
+          closing_checklist: [
+            ...(postponed
+              ? [...(Array.isArray(body.closing_checklist) ? body.closing_checklist.filter((r: any) => r && !r.ingredient_id) : []), postponedMarker(nowIso)]
+              : Array.isArray(body.closing_checklist) ? body.closing_checklist : []),
+            // Зураггүй хаасан бол хэн хаасныг тэмдэглэнэ: эзний «Борлуулалт ороогүй ээлж» жагсаалтад гарна.
+            ...(body.pos_z_image_url ? [] : [zPhotoMissingMarker(nowIso, worker.workerName)]),
+          ],
         })
         .eq("id", id)
         .eq("client_id", worker.clientId);

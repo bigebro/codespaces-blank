@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { parseStoredObject } from "@/lib/storagePath";
+import { isOwnStoragePath } from "@/lib/storageFolder";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
   if (!parsed || "external" in parsed || parsed.bucket !== "brand_assets") {
     return NextResponse.json({ logoUrl: null });
   }
-  if (!parsed.path.startsWith(`${device.client_id}/`)) {
+  if (!isOwnStoragePath(device.client_id, parsed.path)) {
     return NextResponse.json({ logoUrl: null }, { status: 403 });
   }
 

@@ -6,6 +6,7 @@ import { checkZReportImage, readZReportImage, zImageMime } from "@/lib/gemini";
 import { ubDay, ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
 import { Z_MSG, Z_SECOND_MSG, aliasMatchesOf, compareAgainstDayReadings, evaluateZReads, normalizeZRead, type ZCompareRead, type ZLearned, type ZProduct } from "@/lib/zReport";
 import { dayHasSales, insertSales, readSidecar, writeSidecar } from "@/lib/zReportServer";
+import { isOwnStoragePath } from "@/lib/storageFolder";
 
 // after() ажил энэ хугацааны дотор дуусах ёстой (Vercel).
 export const maxDuration = 60;
@@ -194,7 +195,7 @@ export async function POST(request: Request) {
     const day = ubDay(shift.start_time);
     const shiftImage = (shift.pos_z_image_url as string | null) || null;
     const usedImage =
-      typeof body.imagePath === "string" && body.imagePath.startsWith(clientId + "/pos_z_reports/")
+      typeof body.imagePath === "string" && isOwnStoragePath(clientId, body.imagePath, "pos_z_reports")
         ? body.imagePath
         : shiftImage;
 
