@@ -14,7 +14,7 @@ import { getPostponed, savePostponed } from "./catchupReturn";
 import { missingRecipeList, profitLockState } from "@/lib/profitLock";
 import { planCatchup, type CatchupAnswers, type CatchupData } from "@/lib/reportCatchup";
 import { readCatchupData } from "@/lib/reportCatchupLoad";
-import { countStillPossible, ownerNextSteps, STEPS_FAILED_TEXT, STEPS_LOADING_TEXT, type LoadState, type OwnerStep } from "@/lib/ownerSteps";
+import { ownerNextSteps, STEPS_FAILED_TEXT, STEPS_LOADING_TEXT, type LoadState, type OwnerStep } from "@/lib/ownerSteps";
 import { readOwnerShifts, readOwnerZ, type OwnerShiftRow, type ZReviewRow } from "@/lib/ownerStepsLoad";
 import type { ZMissingItem } from "@/lib/zSalesMissing";
 
@@ -172,9 +172,6 @@ export default function DataGradePanel({
     setPostponeTick((n) => n + 1);
   };
   const catchupToday = ubDay(new Date());
-  const catchupCountDue = (Array.isArray(liveAnalytics?.fix_list) ? liveAnalytics.fix_list : []).some((row: any) =>
-    countStillPossible(row, catchupEnd, catchupToday),
-  );
   // Энэ хугацаанд зарагдсан (хэрэглэсэн) барааны дутуу үнэ л алхам болно.
   const priceRows: Grade[] = (Array.isArray(liveAnalytics?.fix_list) ? liveAnalytics.fix_list : []).filter(
     (row: Grade) => row?.action === "price" && row.fixable !== false && Number(row.theoretical_qty || 0) > 0,
@@ -191,7 +188,6 @@ export default function DataGradePanel({
         today: catchupToday,
         recipeMissing: Boolean(liveAnalytics?.financial_ladder?.has_unmapped_recipes),
         priceMissing: priceRows.length,
-        countDue: catchupCountDue,
       }, getPostponed(catchupKey))
     : null;
   const board = dashboardTrust(liveAnalytics);
@@ -501,7 +497,10 @@ export default function DataGradePanel({
       );
     }
     const answerList = catchupData ? (
-      <CatchupAnswerList answers={catchupData.answers} startDay={catchupStart} endDay={catchupEnd} onAnswers={saveAnswers} />
+      <>
+        {catchupPlan?.note && <p className="text-sm text-zinc-400">{catchupPlan.note}</p>}
+        <CatchupAnswerList answers={catchupData.answers} startDay={catchupStart} endDay={catchupEnd} onAnswers={saveAnswers} />
+      </>
     ) : null;
     // Юу ч үлдээгүй бол алхмууд алга болж, бүтэн тайлан өөрөө нээлттэй.
     if (stepsResult.status === "complete") return answerList;
