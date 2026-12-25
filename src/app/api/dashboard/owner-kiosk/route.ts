@@ -3,11 +3,12 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import {
   OWNER_KIOSK_COOKIE,
   OWNER_KIOSK_HOURS,
-  canGrantOwnerKiosk,
   chooseDevice,
   clearOwnerKiosk,
   cookieBase,
   ownerKioskAllowed,
+  ownerKioskRefusal,
+  type OwnerKioskRefusal,
   readBrowserState,
   signOwnerKiosk,
 } from "@/lib/ownerKiosk";
@@ -32,7 +33,8 @@ export async function GET(request: Request) {
     const { row, error } = await deviceByToken(token);
     if (error) return NextResponse.json({ ownerKiosk: false });
     const active = row && row.is_active ? row.client_id : null;
-    return NextResponse.json({ ownerKiosk: ownerKioskAllowed(state, active) });
+    const allowed = ownerKioskAllowed(state, active);
+    return NextResponse.json({ ownerKiosk: allowed, ownerId: allowed ? state.owner?.uid : undefined });
   } catch {
     return NextResponse.json({ ownerKiosk: false });
   }
@@ -53,26 +55,27 @@ export async function POST(request: Request) {
     if (!auth.user) return NextResponse.json({ ok: false, message: "Нэвтрэлт олдсонгүй." }, { status: 401 });
     const { data: profile, error: profileError } = await supabaseAdmin
       .from("profiles")
-      .select("id, client_id, role")
+      .select("id, client_id, role, pin_code")
       .eq("id", auth.user.id)
       .maybeSingle();
     if (profileError) return NextResponse.json({ ok: false, message: "Киоск нээж чадсангүй. Дахин оролдоно уу." }, { status: 500 });
     if (!profile?.client_id) return NextResponse.json({ ok: false, message: "Энэ үйлдлийг зөвхөн эзэн хийнэ." }, { status: 403 });
 
     const state = readBrowserState(request.headers.get("cookie"));
-    const plain = () => {
-      const res = NextResponse.json({ ok: true, ownerKiosk: false });
+    const plain = (reason: OwnerKioskRefusal) => {
+      const res = NextResponse.json({ ok: true, ownerKiosk: false, reason });
       clearOwnerKiosk(res);
       return res;
     };
-    if (!canGrantOwnerKiosk({ role: profile.role, locked: state.locked, shared: state.shared })) return plain();
+    const refusal = ownerKioskRefusal({ role: profile.role, locked: state.locked, shared: state.shared });
+    if (refusal) return plain(refusal);
 
     const sent = String(body?.deviceToken || "").trim();
     const { row, error } = await deviceByToken(sent);
     if (error) return NextResponse.json({ ok: false, message: "Киоск нээж чадсангүй. Дахин оролдоно уу." }, { status: 500 });
     const choice = chooseDevice(sent, row, profile.client_id);
     // Өөр салбарт холбогдсон төхөөрөмжийн токеныг солихгүй, энгийн киоск нээлт гэж үзнэ.
-    if (choice === "other_cafe") return plain();
+    if (choice === "other_cafe") return plain("other_cafe");
 
     let deviceToken = sent;
     if (choice === "create") {
@@ -90,7 +93,14 @@ export async function POST(request: Request) {
       if (insertError) return NextResponse.json({ ok: false, message: "Киоск нээж чадсангүй. Дахин оролдоно уу." }, { status: 500 });
     }
 
-    const res = NextResponse.json({ ok: true, ownerKiosk: true, deviceToken, clientId: profile.client_id });
+    const res = NextResponse.json({
+      ok: true,
+      ownerKiosk: true,
+      deviceToken,
+      clientId: profile.client_id,
+      ownerId: profile.id,
+      hasPin: Boolean(String(profile.pin_code || "").trim()),
+    });
     res.cookies.set(OWNER_KIOSK_COOKIE, signOwnerKiosk(profile.id, profile.client_id), {
       ...cookieBase,
       maxAge: OWNER_KIOSK_HOURS * 3600,

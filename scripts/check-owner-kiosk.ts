@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
   canGrantOwnerKiosk,
+  canClearShared,
   chooseDevice,
+  clearSharedDevice,
+  ownerKioskRefusal,
   ownerKioskAllowed,
   readOwnerKiosk,
   shouldLockOnKioskLoad,
@@ -12,6 +15,7 @@ import {
   OWNER_KIOSK_COOKIE,
   SHARED_COOKIE,
 } from "../src/lib/ownerKiosk";
+import { isLeftoverWorker } from "../src/lib/leftoverWorker";
 import { signWorkerToken } from "../src/lib/kioskAuth";
 
 let n = 0;
@@ -76,6 +80,35 @@ ok("other cafe refused", () => {
   assert.equal(ownerKioskAllowed(s, "other-cafe"), false);
   assert.equal(shouldLockOnKioskLoad(s, null), true);
   assert.equal(chooseDevice("tok", { client_id: "other-cafe", is_active: true }, cafe), "other_cafe");
+});
+
+ok("shared mark clears only for owner, right password, own choice", () => {
+  assert.equal(canClearShared({ role: "owner", passwordOk: true, myDevice: true }), true);
+  assert.equal(canClearShared({ role: "owner", passwordOk: true, myDevice: undefined }), false);
+  assert.equal(canClearShared({ role: "owner", passwordOk: true, myDevice: "true" }), false);
+  assert.equal(canClearShared({ role: "owner", passwordOk: false, myDevice: true }), false);
+  assert.equal(canClearShared({ role: "barista", passwordOk: true, myDevice: true }), false);
+  assert.equal(canClearShared({ role: "manager", passwordOk: true, myDevice: true }), false);
+  const set: Array<[string, string, { maxAge?: number }]> = [];
+  clearSharedDevice({ cookies: { set: (n: string, v: string, o: { maxAge?: number }) => void set.push([n, v, o]) } } as never);
+  assert.equal(set.length, 1);
+  assert.equal(set[0][0], SHARED_COOKIE);
+  assert.equal(set[0][2].maxAge, 0);
+});
+
+ok("refusal says why", () => {
+  assert.equal(ownerKioskRefusal({ role: "owner", locked: false, shared: false }), null);
+  assert.equal(ownerKioskRefusal({ role: "owner", locked: false, shared: true }), "shared");
+  assert.equal(ownerKioskRefusal({ role: "owner", locked: true, shared: true }), "shared");
+  assert.equal(ownerKioskRefusal({ role: "owner", locked: true, shared: false }), "locked");
+  assert.equal(ownerKioskRefusal({ role: "barista", locked: false, shared: false }), "not_owner");
+});
+
+ok("leftover barista session dropped, owner's kept", () => {
+  assert.equal(isLeftoverWorker(signWorkerToken({ did: "d1", cid: cafe, wid: "b1" }), "u1"), true);
+  assert.equal(isLeftoverWorker(signWorkerToken({ did: "d1", cid: "кафе-н", wid: "u1" }), "u1"), false);
+  assert.equal(isLeftoverWorker("", "u1"), false);
+  assert.equal(isLeftoverWorker("broken", "u1"), true);
 });
 
 ok("device choice and roles", () => {
