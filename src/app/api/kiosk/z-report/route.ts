@@ -3,9 +3,9 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskWorker } from "@/lib/kioskAuth";
 import { zReaderGate } from "@/lib/subscription";
 import { checkZReportImage, readZReportImage, zImageMime } from "@/lib/gemini";
-import { ubDay } from "@/lib/ubDate";
-import { Z_MSG, aliasMatchesOf, evaluateZReads, normalizeZRead, type ZLearned, type ZProduct } from "@/lib/zReport";
-import { dayHasSales, insertSales, writeSidecar } from "@/lib/zReportServer";
+import { ubDay, ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
+import { Z_MSG, Z_SECOND_MSG, aliasMatchesOf, compareAgainstDayReadings, evaluateZReads, normalizeZRead, type ZCompareRead, type ZLearned, type ZProduct } from "@/lib/zReport";
+import { dayHasSales, insertSales, readSidecar, writeSidecar } from "@/lib/zReportServer";
 
 // after() ажил энэ хугацааны дотор дуусах ёстой (Vercel).
 export const maxDuration = 60;
@@ -23,17 +23,45 @@ type Ctx = {
   imageBase64: string;
   mimeType: string;
   workerName: string;
+  shiftId: string;
 };
+
+
+// Тухайн бизнесийн өдрийн бусад Z тайлангийн уншилтууд (энэ ээлжийнхээс бусад).
+async function dayReadings(clientId: string, day: string, shiftId: string): Promise<{ read: ZCompareRead; hasSavedLines: boolean }[]> {
+  const { data } = await supabaseAdmin
+    .from("shifts")
+    .select("id, pos_z_image_url")
+    .eq("client_id", clientId)
+    .gte("start_time", ubDayStartIso(day))
+    .lte("start_time", ubDayEndIso(day))
+    .neq("id", shiftId)
+    .not("pos_z_image_url", "is", null)
+    .order("start_time", { ascending: true })
+    .limit(20);
+  const out: { read: ZCompareRead; hasSavedLines: boolean }[] = [];
+  for (const row of (data || []) as { pos_z_image_url: string | null }[]) {
+    const side = await readSidecar(row.pos_z_image_url, clientId);
+    if (!side || !Array.isArray(side.lines) || !side.lines.length) continue;
+    if (!["saved", "partial", "review", "duplicate"].includes(String(side.status))) continue;
+    const savedLines = (Array.isArray(side.saved) ? side.saved.length : 0) + (Array.isArray(side.picked) ? side.picked.length : 0);
+    out.push({ read: { lines: side.lines, total: side.report_total ?? null }, hasSavedLines: savedLines > 0 && side.status !== "review" });
+  }
+  return out;
+}
+
+function secondMessage(reason: string): string {
+  if (reason === "cumulative") return Z_SECOND_MSG.cumulative;
+  if (reason === "no_saved_reading") return Z_SECOND_MSG.noSaved;
+  return Z_SECOND_MSG.review;
+}
 
 // Ээлж хаагдсаны дараа дэвсгэрт ажиллана: хоёр уншилт, шалгалт, хадгалалт, эцсийн JSON.
 async function readInBackground(c: Ctx) {
   const base = { image_path: c.usedImage, business_date: c.day };
   try {
-    // Давхар тоолохгүй: хадгалахаас өмнө дахин шалгана.
-    if ((await dayHasSales(c.clientId, c.day)).length) {
-      await writeSidecar(c.shiftImage, c.clientId, { ...base, status: "duplicate" });
-      return;
-    }
+    // Өдөрт борлуулалт аль хэдийн байвал уншаад эхний уншилттай тулгана (доор).
+    const dayHadSales = (await dayHasSales(c.clientId, c.day)).length > 0;
     const [{ data: productRows, error: productErr }, { data: learnedRows, error: learnedErr }] = await Promise.all([
       supabaseAdmin.from("products").select("name, selling_price").eq("client_id", c.clientId),
       supabaseAdmin.from("learned_menus").select("pos_name, official_product_name").eq("client_id", c.clientId),
@@ -60,8 +88,44 @@ async function readInBackground(c: Ctx) {
       await writeSidecar(c.shiftImage, c.clientId, { ...base, status: "no_lines" });
       return;
     }
-    if ((await dayHasSales(c.clientId, c.day)).length) {
-      await writeSidecar(c.shiftImage, c.clientId, { ...base, status: "duplicate" });
+    if (dayHadSales || (await dayHasSales(c.clientId, c.day)).length) {
+      const others = await dayReadings(c.clientId, c.day, c.shiftId);
+      let verdict = compareAgainstDayReadings(others, { lines: decision.lines, total: decision.total }, [...decision.confident]);
+      // Хоёр дахь уншилтад эргэлзээтэй мөр байвал зөрүүг найдвартай гаргахгүй: эзэн шалгана.
+      if (verdict.kind === "review" && decision.uncertain.length && verdict.reason !== "no_saved_reading") {
+        verdict = { kind: "review", reason: "unclear", suggested: [] };
+      }
+      if (verdict.kind === "duplicate") {
+        await writeSidecar(c.shiftImage, c.clientId, { ...base, status: "duplicate", report_total: decision.total, lines: decision.lines });
+        return;
+      }
+      // Эзний шалгалт: юу ч автоматаар хадгалахгүй. Мөрүүдийг эзэн өөрөө шийднэ.
+      const reviewLines = verdict.reason === "cumulative" ? verdict.suggested : [...decision.confident, ...decision.uncertain.map((u) => ({
+        zName: u.zName,
+        productName: u.suggestion || u.zName,
+        qty: u.qty,
+        revenue: u.amount ?? 0,
+      }))];
+      await writeSidecar(c.shiftImage, c.clientId, {
+        ...base,
+        status: "review",
+        review_reason: verdict.reason,
+        message: secondMessage(verdict.reason),
+        report_total: decision.total,
+        lines: decision.lines,
+        saved: [],
+        saved_ids: [],
+        uncertain: reviewLines.map((l, i) => ({
+          key: "r" + i,
+          zName: l.zName,
+          qty: l.qty,
+          amount: l.revenue,
+          unitPrice: null,
+          suggestion: l.productName,
+          menuPrice: null,
+          reasons: [verdict.reason === "cumulative" ? "Өдрийн нийлбэрээс эхний Z тайлангийн зөрүү" : "Хоёр дахь Z тайлан, эзэн шалгана"],
+        })),
+      });
       return;
     }
     const savedIds = await insertSales(c.clientId, c.day, decision.confident);
@@ -107,6 +171,15 @@ export async function POST(request: Request) {
       return reply(bad ? { ok: true, status: "retake", message: Z_MSG.retake } : { ok: true, status: "ok" });
     }
 
+    // Таблет хаасны дараа үр дүнг асууна.
+    if (action === "status") {
+      const sid = String(body.shiftId || "");
+      const { data: st } = await supabaseAdmin.from("shifts").select("id, pos_z_image_url").eq("id", sid).eq("client_id", clientId).maybeSingle();
+      if (!st) return reply({ ok: false, message: "Ээлж олдсонгүй." }, 404);
+      const side = await readSidecar((st.pos_z_image_url as string | null) || null, clientId);
+      return reply({ ok: true, status: side?.status || "none", message: side?.message || null });
+    }
+
     if (action !== "read") return reply({ ok: false, message: "Үйлдэл буруу." }, 400);
 
     const shiftId = String(body.shiftId || "");
@@ -125,18 +198,14 @@ export async function POST(request: Request) {
         ? body.imagePath
         : shiftImage;
 
-    // Давхар тоолохгүй: AI дуудахаас өмнө шалгана.
-    if ((await dayHasSales(clientId, day)).length) {
-      await writeSidecar(shiftImage, clientId, { status: "duplicate", image_path: usedImage, business_date: day });
-      return reply({ ok: true, status: "duplicate", businessDate: day });
-    }
+    // Өдөрт борлуулалт байсан ч уншина: дэвсгэрт эхний уншилттай тулгана.
     if (!imageBase64) {
       await writeSidecar(shiftImage, clientId, { status: "retake", reason: "no_image", image_path: usedImage, business_date: day });
       return reply({ ok: true, status: "retake", businessDate: day });
     }
 
     await writeSidecar(shiftImage, clientId, { status: "pending", image_path: usedImage, business_date: day });
-    after(() => readInBackground({ clientId, day, shiftImage, usedImage, imageBase64, mimeType, workerName: worker.workerName }));
+    after(() => readInBackground({ clientId, day, shiftImage, usedImage, imageBase64, mimeType, workerName: worker.workerName, shiftId }));
     return reply({ ok: true, status: "pending", businessDate: day });
   } catch (e: any) {
     console.error("z-report route error:", e?.message || e);

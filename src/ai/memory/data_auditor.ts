@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { createEmbedding } from "./memory.service";
 import { MODELS } from "@/lib/ai/models";
 import { calculateMatchScore } from "@/lib/autoReconcile";
+import { findRecipeNameMatch } from "@/lib/drinkSize";
 
 export type AuditFinding = {
   title: string;
@@ -65,9 +66,7 @@ export async function runNightlyAuditForTenant(clientId: string): Promise<{ anom
   const usedByIng = new Map<string, number>();
   for (const sale of sales || []) {
     const name = String(sale.product_name || "").trim().toLowerCase();
-    const key = recipeByProduct.has(name)
-      ? name
-      : recipeKeys.find((candidate) => calculateMatchScore(name, candidate) >= 0.8);
+    const key = recipeByProduct.has(name) ? name : findRecipeNameMatch(name, recipeKeys, calculateMatchScore);
     if (!key) continue;
     const sold = Number(sale.quantity_sold) || 0;
     for (const row of recipeByProduct.get(key) || []) {

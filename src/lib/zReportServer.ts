@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
 import { sanitizeName } from "@/lib/autoReconcile";
+import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { businessDateIso, zSidecarPath, type ZProduct, type ZSaveLine } from "@/lib/zReport";
 
 export const Z_BUCKET = "receipts_evidence";
@@ -72,7 +73,10 @@ export async function confirmPicks(input: {
   const { clientId, day } = input;
   const saved = new Set(input.savedIds);
   const existing = await dayHasSales(clientId, day);
-  if (existing.some((id) => !saved.has(id))) return { status: "duplicate" };
+  // Хоёр дахь Z тайлангийн эзний шалгалт: эзэн өөрөө сонгосон мөрийг л нэмнэ.
+  // review_reason нь эхний баталгаажуулалтын дараа төлөв «partial» болсон ч үлдэнэ.
+  const ownerReview = input.prev?.status === "review" || Boolean(input.prev?.review_reason);
+  if (!ownerReview && existing.some((id) => !saved.has(id))) return { status: "duplicate" };
 
   const { data: productRows } = await supabaseAdmin.from("products").select("name, selling_price").eq("client_id", clientId);
   const byKey = new Map(((productRows || []) as ZProduct[]).map((p) => [sanitizeName(p.name), p]));
@@ -85,7 +89,7 @@ export async function confirmPicks(input: {
     const zName = String(raw?.zName || "").replace(/\s+/g, " ").trim();
     if (!product || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(revenue) || revenue < 0) continue;
     picks.push({ zName, productName: product.name, qty, revenue });
-    if (zName && sanitizeName(zName) !== sanitizeName(product.name)) {
+    if (zName && sanitizeName(zName) !== sanitizeName(product.name) && !aliasCrossesSizes(zName, product.name)) {
       learnedBatch.push({ client_id: clientId, pos_name: zName, official_product_name: product.name });
     }
   }
