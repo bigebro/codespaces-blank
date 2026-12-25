@@ -43,7 +43,8 @@ export function formatFinanceSummaryAnswer(data: any, label: string): string {
     const count = Number.isFinite(total) && total > 0 ? `, ${verified} / ${total} бараа баталгаажсан` : "";
     cogsNote = ` (жороор тооцсон онолын өртөг орсон${count})`;
   }
-  const taxMode = String(tax.tax_mode || "").replace(/\s*\([^)]*\)/g, "").trim();
+  // «(ашгаас)» / «(орлогоос)» нь 1%-ийн хоёр сонголтыг ялгадаг тул хаалтыг хасахгүй.
+  const taxMode = String(tax.tax_mode || "").trim();
 
   return [
     label,
