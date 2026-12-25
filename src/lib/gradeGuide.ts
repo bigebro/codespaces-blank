@@ -1,5 +1,6 @@
 import { displayUnit, UNEXPLAINED_GAP_HINT } from "@/lib/shiftCycle";
 import { STATUS_LABEL, normalizeStatus } from "@/lib/honestDashboard";
+import { stretchValue, type StretchGap } from "@/lib/countStretch";
 
 export type GradeGuideInput = {
   status?: string;
@@ -18,6 +19,8 @@ export type GradeGuideInput = {
   gap_qty?: number | null;
   gap_money?: number | null;
   measured_from?: string | null;
+  stretch_only?: boolean;
+  stretches?: StretchGap[];
   waste_spoilage?: number | null;
   waste_spill?: number | null;
   waste_testing?: number | null;
@@ -129,7 +132,9 @@ export function itemVarianceFacts(row: GradeGuideInput): ItemVarianceFacts {
 
 /** Самбарын барааны картай ижил өгүүлбэрүүд. AI үүнийг шууд хэрэглэнэ. */
 export function dashboardItemFactsText(row: GradeGuideInput): string {
-  return gradeGuide(row).facts.join(" ");
+  const stretches = (row.stretches || []).map(stretchValue).join("; ");
+  if (row.stretch_only) return `Энэ хугацааны өртгийг жороор тооцсон. Тооллого хоорондын зөрүү: ${stretches || "—"}.`;
+  return [...gradeGuide(row).facts, ...(stretches ? [`Хугацааны захын зөрүү: ${stretches}.`] : [])].join(" ");
 }
 
 function isNotableGrade(row: any) {
@@ -142,7 +147,8 @@ function isNotableGrade(row: any) {
 
 /** Самбарын барааны картын өгүүлбэрийг яг тэр хэлбэрээр AI-д өгнө. */
 export function gradeFactLines(grades: any[] = []): string {
-  const rows = (grades || []).filter(isNotableGrade);
+  // Зөвхөн олон өдрөөр тооцсон мөрийг stretchLines тусад нь хэлнэ.
+  const rows = (grades || []).filter((row) => !row?.stretch_only && isNotableGrade(row));
   if (!rows.length) return "Зөрүүтэй, хаягдалтай, эсвэл шалгах барааны мөр алга.";
   return rows.map((row) => {
     const name = String(row?.name || "").trim() || "Нэргүй бараа";
@@ -195,6 +201,7 @@ export function gradeGuide(row: GradeGuideInput): GradeGuide {
   } else if (actual != null && partial) {
     facts.push(`Хэмжсэн хугацаанд бодитоор ${qty(actual)}${unitText} гарсан.`);
   }
+  if (row.stretches?.length && !row.stretch_only) facts.push("Тоолоогүй өдрийн хэрэглээг жороор нэмсэн.");
   if (!wasteKnown) {
     facts.push("Хаягдлын бүртгэл энэ мөрөнд ирээгүй. Мэдээлэл дутуу.");
   } else if (logged <= 0.0001) {
