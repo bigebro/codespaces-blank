@@ -89,4 +89,18 @@ export const financeDefs: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: "action_get_sales",
+    description:
+      "CALL THIS for sales on a day, a date range, or one product: 'борлуулалт', '12.21 нд борлуулалт байна уу', sales by product or by day. Reads saved sales. Returns totals, sales by day, sales by product, and the days with no sales. If a query fails it says so; that is not 'no sales'. If the product name is ambiguous it returns the candidates.",
+    parameters: {
+      type: SchemaType.OBJECT,
+      properties: {
+        startDate: { type: SchemaType.STRING, description: "Start day YYYY-MM-DD (Asia/Ulaanbaatar)" },
+        endDate: { type: SchemaType.STRING, description: "End day YYYY-MM-DD (Asia/Ulaanbaatar)" },
+        product: { type: SchemaType.STRING, description: "Optional product name, e.g. Latte M" },
+        groupBy: { type: SchemaType.STRING, description: "'product' or 'day'" },
+      },
+    },
+  },
 ];

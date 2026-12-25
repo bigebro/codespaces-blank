@@ -15,6 +15,7 @@ import { buildGapAnswer, isUnexplainedGapQuestion } from "@/lib/gapAnswer";
 import { buildFinanceSummaryAnswer, isFinanceSummaryAnswer, isFinanceSummaryQuestion } from "@/lib/financeSummaryAnswer";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
 import { isGradeStatusQuestion } from "@/lib/dashboardFactsBlock";
+import { isSalesLookupQuestion, isShiftLookupQuestion } from "@/lib/aiQuestionKind";
 import { MN_BUSINESS_SPELLING_NOTE, createSpellingFixer } from "@/ai/runtime/mnSpelling";
 
 interface RouterDecision {
@@ -76,7 +77,7 @@ function departmentOnly(text: string): RouterDecision["route"] | null {
 }
 
 /** Skip a model call when one department is clearly named. */
-function fastRoute(userText: string): RouterDecision["route"] | null {
+export function fastRoute(userText: string): RouterDecision["route"] | null {
   const text = userText.trim().toLowerCase();
   if (!text) return "GENERAL";
   if (text.length <= 24 && /^(hi|hello|hey|thanks|сайн уу|сайн байн|баярлалаа)\b/.test(text)) {
@@ -93,7 +94,7 @@ function fastRoute(userText: string): RouterDecision["route"] | null {
 }
 
 /** Classifier failed: most keyword hits, otherwise COO. Never a dead-end error. */
-function keywordFallback(userText: string): RouterDecision["route"] {
+export function keywordFallback(userText: string): RouterDecision["route"] {
   const text = userText.trim().toLowerCase();
   if (forcesCoo(text)) return "COO";
   const only = departmentOnly(text);
@@ -305,6 +306,11 @@ export async function routeAiRequest(
 
   const agentText = await withPreviousQuestion(context.clientId, payload.text);
   console.log(`[ROUTER] Intent classified as: '${route}'`);
+
+  // Ерөнхий хариултад хэрэгсэл байхгүй: борлуулалт, ээлжийн асуултыг хэрэгсэлтэй агент руу.
+  if (route === "GENERAL" && (isSalesLookupQuestion(payload.text) || isShiftLookupQuestion(payload.text))) {
+    route = isShiftLookupQuestion(payload.text) ? "HR" : "CFO";
+  }
 
   switch (route) {
     case "COO":
