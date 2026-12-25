@@ -5,6 +5,7 @@ import { addDaysStr, mondayOf, ubDay, ubDayEndIso, ubDayStartIso, type RangeMode
 import { supabase } from "@/lib/supabase";
 import type { BetweenRow, BetweenSummary } from "@/lib/betweenCounts";
 import { Pagination, usePagination } from "@/components/shared/ListSearch";
+import StretchGaps from "./StretchGaps";
 
 
 type Gap = { name?: string; unit?: string; qty?: number; money?: number | null; ingredientId?: string | null };
@@ -285,7 +286,7 @@ export default function OwnerSummary({
   const gapPager = usePagination(gaps, 5);
 
   // Шар «Шалгах» (status "Check") бараа: баталгаажсан нийлбэрт ороогүй. Тайлбаргүй зөрүү = gap_qty − бүртгэсэн хаягдал (тэмдэгтэй, gradeGuide-тай ижил).
-  const reviewRows = (useVerifiedGrades ? gradeRows.filter((g) => g?.status === "Check") : [])
+  const reviewRows = (useVerifiedGrades ? gradeRows.filter((g) => g?.status === "Check" && !g?.stretch_only) : [])
     .map((g) => {
       const gap = num(g.gap_qty);
       const logged = [g.waste_spoilage, g.waste_spill, g.waste_testing, g.waste_staff_meal, g.waste_other].reduce<number>((sum, v) => sum + (num(v) || 0), 0);
@@ -524,6 +525,7 @@ export default function OwnerSummary({
                   <Pagination page={reviewPager.page} totalPages={reviewPager.totalPages} total={reviewRows.length} unit="бараа" onPage={reviewPager.setPage} />
                 </div>
               )}
+              {show && <StretchGaps rows={liveAnalytics?.stretch_gaps} />}
             </div>
           </>
         )}

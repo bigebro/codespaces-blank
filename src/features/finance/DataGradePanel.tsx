@@ -6,6 +6,7 @@ import { ubDay } from "@/lib/ubDate";
 import { COMPLETE_PERIOD, INCOMPLETE_PERIOD, STATUS_LABEL, SURPLUS_NOTE, topFixActions, unlockLine, dashboardTrust, trustConfirmedLine } from "@/lib/honestDashboard";
 import { gradeGuide } from "@/lib/gradeGuide";
 import { itemPurchaseLine, itemReasonsLine } from "@/lib/dashboardFactsBlock";
+import StretchGaps from "./StretchGaps";
 import ErrorActions from "../../components/ErrorActions";
 import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
 
@@ -401,7 +402,7 @@ export default function DataGradePanel({
         {rows.length > GRADE_CAP && <ListSearch value={gradeQuery} onChange={setGradeQuery} placeholder="Түүхий эд хайх..." />}
         {rows.length > 0 && gradeFiltered.length === 0 && <p className="text-sm text-zinc-400">Хайлтад тохирох түүхий эд олдсонгүй.</p>}
         {rows.length === 0 ? (
-          <p className="text-sm text-zinc-400">{lockedRows.length
+          <p className="text-sm text-zinc-400">{lockedRows.length || liveAnalytics?.stretch_gaps?.length
             ? "Одоо засах зүйл алга."
             : gradedTotal > 0
               ? "Засах зүйл алга. Бүх идэвхтэй бараа баталгаажсан."
@@ -442,6 +443,8 @@ export default function DataGradePanel({
         </>
         )}
       </div>
+
+      <StretchGaps rows={liveAnalytics?.stretch_gaps} />
 
       {lockedRows.length > 0 && (
         <details className="bg-zinc-950 border border-zinc-800 rounded-xl p-3">
