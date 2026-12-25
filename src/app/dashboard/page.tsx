@@ -4044,6 +4044,8 @@ salesLogs
             if (edits.length) {
               setLogEdits((prev) => ({ ...prev, [saved.id]: [...edits, ...(prev[saved.id] || [])] }));
             }
+            // «Орц» / «Зардал» солиход үлдэгдэл, шинэ орц шинэчлэгдэнэ.
+            if (edits.some((e: any) => e.field === "purchase_kind")) void fetchDatabaseData(activeClient);
           }}
         />
       )}

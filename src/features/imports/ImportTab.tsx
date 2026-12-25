@@ -34,6 +34,7 @@ import {
   transliterate,
 } from "@/lib/autoReconcile";
 import { aliasCrossesSizes } from "@/lib/drinkSize";
+import { guessPurchaseKind, purchaseKindFields, type PurchaseKind } from "@/lib/purchaseKind";
 import { AutoPilotChange } from "@/types/dashboard";
 function clipList(values: string[]) {
   const shown = values.slice(0, 6);
@@ -182,6 +183,8 @@ export default function ImportTab({
   const [overwriteSales, setOverwriteSales] = useState(false);
   const [overwritePurchases, setOverwritePurchases] = useState(false);
   const [purchaseImportSuccess, setPurchaseImportSuccess] = useState(false);
+  const [purchasePreview, setPurchasePreview] = useState<any[] | null>(null);
+  const purchasePreviewPager = usePagination(purchasePreview || [], 20);
   const [recipesImportSuccess, setRecipesImportSuccess] = useState(false);
   const [salesImportSuccess, setSalesImportSuccess] = useState(false);
   const [ingredientsImportSuccess, setIngredientsImportSuccess] =
@@ -1020,30 +1023,15 @@ export default function ImportTab({
         .filter((i) => i.client_id === activeClient)
         .forEach((i) => ingMap.set(cleanNameForMatch(i.name), i));
 
-      const nonFoodKeywords = [
-        "сальфетка",
-        "аяга",
-        "уут",
-        "угаагч",
-        "соруул",
-        "таг",
-        "саван",
-        "bucket",
-        "soap",
-        "napkin",
-        "rubber",
-        "lid",
-        "straw",
-        "cup",
-        "bags",
-      ];
       const todayUb = ubDay(new Date());
       const activeMonthFallback = importFallbackIso(startDate, endDate, todayUb);
 
-      const newIngsToCreate = new Map<
-        string,
-        { name: string; unit_price: number }
-      >();
+      const { data: recipeRows } = await supabase
+        .from("recipes")
+        .select("ingredient_id")
+        .eq("client_id", activeClient);
+      const recipeIds = new Set<string>((recipeRows || []).map((r: any) => r.ingredient_id).filter(Boolean));
+      const clientIngredients = ingredients.filter((i) => i.client_id === activeClient);
       const latestPriceUpdates = new Map<string, number>();
       const parsedRows: any[] = [];
       const skipped: string[] = [];
@@ -1103,9 +1091,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           dateIdx >= 0 && cols[dateIdx] ? cols[dateIdx].trim() : undefined;
         const dateVal = parseSafeDate(rawDate, activeMonthFallback);
         const cleanKey = cleanNameForMatch(ingName);
-        const isKnownNonFood = nonFoodKeywords.some((k) =>
-          ingName.toLowerCase().includes(k),
-        );
+        const guess = guessPurchaseKind(ingName, clientIngredients, recipeIds);
 
         parsedRows.push({
           ingName,
@@ -1113,20 +1099,10 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           qty,
           totalCost,
           dateVal,
-          isKnownNonFood,
+          guess,
+          kind: guess.kind,
+          qtyWasCalculated,
         });
-
-        // Шинэ бараа мөн эсэхийг санах ойд шалгах
-        if (
-          !ingMap.has(cleanKey) &&
-          !isKnownNonFood &&
-          !newIngsToCreate.has(cleanKey)
-        ) {
-          newIngsToCreate.set(cleanKey, {
-            name: ingName,
-            unit_price: qty > 0 ? Math.round(totalCost / qty) : 0,
-          });
-        }
 
         // Хамгийн сүүлийн үнийг хадгалах
         if (!qtyWasCalculated && qty > 0 && totalCost > 0) {
@@ -1140,7 +1116,49 @@ if (cols.length === 2 && costIdx > qtyIdx) {
   );
 }
 
+      if (parsedRows.length === 0) {
+        alert("Хадгалах татан авалтын мөр олдсонгүй.");
+        return;
+      }
+      // 2. ШУУД ХАДГАЛАХГҮЙ: мөр бүрийн «Орц» / «Зардал» сонголтыг хүн шалгаад батална.
+      setPurchasePreview(parsedRows);
+    } catch (err: any) {
+      alert(`Алдаа гарлаа: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+  const savePurchasePreview = async () => {
+    const parsedRows = purchasePreview || [];
+    if (parsedRows.length === 0) return;
+    const undecided = parsedRows.filter((r) => r.kind !== "ingredient" && r.kind !== "expense");
+    if (undecided.length > 0) {
+      alert(`Мөр бүрийг «Орц» эсвэл «Зардал» гэж сонгоно уу: ${undecided.map((r) => r.ingName).join(", ")}`);
+      return;
+    }
+    setLoading(true);
+    try {
+      const ingMap = new Map();
+      ingredients
+        .filter((i) => i.client_id === activeClient)
+        .forEach((i) => ingMap.set(cleanNameForMatch(i.name), i));
+      const latestPriceUpdates = new Map<string, number>();
+      parsedRows.forEach((r) => {
+        if (r.kind === "ingredient" && !r.qtyWasCalculated && r.qty > 0 && r.totalCost > 0) {
+          latestPriceUpdates.set(r.cleanKey, Math.round(r.totalCost / r.qty));
+        }
+      });
       // 2. ХЭРЭВ ШИНЭ БАРААНУУД БАЙВАЛ БААЗ РУУ ГАНЦХАН ХҮСЭЛТЭЭР БӨӨНӨӨР НЬ ОРУУЛАХ
+      // Шинэ орц зөвхөн «Орц» гэж сонгосон, каталогт байхгүй нэрэнд үүснэ.
+      const newIngsToCreate = new Map<string, { name: string; unit_price: number }>();
+      for (const r of parsedRows) {
+        if (r.kind === "ingredient" && !ingMap.has(r.cleanKey) && !newIngsToCreate.has(r.cleanKey)) {
+          newIngsToCreate.set(r.cleanKey, {
+            name: r.ingName,
+            unit_price: r.qty > 0 ? Math.round(r.totalCost / r.qty) : 0,
+          });
+        }
+      }
       if (newIngsToCreate.size > 0) {
         const toInsert = Array.from(newIngsToCreate.values()).map((item) => ({
           client_id: activeClient,
@@ -1149,10 +1167,11 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           unit_price: item.unit_price,
           current_stock: 0,
         }));
-        const { data: createdData } = await supabase
+        const { data: createdData, error: createError } = await supabase
           .from("ingredients")
           .insert(toInsert)
           .select();
+        if (createError) throw createError;
         if (createdData) {
           createdData.forEach((ing) =>
             ingMap.set(cleanNameForMatch(ing.name), ing),
@@ -1165,20 +1184,21 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         "Менежер";
       // 3. БҮХ ТАТАН АВАЛТЫН ЖАГСААЛТЫГ БЭЛТГЭХ
       const purchasesToInsert = parsedRows.map((r) => {
-        const matched = ingMap.get(r.cleanKey);
+        const kind: PurchaseKind = r.kind === "expense" ? "expense" : "ingredient";
+        const matched = kind === "ingredient" ? ingMap.get(r.cleanKey) : null;
         return {
           client_id: activeClient,
-          ingredient_id: matched ? matched.id : null,
-          non_food_item: matched ? null : r.ingName,
+          ...purchaseKindFields(kind, matched ? matched.id : null, r.ingName),
           quantity: r.qty,
           type: "purchase",
           total_cost: r.totalCost,
           date: r.dateVal,
           payment_method: "bank",
           is_ebarimt: true,
-          notes: matched
-            ? `Татан авалт (${r.totalCost.toLocaleString()}₮)`
-            : "Хүнсний бус OPEX",
+          notes:
+            kind === "ingredient"
+              ? `Татан авалт (${r.totalCost.toLocaleString()}₮)`
+              : "Хүнсний бус OPEX",
           worker_name: `${currentActor} (Татан авалт)`,
         };
       });
@@ -1203,9 +1223,10 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       }
 
       // 5. Каталог дахь сүүлийн үнийг зэрэг шинэчлэх (TypeScript-д 100% нийцсэн хувилбар)
+      const expenseKeys = new Set(parsedRows.filter((r) => r.kind === "expense").map((r) => r.cleanKey));
       const updatePromises = Array.from(latestPriceUpdates.entries()).map(
         async ([key, newPrice]) => {
-          const ing = ingMap.get(key);
+          const ing = expenseKeys.has(key) ? null : ingMap.get(key);
           if (ing && ing.id) {
             await supabase
               .from("ingredients")
@@ -1218,6 +1239,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         await Promise.all(updatePromises);
       }
 
+      setPurchasePreview(null);
       setPurchaseImportSuccess(true);
       setPurchasePasteText("");
       setOverwritePurchases(false);
@@ -1232,6 +1254,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       setLoading(false);
     }
   };
+
   // =========================================================================
   //  ТҮҮХИЙ ЭД & ҮНЭ БӨӨНӨӨР ОРУУЛАХ (Огноо хэрэггүй - Каталог)
   // =========================================================================
@@ -1997,10 +2020,99 @@ if (cols.length === 2 && costIdx > qtyIdx) {
             >
               <UploadCloud className="h-4 w-4" />
               {overwritePurchases
-                ? "Хуучныг Дарж Шинэчлэх"
-                : "Татан авалт Бөөнөөр Нэмэх"}
+                ? "Хуучныг дарж шинэчлэхийн өмнө шалгах"
+                : "Мөрүүдийг шалгах"}
             </button>
           </form>
+          {purchasePreview && (
+            <div className="mt-4 p-3 rounded-xl border border-zinc-700 bg-zinc-950/60 space-y-3">
+              <p className="text-sm font-bold text-zinc-100">Хадгалахын өмнө мөр бүрийг шалгана уу</p>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                «Орц» нь агуулах болон өртөгт, «Зардал» нь үйл ажиллагааны зардалд (OPEX) орно.
+                Каталогт байхгүй нэрээр «Орц» сонговол шинэ орц үүснэ. Сонголтоо дараа нь «Засах» дээр өөрчилж болно.
+              </p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-zinc-400">
+                      <th className="px-2 py-1.5 text-left">Бараа</th>
+                      <th className="px-2 py-1.5 text-right">Тоо</th>
+                      <th className="px-2 py-1.5 text-right">Нийт өртөг</th>
+                      <th className="px-2 py-1.5 text-left">Төрөл</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {purchasePreviewPager.pageItems.map((r: any, i: number) => {
+                      const idx = (purchasePreviewPager.page - 1) * 20 + i;
+                      const createsNew = r.kind === "ingredient" && !r.guess?.ingredientId;
+                      return (
+                        <tr key={idx} className="border-t border-zinc-800/70 align-top">
+                          <td className="px-2 py-1.5 text-zinc-200">
+                            {r.ingName}
+                            <span className="block text-[11px] text-zinc-500">{r.guess?.reason || "—"}</span>
+                            {createsNew && (
+                              <span className="block text-[11px] text-amber-300">Хадгалахад шинэ орц үүснэ</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-mono text-zinc-300">{r.qty}</td>
+                          <td className="px-2 py-1.5 text-right font-mono text-zinc-300">{Math.round(r.totalCost).toLocaleString()} ₮</td>
+                          <td className="px-2 py-1.5">
+                            <div className="flex gap-1">
+                              {(["ingredient", "expense"] as PurchaseKind[]).map((k) => (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  onClick={() =>
+                                    setPurchasePreview((prev) =>
+                                      prev ? prev.map((row, j) => (j === idx ? { ...row, kind: k } : row)) : prev,
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer ${
+                                    r.kind === k
+                                      ? "bg-white text-zinc-950 border-white"
+                                      : "bg-zinc-900 text-zinc-300 border-zinc-700"
+                                  }`}
+                                >
+                                  {k === "ingredient" ? "Орц" : "Зардал"}
+                                </button>
+                              ))}
+                            </div>
+                            {r.kind !== "ingredient" && r.kind !== "expense" && (
+                              <span className="block text-[11px] text-amber-300 mt-1">Сонгоно уу</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                page={purchasePreviewPager.page}
+                totalPages={purchasePreviewPager.totalPages}
+                total={purchasePreviewPager.total}
+                onPage={purchasePreviewPager.setPage}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPurchasePreview(null)}
+                  disabled={loading}
+                  className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold py-2.5 rounded-xl text-sm cursor-pointer"
+                >
+                  Болих
+                </button>
+                <button
+                  type="button"
+                  onClick={savePurchasePreview}
+                  disabled={loading || purchasePreview.some((r: any) => r.kind !== "ingredient" && r.kind !== "expense")}
+                  className="flex-1 bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black py-2.5 rounded-xl text-sm cursor-pointer"
+                >
+                  {overwritePurchases ? "Хуучныг дарж хадгалах" : "Баталж хадгалах"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* БОСОО ТООЛЛОГО ИМПОРТЛОХ КАРТ */}

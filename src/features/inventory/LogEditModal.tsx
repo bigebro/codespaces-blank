@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import ErrorActions from "@/components/ErrorActions";
 
-export const LOG_EDIT_FIELD_LABELS: Record<string, string> = { quantity: "Хэмжээ", total_cost: "Үнэ" };
+export const LOG_EDIT_FIELD_LABELS: Record<string, string> = { quantity: "Хэмжээ", total_cost: "Үнэ", purchase_kind: "Төрөл" };
 
 /** Түүхийн мөрийн утгыг харуулах: хэмжээг хасах тэмдэггүй, хоосон бол «—». */
 export function logEditValue(field: string, value: string | null | undefined) {
@@ -34,6 +34,9 @@ export default function LogEditModal({
   const [cost, setCost] = useState(log.total_cost == null ? "" : String(log.total_cost));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const savedKind: "ingredient" | "expense" = log.ingredient_id ? "ingredient" : "expense";
+  const [kind, setKind] = useState<"ingredient" | "expense">(savedKind);
+  const [confirmCreate, setConfirmCreate] = useState(false);
 
   const save = async () => {
     setSaving(true);
@@ -50,9 +53,16 @@ export default function LogEditModal({
           logId: log.id,
           quantity: qty.trim() === "" ? null : qty,
           totalCost: isPurchase && cost.trim() !== "" ? cost : null,
+          purchaseKind: isPurchase && kind !== savedKind ? kind : null,
+          confirmCreate: confirmCreate || undefined,
         }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409 && json.code === "needs_create") {
+        setConfirmCreate(true);
+        setError(json.message || "Каталогт алга. «Орц» болговол шинэ орц үүснэ.");
+        return;
+      }
       if (!res.ok || json.ok === false) throw new Error(json.message || "Засвар хадгалагдсангүй.");
       onSaved(json.log || log, json.edits || []);
       onClose();
@@ -94,6 +104,35 @@ export default function LogEditModal({
             />
           </label>
         )}
+        {isPurchase && (
+          <div className="space-y-1">
+            <span className="block text-xs font-bold text-zinc-400">Энэ худалдан авалт</span>
+            <div className="grid grid-cols-2 gap-2">
+              {(["ingredient", "expense"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setKind(k);
+                    setConfirmCreate(false);
+                  }}
+                  className={`py-2 rounded-xl text-xs font-bold border cursor-pointer ${
+                    kind === k ? "bg-white text-zinc-950 border-white" : "bg-zinc-950 text-zinc-300 border-zinc-800"
+                  }`}
+                >
+                  {k === "ingredient" ? "Орц" : "Зардал"}
+                </button>
+              ))}
+            </div>
+            {kind !== savedKind && (
+              <p className="text-[11px] text-zinc-400">
+                {kind === "expense"
+                  ? "Зардал болговол үйл ажиллагааны зардалд (OPEX) орж, агуулахын үлдэгдэл дахин тооцогдоно."
+                  : "Орц болговол агуулах болон өртөгт орж, OPEX-оос хасагдана."}
+              </p>
+            )}
+          </div>
+        )}
         <p className="text-xs text-zinc-500">Засвар бүр «Өөрчлөлтийн түүх»-д хуучин болон шинэ утгатайгаа хадгалагдана.</p>
         {error && (
           <div className="text-rose-300">
@@ -106,7 +145,7 @@ export default function LogEditModal({
             Болих
           </button>
           <button type="button" onClick={save} disabled={saving} className="flex-1 bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black py-2.5 rounded-xl text-sm cursor-pointer">
-            {saving ? "Хадгалж байна..." : "Хадгалах"}
+            {saving ? "Хадгалж байна..." : confirmCreate ? "Шинэ орц үүсгээд хадгалах" : "Хадгалах"}
           </button>
         </div>
       </div>

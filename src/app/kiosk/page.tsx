@@ -15,6 +15,7 @@ import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIng
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
 import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "../../lib/countGroups";
 import { roleLabel } from "../../lib/roleLabel";
+import { guessPurchaseKind, type PurchaseKind } from "@/lib/purchaseKind";
 import { formatUbTime } from "../../lib/formatUbTime";
 import { localizedItemName, splitItemName } from "../../lib/itemDisplayName";
 import TruthMeter from "../../features/finance/TruthMeter";
@@ -1685,6 +1686,24 @@ const handleKioskBulkSave = async () => {
     id: string;
     text: string;
   } | null>(null);
+  // Татан авалтын мөр бүрийн «Орц» / «Зардал» сонголт (таамгаар урьдчилан сонгоно).
+  const [quickPurchaseKind, setQuickPurchaseKind] = useState<PurchaseKind>("ingredient");
+  const recipeIngredientIds = () =>
+    new Set<string>((recipesList || []).map((r: any) => r.ingredient_id).filter(Boolean));
+  const guessForIngredient = (ing: any): PurchaseKind =>
+    guessPurchaseKind(String(ing?.name || ""), ingredients, recipeIngredientIds()).kind || "ingredient";
+  const withGuessedKind = (items: any[]) =>
+    (items || []).map((it: any) => {
+      const matched = it.ingredient_id
+        ? ingredients.find((ing) => ing.id === it.ingredient_id)
+        : matchIngredient(it.item_name);
+      const guess = guessPurchaseKind(String(it.item_name || ""), ingredients, recipeIngredientIds());
+      let kind: PurchaseKind | null = guess.kind;
+      if (matched && guess.known !== "non_food") kind = "ingredient";
+      if (!kind && it.is_food === false) kind = "expense";
+      return { ...it, kind, guessReason: guess.reason, matchedId: matched?.id || null };
+    });
+
   // САГСНЫ STATE (Олон барааг бөөнд нь зураг дарахад зориулав)
   const [purchaseCart, setPurchaseCart] = useState<
     Array<{
@@ -1693,6 +1712,7 @@ const handleKioskBulkSave = async () => {
       unit: string;
       qty: number;
       cost: number;
+      kind?: PurchaseKind;
     }>
   >([]);
   const [showCartModal, setShowCartModal] = useState(false);
@@ -1740,6 +1760,7 @@ const handleKioskBulkSave = async () => {
       is_food: boolean;
       ingredient_id?: string | null;
       unit?: string | null;
+      kind?: PurchaseKind | null;
     }>;
     payMethod: "bank" | "cash";
   } | null>(null);
@@ -3259,7 +3280,7 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                             setEbarimtReview({
                               file: compressedFile, // Жижигхэн шахсан файлыг хадгалалтад бэлдэнэ
                               previewUrl: URL.createObjectURL(compressedFile),
-                              items: data.purchases,
+                              items: withGuessedKind(data.purchases),
                               payMethod: "bank",
                             });
                           } else {
@@ -3314,7 +3335,7 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                               setEbarimtReview({
                                 file: file,
                                 previewUrl: URL.createObjectURL(file),
-                                items: data.purchases,
+                                items: withGuessedKind(data.purchases),
                                 payMethod: "bank",
                               });
                             } else {
@@ -3506,6 +3527,7 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                       type="button"
                       onClick={() => {
                         setQuickItemModal(ing);
+                        setQuickPurchaseKind(guessForIngredient(ing));
                         setQuickQty("");
                         setPurchaseCost("");
                         setWasteReason(null);
@@ -4118,6 +4140,31 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                         return null;
                       })()}
 
+                      <div className="space-y-1">
+                        <span className="text-xs text-zinc-400 font-bold block">Энэ худалдан авалт:</span>
+                        <div className="grid grid-cols-2 gap-2">
+                          {(["ingredient", "expense"] as PurchaseKind[]).map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              onClick={() => setQuickPurchaseKind(k)}
+                              className={`py-2 rounded-xl text-xs font-bold border ${
+                                quickPurchaseKind === k
+                                  ? "bg-white text-zinc-950 border-white"
+                                  : "bg-zinc-950 text-zinc-200 border-zinc-800"
+                              }`}
+                            >
+                              {k === "ingredient" ? "Орц" : "Зардал"}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-zinc-500 text-center">
+                          {quickPurchaseKind === "expense"
+                            ? "Зардал: үйл ажиллагааны зардалд (OPEX) орно, агуулах нэмэгдэхгүй."
+                            : "Орц: агуулах болон өртөгт орно."}
+                        </p>
+                      </div>
+
                       {/* Камер ба Зураг авах хэсэг */}
                       <div className="space-y-1">
                         <div className="flex gap-2">
@@ -4306,9 +4353,11 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
       );
     }
 
+    const asExpense = kioskMode === "purchase" && quickPurchaseKind === "expense";
     const saved = await kioskSaveLogs([
       {
-        ingredient_id: itemToSave.id,
+        ingredient_id: asExpense ? null : itemToSave.id,
+        ...(asExpense ? { non_food_item: itemToSave.name, is_food: false } : {}),
         quantity: finalQty,
         total_cost: costVal,
         type: kioskMode === "spoilage" && chosenReason ? chosenReason.type : kioskMode,
@@ -4371,6 +4420,7 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                             unit: quickItemModal.unit,
                             qty: parseFloat(quickQty),
                             cost: parseFloat(purchaseCost),
+                            kind: quickPurchaseKind,
                           },
                         ]);
                         setQuickItemModal(null);
@@ -4507,22 +4557,49 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                           <span className="font-bold text-white block truncate">
                             {item.item_name}
                           </span>
-                          <select
-                              value={item.is_food === false ? "__skip__" : item.ingredient_id || matchIngredient(item.item_name)?.id || ""}
+                          <div className="mt-1 flex gap-1">
+                            {(["ingredient", "expense"] as PurchaseKind[]).map((k) => (
+                              <button
+                                key={k}
+                                type="button"
+                                onClick={() => {
+                                  const updated = [...ebarimtReview.items];
+                                  updated[idx] = { ...updated[idx], kind: k, is_food: k === "ingredient" };
+                                  setEbarimtReview({ ...ebarimtReview, items: updated });
+                                }}
+                                className={`px-2.5 py-1 rounded-lg border text-xs font-bold ${
+                                  item.kind === k ? "bg-white text-zinc-950 border-white" : "bg-zinc-950 text-zinc-300 border-zinc-700"
+                                }`}
+                              >
+                                {k === "ingredient" ? "Орц" : "Зардал"}
+                              </button>
+                            ))}
+                          </div>
+                          {item.kind !== "ingredient" && item.kind !== "expense" && (
+                            <span className="block text-[11px] text-amber-300 mt-0.5">«Орц» эсвэл «Зардал» сонгоно уу</span>
+                          )}
+                          {item.kind === "ingredient" && (
+                            <select
+                              value={item.ingredient_id || matchIngredient(item.item_name)?.id || ""}
                               onChange={(e) => {
                                 const updated = [...ebarimtReview.items];
-                                const skip = e.target.value === "__skip__";
-                                updated[idx] = { ...updated[idx], is_food: !skip, ingredient_id: skip ? "" : e.target.value };
+                                updated[idx] = { ...updated[idx], ingredient_id: e.target.value };
                                 setEbarimtReview({ ...ebarimtReview, items: updated });
                               }}
                               className="mt-1 w-full bg-zinc-950 border border-zinc-700 rounded px-1 py-1 text-xs text-zinc-200"
                             >
-                              <option value="">Аль орц вэ?</option>
-                              <option value="__skip__">Орц биш — алгасах</option>
+                              <option value="">Шинэ орц болгож үүсгэнэ</option>
                               {ingredients.map((ing) => (
                                 <option key={ing.id} value={ing.id}>{ing.name}</option>
                               ))}
-                          </select>
+                            </select>
+                          )}
+                          {item.kind === "ingredient" && !(item.ingredient_id || matchIngredient(item.item_name)?.id) && (
+                            <span className="block text-[11px] text-amber-300 mt-0.5">Хадгалахад шинэ орц үүснэ</span>
+                          )}
+                          {item.kind === "expense" && (
+                            <span className="block text-[11px] text-zinc-500 mt-0.5">Үйл ажиллагааны зардалд (OPEX) орно</span>
+                          )}
                           {/* Нийт үнийг засах input */}
                           <div className="flex items-center gap-1 mt-0.5">
                             <span className="text-xs text-zinc-500">Үнэ:</span>
@@ -4585,11 +4662,11 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                     disabled={isAiLoading || ebarimtReview.items.length === 0}
                     onClick={() => {
                       const reviewData = ebarimtReview;
-                      const unresolved = reviewData.items.find(
-                        (it) => it.is_food !== false && !(it.ingredient_id || matchIngredient(it.item_name)?.id),
+                      const undecided = reviewData.items.find(
+                        (it: any) => it.kind !== "ingredient" && it.kind !== "expense",
                       );
-                      if (unresolved) {
-                        notify(`"${unresolved.item_name}" аль орц болохыг сонгоно уу.`);
+                      if (undecided) {
+                        notify(`"${undecided.item_name}" мөрийг «Орц» эсвэл «Зардал» гэж сонгоно уу.`);
                         return;
                       }
 
@@ -4610,7 +4687,7 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                           );
 
                           const logsToInsert = reviewData.items.map((it) => {
-                            const isFood = it.is_food !== false;
+                            const isFood = (it as any).kind !== "expense";
                             const matchedIng = isFood
                               ? ingredients.find((ing) => ing.id === (it.ingredient_id || matchIngredient(it.item_name)?.id))
                               : null;
@@ -4624,12 +4701,13 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                               image_url: uploadedImgUrl,
                               is_ebarimt: true,
                               is_food: isFood,
+                              create_ingredient: isFood && !matchedIng,
                               input_unit: it.unit || null,
                               notes: isFood ? "E-Barimt (хүнс)" : "E-Barimt (хүнсний бус)",
                             };
                           });
                           const aliases = reviewData.items
-                            .filter((it) => it.is_food !== false)
+                            .filter((it: any) => it.kind !== "expense")
                             .map((it) => ({
                               phrase: it.item_name,
                               ingredient_id: it.ingredient_id || matchIngredient(it.item_name)?.id,
@@ -5614,6 +5692,24 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                       <p className="text-xs text-zinc-500 font-mono">
                         {item.qty} {item.unit}
                       </p>
+                      <div className="mt-1 flex gap-1">
+                        {(["ingredient", "expense"] as PurchaseKind[]).map((k) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() =>
+                              setPurchaseCart((prev) => prev.map((row, i) => (i === idx ? { ...row, kind: k } : row)))
+                            }
+                            className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold ${
+                              (item.kind || "ingredient") === k
+                                ? "bg-white text-zinc-950 border-white"
+                                : "bg-zinc-950 text-zinc-300 border-zinc-700"
+                            }`}
+                          >
+                            {k === "ingredient" ? "Орц" : "Зардал"}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-zinc-200 font-black font-mono">
@@ -5730,7 +5826,8 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
 
                             const saved = await kioskSaveLogs(
                               itemsToProcess.map((it) => ({
-                                ingredient_id: it.ing_id,
+                                ingredient_id: it.kind === "expense" ? null : it.ing_id,
+                                ...(it.kind === "expense" ? { non_food_item: it.name, is_food: false } : {}),
                                 quantity: Math.abs(it.qty),
                                 total_cost: it.cost,
                                 type: "purchase",
