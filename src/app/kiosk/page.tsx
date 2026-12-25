@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
-import { kioskBootstrap, kioskCheckDuplicatePurchase, kioskConfirm, kioskOps, kioskSaveLogs, kioskTodayLogs, kioskTokens, kioskTrust, setKioskConfirm } from "../../lib/kioskClient";
+import { kioskBootstrap, kioskCheckDuplicatePurchase, kioskConfirm, kioskOps, kioskSaveLogs, kioskTodayLogs, kioskTokens, kioskTrust, type KioskTokens, setKioskConfirm } from "../../lib/kioskClient";
 import { sortLogsNewestFirst } from "../../lib/logSort";
 import { chatErrorMessage, isTransientChatFailure } from "../../lib/chatError";
 import { fixMnBusinessSpelling } from "../../ai/runtime/mnSpelling";
@@ -16,6 +16,10 @@ import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNot
 import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "../../lib/countGroups";
 import { roleLabel } from "../../lib/roleLabel";
 import { guessPurchaseKind, type PurchaseKind } from "@/lib/purchaseKind";
+import { enqueueSave, failLane, holdLane, newRowId, releaseLane, saveLane, trackInsert, waitForInsert, waitForLane } from "../../lib/saveQueue";
+import SaveQueueStatus from "../../components/shared/SaveQueueStatus";
+import { deleteCloseSnapshot, loadCloseSnapshot, loadQueuePhoto, saveCloseSnapshot, saveQueuePhoto, withTimeout, type CloseSnapshot } from "../../lib/closeSnapshot";
+import { restoreFailedSave, retrySave, storedSavesForCafe, type StoredSave } from "../../lib/saveQueue";
 import { formatUbTime } from "../../lib/formatUbTime";
 import { localizedItemName, splitItemName } from "../../lib/itemDisplayName";
 import TruthMeter from "../../features/finance/TruthMeter";
@@ -1162,6 +1166,7 @@ function KioskPage() {
     | "incident_report"
     | "close_shift"
     | "shift_closed"
+    | "shift_closing"
     | "opening_recount"
     | "pending_count"
   >("initializing");
@@ -1473,7 +1478,6 @@ function KioskPage() {
 
 
 const handleKioskBulkSave = async () => {
-    setIsAiLoading(true);
 
     try {
       // 1. ХАДГАЛАХААС ӨМНӨХ УХААЛАГ ШАЛГАЛТУУД (Грамм/Кг андуурах, илүү 0 дарахыг барих)
@@ -1487,7 +1491,7 @@ const handleKioskBulkSave = async () => {
         const resolved = resolveCountValue(val, ing);
         if (!resolved.ok) {
           notify(`Алдаа: [${tName(ing.name)}] ${resolved.error}`);
-          setIsAiLoading(false);
+          
           return;
         }
         let qty = resolved.quantity;
@@ -1499,7 +1503,7 @@ const handleKioskBulkSave = async () => {
         // Хамгаалалт 1: Хасах тоог шууд хориглох
         if (qty < 0) {
           notify(`Алдаа: [${tName(ing.name)}] дээр хасах тоо (${qty}) оруулсан байна. Үлдэгдэл 0-ээс бага байж болохгүй!`);
-          setIsAiLoading(false);
+          
           return;
         }
 
@@ -1521,7 +1525,7 @@ const handleKioskBulkSave = async () => {
             `АНХААР: [${tName(ing.name)}] дээр "${qty} ${ing.unit}" гэж маш их хэмжээгээр бичсэн байна. (Өмнөх үлдэгдэл: ${prevStock} ${ing.unit})\n\nТа 100% зөв тоолсон гэдэгтээ итгэлтэй байна уу?`
           );
           if (!confirmVariance) {
-            setIsAiLoading(false);
+            
             return;
           }
         }
@@ -1552,13 +1556,12 @@ const handleKioskBulkSave = async () => {
 
       if (logsToInsert.length === 0) {
         notify("Та тоолох барааны тоо хэмжээг оруулна уу.");
-        setIsAiLoading(false);
+        
         return;
       }
 
-      const { data: insertedData, errorMessage } = await (async () => {
-        try {
-          const saved = await kioskOps("logs.insert", { logs: logsToInsert.map((row) => ({
+      const draftBefore = { ...kioskBulkStock };
+const rows = logsToInsert.map((row) => ({
             ingredient_id: row.ingredient_id,
             quantity: row.quantity,
             type: row.type,
@@ -1566,27 +1569,27 @@ const handleKioskBulkSave = async () => {
             notes: row.notes,
             count_method: row.count_method,
              count_detail: row.count_detail ?? {},
-          })) });
-          return { data: (saved.ids || []).map((id: string) => ({ id })), errorMessage: "" };
-        } catch (err: any) {
-          return { data: null, errorMessage: err.message };
-        }
-      })();
-
-      if (errorMessage) {
-        notify(`Алдаа: ${errorMessage}`);
-      } else {
-        notify(`Амжилттай! ${insertedData?.length || logsToInsert.length} барааны тооллого хадгалагдлаа.`);
-        if (bulkDraftKey) clearCountDraft(bulkDraftKey);
+}));
+const draftKeyAtSave = bulkDraftKey;
+queueKioskLogs({
+  key: "bulk:" + currentDate,
+  label: `Тооллого (${rows.length} бараа)`,
+  logs: rows,
+  onDone: () => {
+    if (draftKeyAtSave) clearCountDraft(draftKeyAtSave);
+    notify(`Амжилттай! ${rows.length} барааны тооллого хадгалагдлаа.`);
+    refreshTodayLogs();
+  },
+  onFail: () => {
+    setKioskBulkStock((prev) => (Object.keys(prev).length ? prev : draftBefore));
+  },
+});
+// Ноорог амжилттай хадгалагдтал үлдэнэ.
         setBulkDraftNote(false);
         setShowBulkFinish(false);
         setKioskBulkStock({});
-        await fetchKioskData(tenantClientId);
-      }
     } catch (e: any) {
       notify(`Алдаа гарлаа: ${e.message}`);
-    } finally {
-      setIsAiLoading(false);
     }
   };
   // Хуруу хүрэх тэр агшинд 0ms-д тоо оруулах
@@ -2125,6 +2128,20 @@ const initKioskContext = async () => {
       }
       if (pinJson.workerToken) localStorage.setItem("kiosk_worker_token", pinJson.workerToken);
       if (pinJson.sharedDevice === true) setOwnerKiosk(false);
+      const waitingClose = closeSnapRef.current;
+      if (waitingClose && waitingClose.stage === "pin") {
+        if (waitingClose.workerId && String(selectedWorker.id) !== waitingClose.workerId && !canPostponeCount(selectedWorker.role)) {
+          setMsg("Ээлжээ хаасан ажилтан эсвэл эзний PIN кодыг оруулна уу.");
+          setPin("");
+          return;
+        }
+        if (pinJson.workerToken) waitingClose.tokens = { ...waitingClose.tokens, workerToken: pinJson.workerToken };
+        waitingClose.stage = "closing";
+        setPin("");
+        setStep("shift_closing");
+        void saveCloseSnapshot(waitingClose).then(() => runCloseSnapshot(waitingClose));
+        return;
+      }
       const session = await kioskBootstrap();
       if (session.ingredients) setIngredients(session.ingredients);
       if (session.aliases) setLearnedAliases(session.aliases);
@@ -2159,56 +2176,231 @@ const initKioskContext = async () => {
       setVerifyingPin(false);
     }
   };
+  const [shiftStarting, setShiftStarting] = useState(false);
+  // Дараалал ажилтан бүрт тусдаа: дараагийн ажилтан өмнөхийн бичлэгийг хуваалцахгүй, алдахгүй.
+  const kioskLane = () => "kiosk:" + String(selectedWorker?.id || (kioskTokens().workerToken || "anon").slice(-24));
+  /** Гарахын өмнө: хадгалагдаж буй бичлэг дуустал хүлээнэ, амжилтгүй үлдсэн бол шалтгаантай нь харагдана. */
+  const leaveWorker = async (go: () => void) => {
+    const lane = kioskLane();
+    if (saveLane(lane).pending > 0) {
+      setMsg("Хадгалж дуустал түр хүлээнэ үү.");
+      await waitForLane(lane);
+    }
+    const failed = saveLane(lane).failed.length;
+    go();
+    if (failed > 0) setMsg(`${failed} бичлэг хадгалагдсангүй. Доор шалтгааныг хараад «Дахин оролдох» дарна уу.`);
+  };
+  /** Лог хадгалах: клиент id-тай, товч дарах үеийн ажилтан, ээлжээр. Давхардлын 409 асуулт хэвээр. */
+  const queueKioskLogs = (opts: {
+    key: string;
+    label: string;
+    logs: Record<string, unknown>[];
+    aliases?: Record<string, unknown>[];
+    confirmed?: boolean;
+    prepare?: () => Promise<Record<string, unknown>[]>;
+    photo?: { blob: Blob; folder: string } | null;
+    onDone?: (ids: string[]) => void;
+    onFail?: (message: string) => void;
+  }) => {
+    const tokens: KioskTokens = kioskTokens();
+    const lane = kioskLane();
+    const shiftId = activeShift?.id || null;
+    const ids = opts.logs.map(() => newRowId());
+    const base = opts.logs.map((row, i) => ({ ...row, id: ids[i] }));
+    const send = async (logs: Record<string, unknown>[], sid: string | null | undefined, confirmed: boolean) => {
+      const payload: Record<string, unknown> = { logs, aliases: opts.aliases || [], confirmDuplicate: confirmed || undefined };
+      if (sid) payload.shift_id = sid;
+      try {
+        return await kioskOps("logs.insert", payload, tokens);
+      } catch (error) {
+        const err = error as Error & { status?: number; data?: { code?: string } };
+        if (err.status === 409 && err.data?.code === "duplicate" && !confirmed) {
+          const ok = await kioskConfirm(`${err.message}\n\nДавхардаж хадгалах уу?`);
+          if (ok) return kioskOps("logs.insert", { ...payload, confirmDuplicate: true }, tokens);
+        }
+        throw error;
+      }
+    };
+    let resolveDone: () => void = () => {};
+    const done = new Promise<void>((r) => (resolveDone = r));
+    trackInsert(ids, done);
+    if (opts.photo) void saveQueuePhoto(opts.key, opts.photo.blob);
+    void enqueueSave({
+      key: opts.key,
+      lane,
+      label: opts.label,
+      draft: opts.logs,
+      shiftId,
+      store: {
+        key: opts.key,
+        lane,
+        label: opts.label,
+        cafeId: typeof window !== "undefined" ? localStorage.getItem("kiosk_client_id") || "" : "",
+        workerName: String(selectedWorker?.full_name || ""),
+        ids,
+        logs: base,
+        aliases: opts.aliases || [],
+        shiftId,
+        heldAtStart: false,
+        tokens,
+        hasPhoto: Boolean(opts.photo),
+        photoFolder: opts.photo?.folder,
+        status: "pending",
+      },
+      run: async ({ shiftId: laneShift }) => {
+        let logs = base;
+        if (opts.prepare) {
+          logs = (await opts.prepare()).map((row, i) => ({ ...row, id: ids[i] }));
+        }
+        await send(logs, laneShift !== undefined ? laneShift : shiftId, Boolean(opts.confirmed));
+      },
+      onDone: () => {
+        resolveDone();
+        opts.onDone?.(ids);
+      },
+      onFail: (m) => {
+        resolveDone();
+        opts.onFail?.(m);
+      },
+    });
+    return ids;
+  };
+
+  // Дахин ачаалсны дараа: энэ кафейн хадгалагдаагүй бичлэгүүдийг шалтгаантай нь буцааж харуулна.
+  const restoredRef = useRef(false);
+  const selectedWorkerIdRef = useRef("");
+  selectedWorkerIdRef.current = String(selectedWorker?.id || "");
+  useEffect(() => {
+    if (restoredRef.current || typeof window === "undefined") return;
+    const cafeId = localStorage.getItem("kiosk_client_id") || "";
+    if (!cafeId) return;
+    restoredRef.current = true;
+    for (const e of storedSavesForCafe(cafeId)) {
+      const job = {
+        key: e.key,
+        lane: e.lane,
+        label: e.label,
+        shiftId: e.heldAtStart ? null : e.shiftId,
+        store: e,
+        onDone: () => {
+          refreshTodayLogs();
+        },
+        run: async () => {
+          let logs = e.logs;
+          // Тэр ажилтан дахин нэвтэрсэн бол шинэ токеноор нь илгээнэ.
+          const tokens = "kiosk:" + String(selectedWorkerIdRef.current || "") === e.lane ? kioskTokens() : e.tokens;
+          if (e.hasPhoto) {
+            const blob = await loadQueuePhoto(e.key);
+            if (blob) {
+              const url = await uploadEvidencePhoto(blob as File, e.photoFolder || "logs");
+              if (url) logs = logs.map((row) => ({ ...row, image_url: url }));
+            } else {
+              // Зураг хадгалагдаагүй: бичлэг зураггүй хадгалагдана.
+              logs = logs.map((row) => ({ ...row, notes: `${String(row.notes || "")} (зураг хадгалагдаагүй)`.trim().slice(0, 500) }));
+            }
+          }
+          if (e.heldAtStart && !e.shiftId) throw new Error("Ээлж эхлээгүй тул хадгалагдсангүй.");
+          const payload: Record<string, unknown> = { logs, aliases: e.aliases || [] };
+          if (e.shiftId && !e.heldAtStart) payload.shift_id = e.shiftId;
+          try {
+            await kioskOps("logs.insert", payload, tokens);
+          } catch (error) {
+            const err = error as Error & { status?: number; data?: { code?: string } };
+            if (err.status === 409 && err.data?.code === "duplicate") {
+              const ok = await kioskConfirm(`${err.message}\n\nДавхардаж хадгалах уу?`);
+              if (ok) return void (await kioskOps("logs.insert", { ...payload, confirmDuplicate: true }, tokens));
+            }
+            throw error;
+          }
+        },
+      };
+      const why = e.heldAtStart && !e.shiftId
+        ? "Ээлж эхлээгүй тул хадгалагдсангүй."
+        : e.status === "failed" && e.message
+          ? e.message
+          : "Хуудас дахин ачаалагдсан тул хадгалалт дуусаагүй.";
+      restoreFailedSave(job, why);
+      // Тасарсан хадгалалт өөрөө дахин илгээгдэнэ: мөрийн id ижил тул давхардахгүй.
+      if (e.status === "pending" && e.shiftId && !e.heldAtStart) void retrySave(e.lane, e.key);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantClientId]);
+
   const handleStartShiftSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!takeSaveLock(startSaveRef)) return;
-    setIsAiLoading(true);
-
-    let startImgUrl = null;
-    if (handoverFile) {
-      startImgUrl = await uploadEvidencePhoto(handoverFile, "handover_starts");
+    const unfinished = closeSnapRef.current || (await loadCloseSnapshot(tenantClientId || localStorage.getItem("kiosk_client_id") || ""));
+    if (unfinished) {
+      releaseSaveLock(startSaveRef);
+      closeSnapRef.current = unfinished;
+      setMsg("");
+      setStep("shift_closing");
+      setCloseMessage("Өмнөх ээлж хаагдаж, хадгалагдаж байна.");
+      if (unfinished.stage === "closing") void runCloseSnapshot(unfinished);
+      else setCloseStage(unfinished.stage);
+      return;
     }
+    const fileToUpload = handoverFile;
+    const noteToSave = handoverNote;
+    const tasksToSave = tasks;
+    const lane = kioskLane();
+    // Дэлгэц шууд нүүр рүү: ээлжийн id иртэл бичлэгүүд дараалалд хүлээнэ.
+    holdLane(lane);
+    setShiftStarting(true);
+    setMsg("");
+    setStep("menu");
 
-    try {
+    (async () => {
+      try {
+    let startImgUrl = null;
+        if (fileToUpload) {
+          startImgUrl = await uploadEvidencePhoto(fileToUpload, "handover_starts");
+    }
       const saved = await kioskOps("shift.start", {
-        start_notes: handoverNote || "Ээлж хэвийн хүлээн авсан.",
+          start_notes: noteToSave || "Ээлж хэвийн хүлээн авсан.",
         start_evidence_image: startImgUrl,
-        daily_tasks_checklist: tasks,
+          daily_tasks_checklist: tasksToSave,
       });
       setActiveShift(saved.shift);
+        releaseLane(lane, saved.shift?.id || null);
+        setShiftStarting(false);
       try {
         const plan = await kioskOps("cycle.plan", { activeShiftId: saved.shift?.id });
         setCountStreak(Number(plan.streak) || 0);
-        // Ээлж эхлэх тооллогын асуулт хасагдсан: шууд цэс рүү.
-        setStep("menu");
-      } catch {
-        setStep("menu");
+        } catch {}
+      } catch (err: any) {
+        const reason = `Алдаа: ${err.message || "Ээлж үүсгэж чадсангүй."}`;
+        failLane(lane, "Ээлж эхлээгүй тул хадгалагдсангүй.");
+        setShiftStarting(false);
+        setActiveShift(null);
+        setMsg(reason);
+        setStep("shift_handover");
+      } finally {
+        releaseSaveLock(startSaveRef);
       }
-    } catch (err: any) {
-      setMsg(`Алдаа: ${err.message || "Ээлж үүсгэж чадсангүй."}`);
-    } finally {
-      // Ээлж нээгдэж, дараагийн дэлгэц гартал хүлээлгэ харагдана.
-      releaseSaveLock(startSaveRef);
-      setIsAiLoading(false);
-    }
+    })();
   };
 
   const handleReportIncident = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!incidentItem || !incidentQty) return;
-    setIsAiLoading(true);
-
-    let damageImgUrl = null;
-    if (incidentFile) {
-      damageImgUrl = await uploadEvidencePhoto(incidentFile, "damage_proofs");
-    }
-
+    const fileToUpload = incidentFile;
     const ing = ingredients.find((i) => i.id === incidentItem);
     const qty = parseFloat(incidentQty) || 0;
     const lossCost = ing ? qty * (parseFloat(ing.unit_price) || 0) : 0;
+    const workerAgainst = incidentWorker || "Өмнөх ээлжийн ажилтан";
+    const note = incidentNote;
+    const draft = { incidentItem, incidentQty, incidentNote, incidentWorker };
 
-    try {
-      await kioskOps("logs.insert", {
+    setIncidentItem("");
+    setIncidentQty("");
+    setIncidentNote("");
+    setIncidentFile(null);
+    setStep("menu");
+
+    queueKioskLogs({
+      key: "incident:" + newRowId(),
+      label: `Өмнөх ээлжийн алдагдал: ${ing?.name || ""} ${qty}`,
         logs: [
           {
             ingredient_id: ing ? ing.id : null,
@@ -2216,32 +2408,52 @@ const initKioskContext = async () => {
             total_cost: lossCost,
             type: "spoilage",
             incident_type: "previous_shift_damage",
-            reported_against_worker: incidentWorker || "Өмнөх ээлжийн ажилтан",
-            image_url: damageImgUrl,
-            notes: `Өмнөх ээлжийн алдагдал: ${incidentNote || "Тайлбаргүй зөрүү илэрсэн"}`,
+          reported_against_worker: workerAgainst,
+          image_url: null,
+          notes: `Өмнөх ээлжийн алдагдал: ${note || "Тайлбаргүй зөрүү илэрсэн"}`,
             is_food: false,
           },
         ],
+      photo: fileToUpload ? { blob: fileToUpload, folder: "damage_proofs" } : null,
+      prepare: fileToUpload
+        ? async () => {
+            const damageImgUrl = await uploadEvidencePhoto(fileToUpload, "damage_proofs");
+            return [
+              {
+                ingredient_id: ing ? ing.id : null,
+                quantity: -Math.abs(qty),
+                total_cost: lossCost,
+                type: "spoilage",
+                incident_type: "previous_shift_damage",
+                reported_against_worker: workerAgainst,
+                image_url: damageImgUrl,
+                notes: `Өмнөх ээлжийн алдагдал: ${note || "Тайлбаргүй зөрүү илэрсэн"}`,
+                is_food: false,
+              },
+            ];
+          }
+        : undefined,
+      onDone: () => {
+        setMsgTone("success");
+        setMsg("Өмнөх ээлжийн алдагдал менежерийн хяналтад бүртгэгдлээ!");
+        refreshTodayLogs();
+      },
+      onFail: () => {
+        setIncidentItem(draft.incidentItem);
+        setIncidentQty(draft.incidentQty);
+        setIncidentNote(draft.incidentNote);
+        if (draft.incidentWorker) setIncidentWorker(draft.incidentWorker);
+        if (fileToUpload) setIncidentFile(fileToUpload);
+      },
       });
-    } catch (err: any) {
-      setIsAiLoading(false);
-      notify(err.message || "Бүртгэж чадсангүй.");
-      return;
-    }
-
-    setIsAiLoading(false);
-    notify("Өмнөх ээлжийн алдагдал менежерийн хяналтад бүртгэгдлээ!");
-    setIncidentItem("");
-    setIncidentQty("");
-    setIncidentNote("");
-    setIncidentFile(null);
-    setStep("menu");
   };
 
   const saveCountTask = async (task: any) => {
     const ids: string[] = task.ingredient_ids || [];
     if (ids.length === 0) return;
-    const logs = ids.map((id) => {
+    let logs: Record<string, unknown>[];
+    try {
+      logs = ids.map((id) => {
       const raw = String(countDraft[`${task.id}:${id}`] ?? "");
       const ing = ingredients.find((row) => row.id === id);
       const resolved = resolveCountValue(raw, ing || {});
@@ -2255,30 +2467,50 @@ const initKioskContext = async () => {
         notes: `Тоолох даалгавар: ${ing?.name || ""}`.slice(0, 180),
       };
     });
-    setIsAiLoading(true);
-    try {
-      await kioskSaveLogs(logs);
-      await kioskOps("task.complete", { id: task.id });
-      setTasks((prev) => prev.map((row) => (row.id === task.id ? { ...row, done: true } : row)));
-      setMsgTone("success"); setMsg("Тооллого хадгалагдлаа.");
     } catch (err: any) {
       setMsg(err.message || "Тооллого хадгалагдсангүй.");
-    } finally {
-      setIsAiLoading(false);
+      return;
     }
+    const tokens = kioskTokens();
+    setTasks((prev) => prev.map((row) => (row.id === task.id ? { ...row, done: true } : row)));
+    queueKioskLogs({
+      key: "counttask:" + task.id,
+      label: "Тоолох даалгавар",
+      logs,
+      onDone: () => {
+        void kioskOps("task.complete", { id: task.id }, tokens).catch((err: any) => {
+          setMsg(err.message || "Даалгавар хаагдсангүй.");
+        });
+        setMsgTone("success"); setMsg("Тооллого хадгалагдлаа.");
+        refreshTodayLogs();
+      },
+      onFail: () => {
+        setTasks((prev) => prev.map((row) => (row.id === task.id ? { ...row, done: false } : row)));
+      },
+    });
   };
 
   const completeTask = async (index: number) => {
     const updatedTasks = [...tasks];
     if (updatedTasks[index].done) return;
+    const taskId = updatedTasks[index].id;
     updatedTasks[index].done = true;
     setTasks(updatedTasks);
     if (activeShift) {
-      try {
-        await kioskOps("shift.patch", { id: activeShift.id, daily_tasks_checklist: updatedTasks });
-      } catch (err: any) {
-        setMsg(err.message || "Даалгавар хадгалагдсангүй.");
-      }
+      const tokens = kioskTokens();
+      const shiftId = activeShift.id;
+      void enqueueSave({
+        key: "task:" + (taskId || index) + ":" + newRowId(),
+        lane: kioskLane(),
+        label: "Даалгавар",
+        shiftId,
+        run: async () => {
+          await kioskOps("shift.patch", { id: shiftId, daily_tasks_checklist: updatedTasks }, tokens);
+        },
+        onFail: () => {
+          setTasks((prev) => prev.map((row, i) => ((taskId ? row.id === taskId : i === index) ? { ...row, done: false } : row)));
+        },
+      });
     }
   };
 
@@ -2322,9 +2554,7 @@ const initKioskContext = async () => {
 
   const saveOpeningCount = async (result: CycleResult) => {
     if (!takeSaveLock(openingSaveRef)) return;
-    setIsAiLoading(true);
     setMsg("");
-    try {
            const countedAt = new Date().toISOString();
       const logs = [
         ...result.counts.map((item) => ({
@@ -2353,66 +2583,61 @@ const initKioskContext = async () => {
           date: countedAt,
         })),
       ];
-      if (logs.length) await kioskSaveLogs(logs);
       setOpeningItems([]);
       setStep("menu");
-      setMsgTone("success"); setMsg("Нээлтийн тооллого хадгалагдлаа.");
-    } catch {
+    if (!logs.length) {
       releaseSaveLock(openingSaveRef);
-      setMsg("Нээлтийн тооллого хадгалагдсангүй.");
-      throw new Error("Нээлтийн тооллого хадгалагдсангүй.");
-    } finally {
-      setIsAiLoading(false);
+      return;
     }
+    queueKioskLogs({
+      key: "opening:" + countedAt,
+      label: "Нээлтийн тооллого",
+      logs,
+      onDone: () => {
+        releaseSaveLock(openingSaveRef);
+      setMsgTone("success"); setMsg("Нээлтийн тооллого хадгалагдлаа.");
+        refreshTodayLogs();
+      },
+      onFail: () => {
+      releaseSaveLock(openingSaveRef);
+      },
+    });
   };
 
   // 0 МИЛЛИСЕКУНДЭД ШУУД ХААГДАЖ ГАРДАГ ХАМГИЙН ХУРДАН ХААЛТ
 
-const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
-    if (!postponeClose && (!cycleResult || cycleResult.counts.length === 0)) {
-      setMsg("Эхлээд тооллогоо дуусгана уу.");
-      return;
-    }
+  const [closeStage, setCloseStage] = useState<CloseSnapshot["stage"] | "working">("working");
+  const [closeMessage, setCloseMessage] = useState("");
+  const closeSnapRef = useRef<CloseSnapshot | null>(null);
+  const closeRunningRef = useRef(false);
 
-    if (!posZFile) {
-      setMsg("ПОС-ын Z-Тайлангийн зургийг заавал дарж оруулна уу!");
-      return;
-    }
+  const showCloseStage = async (snap: CloseSnapshot, stage: CloseSnapshot["stage"], message: string) => {
+    snap.stage = stage;
+    snap.message = message;
+    closeSnapRef.current = snap;
+    await saveCloseSnapshot(snap);
+    setCloseStage(stage);
+    setCloseMessage(message);
+  };
 
-    if (
-      actualCashDrawer.trim() === "" ||
-      isNaN(Number(actualCashDrawer)) ||
-      Number(actualCashDrawer) < 0
-    ) {
-      setMsg("Кассын бэлэн мөнгийг бичнэ үү (Байхгүй бол 0)!");
-      return;
-    }
-
-    if (!takeSaveLock(closeSaveRef)) return;
-
-    const endTime = new Date().toISOString();
-    const fileToUpload = posZFile;
-    const cashVal = actualCashDrawer;
-    const currentShift = activeShift;
-    const counted = cycleResult || { counts: [], waste: [], unexplained: [] };
-    const postponed = postponeClose;
-
-    setIsAiLoading(true);
-    setMsg("");
-
+  /** Хаалтын алхмууд ард нь: зураг шалгах, байршуулах (нэг дахин), shift.close, дараа нь Z уншилт. */
+  const runCloseSnapshot = async (snap: CloseSnapshot) => {
+    if (closeRunningRef.current) return;
+    closeRunningRef.current = true;
+    closeSnapRef.current = snap;
+    setCloseStage("working");
+    setCloseMessage("");
+    releaseSaveLock(closeSaveRef);
     try {
-      const zTokens = kioskTokens();
-      // Ээлж хаахаас өмнө нэг хурдан шалгалт: зураг тод биш бол ажилтан дахин авна. Шалгалт алдаа/удвал хаахыг саатуулахгүй.
+      const zTokens = snap.tokens;
+      const fileToUpload = snap.photo ? new File([snap.photo], snap.photoName || "z.jpg", { type: snap.photo.type || "image/jpeg" }) : null;
       let zBase64 = "";
       let zMime = "image/jpeg";
-      let zReadable = !skipRead && !!currentShift?.id && !!zTokens.deviceToken && !!zTokens.workerToken;
-      if (zReadable) {
+      let zReadable = !snap.skipRead && !!snap.shiftId && !!zTokens.deviceToken && !!zTokens.workerToken && !!fileToUpload;
+      if (zReadable && fileToUpload) {
         const z = await zReportBase64(fileToUpload);
         if (!z) {
-          // Зургийг уншиж чадаагүй: чимээгүй алгасахгүй, дахин авахыг санал болгоно.
-          releaseSaveLock(closeSaveRef);
-          setZRetake(true);
-          setMsg("Зургийг уншиж чадсангүй. Z тайланг камераар дахин авна уу.");
+          await showCloseStage(snap, "retake", "Зургийг уншиж чадсангүй. Z тайланг камераар дахин авна уу.");
           return;
         }
         zBase64 = z.data;
@@ -2425,13 +2650,12 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
           const res = await fetch("/api/kiosk/z-report", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "check", imageBase64: zBase64, mimeType: zMime }),
+            body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: snap.shiftId, action: "check", imageBase64: zBase64, mimeType: zMime }),
             signal: ctrl.signal,
           });
           const check = await res.json().catch(() => null);
           if (check?.ok && check.status === "retake") {
-            releaseSaveLock(closeSaveRef);
-            setZRetake(true);
+            await showCloseStage(snap, "retake", Z_MSG.retake);
             return;
           }
           if (check?.ok && (check.status === "photo_only" || check.status === "blocked")) zReadable = false;
@@ -2441,55 +2665,71 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
           clearTimeout(timer);
         }
       }
-      setZRetake(false);
 
-      let posZUrl = null;
-      if (fileToUpload) {
+      let posZUrl = snap.photoUrl;
+      if (!posZUrl && fileToUpload && !snap.withoutPhoto) {
         posZUrl = await uploadEvidencePhoto(fileToUpload, "pos_z_reports");
         if (!posZUrl) posZUrl = await uploadEvidencePhoto(fileToUpload, "pos_z_reports");
+        if (!posZUrl) {
+          await showCloseStage(snap, "upload_failed", "Z тайлангийн зураг хадгалагдсангүй. Тооллого, касс хэвээр байна. Дахин оролдох эсвэл зураггүй хаана уу.");
+          return;
+        }
+        snap.photoUrl = posZUrl;
+        await saveCloseSnapshot(snap);
       }
-      if (fileToUpload && !posZUrl && !withoutPhoto) {
-        releaseSaveLock(closeSaveRef);
-        setZUploadFailed(true);
-        setMsg("Z тайлангийн зураг хадгалагдсангүй. Тооллого, касс хэвээр байна. Дахин оролдох эсвэл зураггүй хаана уу.");
+      if (snap.withoutPhoto) posZUrl = null;
+
+      const counted = snap.counted || { counts: [], waste: [], unexplained: [] };
+      const postponed = snap.postponed;
+      try {
+        await withTimeout(kioskOps("shift.close", {
+          id: snap.shiftId,
+          pos_z_image_url: posZUrl,
+          cash: parseFloat(snap.cash),
+          counts: counted.counts.map((item: any) => ({
+            ingredient_id: item.ingredientId,
+            name: item.name,
+            quantity: item.quantity,
+            count_method: item.countMethod,
+            count_detail: item.countDetail ?? {},
+          })),
+          waste: counted.waste,
+          unexplained: postponed ? [] : counted.unexplained,
+          postpone_count: postponed || undefined,
+          end_time_answer: snap.hoursAsk && snap.endTimeAnswer ? snap.endTimeAnswer : undefined,
+          closing_checklist: postponed ? [] : counted.counts.map((item: any) => ({
+            ingredient_id: item.ingredientId,
+            name: item.name,
+            quantity: item.quantity,
+            unit: item.unit,
+            count_category: "daily_cycle_count",
+            counted_at: snap.endTime,
+          })),
+        }, snap.tokens), 30000);
+      } catch (e: any) {
+        if (e?.data?.code === "closed_elsewhere") {
+          await showCloseStage(snap, "gone", e.message);
+          return;
+        }
+        if (e?.status === 401) {
+          await showCloseStage(snap, "pin", "Нэвтрэх хугацаа дууссан. Ээлжээ хаасан ажилтны PIN кодыг дахин оруулна уу.");
+          return;
+        }
+        await showCloseStage(snap, "error", `Хадгалахад алдаа гарлаа: ${e?.message || "Сүлжээ шалгана уу"}`);
         return;
       }
-      setZUploadFailed(false);
 
-      await kioskOps("shift.close", {
-        id: currentShift?.id,
-        pos_z_image_url: posZUrl,
-        cash: parseFloat(cashVal),
-        counts: counted.counts.map((item) => ({
-          ingredient_id: item.ingredientId,
-          name: item.name,
-          quantity: item.quantity,
-          count_method: item.countMethod,
-          count_detail: item.countDetail ?? {},
-        })),
-        waste: counted.waste,
-        unexplained: postponed ? [] : counted.unexplained,
-        postpone_count: postponed || undefined,
-        end_time_answer: lateClose?.hours?.ask && endTimeAnswer ? endTimeAnswer : undefined,
-        closing_checklist: postponed ? [] : counted.counts.map((item) => ({
-          ingredient_id: item.ingredientId,
-          name: item.name,
-          quantity: item.quantity,
-          unit: item.unit,
-          count_category: "daily_cycle_count",
-          counted_at: endTime,
-        })),
-      });
-
+      // Сервер баталгаажуулсны дараа л «Ээлж хаагдлаа».
+      await deleteCloseSnapshot(snap.cafeId);
+      closeSnapRef.current = null;
       setMsg("");
       setHideNoShiftBanner(false);
-      // Z тайланг дэвсгэрт уншина: ажилтан хүлээхгүй. Эргэлзээтэй мөр, дахин авах үр дүн эзний хуудсанд гарна.
       const readQueued = zReadable && !!posZUrl && !!zBase64;
       if (readQueued) {
         void fetch("/api/kiosk/z-report", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: currentShift?.id, action: "read", imageBase64: zBase64, mimeType: zMime, imagePath: posZUrl }),
+          body: JSON.stringify({ deviceToken: zTokens.deviceToken, workerToken: zTokens.workerToken, shiftId: snap.shiftId, action: "read", imageBase64: zBase64, mimeType: zMime, imagePath: posZUrl }),
         })
           .then(async (res) => {
             const j = await res.json().catch(() => null);
@@ -2498,10 +2738,9 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
           .catch(() => setZResultNote(Z_NOT_ADDED));
       }
       setZBgNote(readQueued);
-      // Уншилт эхлээгүй бол (алгассан, зураг хадгалагдаагүй) ажилтанд шууд хэлнэ.
       setZResultNote(readQueued ? null : Z_NOT_ADDED);
       if (readQueued) {
-        const pollShiftId = currentShift?.id;
+        const pollShiftId = snap.shiftId;
         void (async () => {
           for (let i = 0; i < 20; i++) {
             await new Promise((resolve) => setTimeout(resolve, 3000));
@@ -2528,7 +2767,6 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
               // дараагийн оролдлого
             }
           }
-          // 60 секундэд дуусаагүй: борлуулалт орсон эсэх тодорхойгүй.
           setZBgNote(false);
           setZResultNote(Z_NOT_ADDED);
         })();
@@ -2543,15 +2781,140 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
       setCloseItems([]);
       setPosZFile(null); setZUploadFailed(false);
       setActualCashDrawer("");
-
       await fetchKioskData(tenantClientId);
     } catch (e: any) {
-      console.error("Close shift error:", e);
-      releaseSaveLock(closeSaveRef);
-      setMsg(`Хадгалахад алдаа гарлаа: ${e?.message || "Сүлжээ шалгана уу"}`);
+      await showCloseStage(snap, "error", `Хадгалахад алдаа гарлаа: ${e?.message || "Сүлжээ шалгана уу"}`);
     } finally {
+      closeRunningRef.current = false;
       setIsAiLoading(false);
     }
+  };
+
+  /** Хаалтын дэлгэцээс маягт руу: оруулсан бүх утга хуулбараас буцна. */
+  const backToCloseForm = () => {
+    const snap = closeSnapRef.current;
+    if (snap) {
+      setActualCashDrawer(snap.cash);
+      if (snap.counted) setCycleResult(snap.counted);
+      setPostponeClose(Boolean(snap.postponed));
+      setEndTimeAnswer(snap.endTimeAnswer || "");
+      if (snap.photo) setPosZFile(new File([snap.photo], snap.photoName || "z.jpg", { type: snap.photo.type || "image/jpeg" }));
+      void deleteCloseSnapshot(snap.cafeId);
+    }
+    closeSnapRef.current = null;
+    setStep("close_shift");
+  };
+
+  /** Ээлж өөр газраас хаагдсан: хуулбарыг устгаад ажилтан сонгох дэлгэц рүү буцна. */
+  const dropCloseSnapshot = () => {
+    if (closeSnapRef.current) void deleteCloseSnapshot(closeSnapRef.current.cafeId);
+    closeSnapRef.current = null;
+    setSelectedWorker(null);
+    localStorage.removeItem("kiosk_worker_token");
+    setActiveShift(null);
+    setCycleResult(null);
+    setPosZFile(null);
+    setActualCashDrawer("");
+    setMsg("");
+    setStep("select_worker");
+  };
+
+  // Дуусаагүй хаалт байвал өөр дэлгэц (дахин ачаалсны дараах цэс г.м.) түүнийг дарахгүй.
+  useEffect(() => {
+    const snap = closeSnapRef.current;
+    if (!snap || ["shift_closing", "initializing", "pairing"].includes(step)) return;
+    if (snap.stage === "pin" && ["select_worker", "pin_code"].includes(step)) return;
+    setStep("shift_closing");
+  }, [step]);
+
+  const retryCloseSnapshot = (opts: { skipRead?: boolean; withoutPhoto?: boolean; photo?: File | null }) => {
+    const snap = closeSnapRef.current;
+    if (!snap) return;
+    if (opts.photo) {
+      snap.photo = opts.photo;
+      snap.photoName = opts.photo.name;
+      snap.photoUrl = null;
+    }
+    if (opts.skipRead) snap.skipRead = true;
+    if (opts.withoutPhoto) snap.withoutPhoto = true;
+    snap.stage = "closing";
+    void saveCloseSnapshot(snap).then(() => runCloseSnapshot(snap));
+  };
+
+  // Дахин ачаалсны дараа дуусаагүй хаалт: хаалтын дэлгэц буцаж, үргэлжилнэ.
+  const closeRestoredRef = useRef(false);
+  useEffect(() => {
+    if (closeRestoredRef.current || !tenantClientId) return;
+    closeRestoredRef.current = true;
+    void loadCloseSnapshot(tenantClientId).then((snap) => {
+      if (!snap) return;
+      closeSnapRef.current = snap;
+      setStep("shift_closing");
+      if (snap.stage === "closing") void runCloseSnapshot(snap);
+      else {
+        setCloseStage(snap.stage);
+        setCloseMessage(snap.message);
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenantClientId]);
+
+  const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
+    if (!postponeClose && (!cycleResult || cycleResult.counts.length === 0)) {
+      setMsg("Эхлээд тооллогоо дуусгана уу.");
+      return;
+    }
+    if (!posZFile) {
+      setMsg("ПОС-ын Z-Тайлангийн зургийг заавал дарж оруулна уу!");
+      return;
+    }
+    if (
+      actualCashDrawer.trim() === "" ||
+      isNaN(Number(actualCashDrawer)) ||
+      Number(actualCashDrawer) < 0
+    ) {
+      setMsg("Кассын бэлэн мөнгийг бичнэ үү (Байхгүй бол 0)!");
+      return;
+    }
+    if (!takeSaveLock(closeSaveRef)) return;
+    const lane = kioskLane();
+    if (saveLane(lane).pending > 0) {
+      setMsg("Хадгалж буй бичлэг дуустал түр хүлээнэ үү.");
+      await waitForLane(lane);
+    }
+    const failedCount = saveLane(lane).failed.length;
+    if (failedCount > 0) {
+      releaseSaveLock(closeSaveRef);
+      setMsg(`${failedCount} бичлэг хадгалагдсангүй. Доорх жагсаалтаас «Дахин оролдох» дараад ээлжээ хаана уу.`);
+      return;
+    }
+    const tokens = kioskTokens();
+    const snap: CloseSnapshot = {
+      cafeId: tenantClientId || localStorage.getItem("kiosk_client_id") || "",
+      shiftId: activeShift?.id || "",
+      workerName: String(activeShift?.character_role || selectedWorker?.full_name || ""),
+      workerId: String(selectedWorker?.id || ""),
+      lane,
+      tokens,
+      cash: actualCashDrawer,
+      counted: cycleResult || { counts: [], waste: [], unexplained: [] },
+      postponed: postponeClose,
+      endTimeAnswer,
+      hoursAsk: Boolean(lateClose?.hours?.ask),
+      skipRead,
+      withoutPhoto,
+      endTime: new Date().toISOString(),
+      photo: posZFile,
+      photoName: posZFile.name || "z.jpg",
+      photoUrl: null,
+      stage: "closing",
+      message: "",
+    };
+    await saveCloseSnapshot(snap);
+    closeSnapRef.current = snap;
+    setMsg("");
+    setStep("shift_closing");
+    void runCloseSnapshot(snap);
   };
   if (step === "initializing" || (isLoadingKiosk && !tenantClientId && step !== "pairing")) {
     return (
@@ -2650,10 +3013,12 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
           {selectedWorker && (
             <button
               onClick={() => {
+                void leaveWorker(() => {
                 setSelectedWorker(null);
                 localStorage.removeItem("kiosk_worker_token");
                 setStep("select_worker");
                 setMsg("");
+                });
               }}
               className="bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 px-2.5 py-1.5 rounded-xl text-xs font-bold active:scale-95 transition flex items-center gap-1"
             >
@@ -2825,6 +3190,51 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
             <div className="text-center text-xs text-zinc-500 pb-1 shrink-0">
               {tenantClientId} · Гал тогооны таблет
             </div>
+          </div>
+        )}
+
+                {step === "shift_closing" && (
+          <div className="w-full h-full bg-zinc-900 p-6 rounded-3xl border border-zinc-800 shadow-xl flex flex-col items-center justify-center text-center gap-4">
+            {closeStage === "working" || closeStage === "closing" ? (
+              <>
+                <Loader2 className="h-10 w-10 animate-spin text-zinc-300" />
+                <h2 className="text-xl font-black text-white">Ээлж хааж байна. Хадгалж байна</h2>
+              </>
+            ) : (
+              <>
+                <h2 className="text-xl font-black text-white">Ээлж хаагдаагүй байна</h2>
+                <p className="text-sm text-amber-300 max-w-sm">{closeMessage}</p>
+                {closeStage === "retake" && (
+                  <button type="button" onClick={() => retryCloseSnapshot({ skipRead: true })} className="w-full max-w-xs bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold py-3 rounded-xl text-sm cursor-pointer">
+                    Алгасах
+                  </button>
+                )}
+                {closeStage === "upload_failed" && (
+                  <div className="flex gap-2 w-full max-w-xs">
+                    <button type="button" onClick={() => retryCloseSnapshot({})} className="flex-1 bg-white text-zinc-950 font-black py-3 rounded-xl text-sm cursor-pointer">Дахин оролдох</button>
+                    <button type="button" onClick={() => retryCloseSnapshot({ withoutPhoto: true })} className="flex-1 bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold py-3 rounded-xl text-sm cursor-pointer">Зураггүй хаах</button>
+                  </div>
+                )}
+                {(closeStage === "error" || closeStage === "pin") && (
+                  <button type="button" onClick={() => (closeStage === "pin" ? setStep(selectedWorker ? "pin_code" : "select_worker") : retryCloseSnapshot({}))} className="w-full max-w-xs bg-white text-zinc-950 font-black py-3 rounded-xl text-sm cursor-pointer">
+                    {closeStage === "pin" ? "PIN код оруулах" : "Дахин оролдох"}
+                  </button>
+                )}
+                {closeStage === "gone" ? (
+                  <button type="button" onClick={dropCloseSnapshot} className="w-full max-w-xs bg-white text-zinc-950 font-black py-3 rounded-xl text-sm cursor-pointer">Ойлголоо</button>
+                ) : (<>
+                <label className="w-full max-w-xs bg-zinc-950 border border-zinc-700 text-zinc-200 font-bold py-3 rounded-xl text-sm cursor-pointer">
+                  Шинэ зураг авах
+                  <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) retryCloseSnapshot({ photo: f }); }} />
+                </label>
+                {selectedWorker && activeShift?.id === closeSnapRef.current?.shiftId && (lateClose || !closeSnapRef.current?.hoursAsk) && (
+                  <button type="button" onClick={backToCloseForm} className="text-xs text-zinc-400 underline underline-offset-2 cursor-pointer">
+                    Буцах: оруулсан утгууд хэвээр
+                  </button>
+                )}
+                </>)}
+              </>
+            )}
           </div>
         )}
 
@@ -3037,9 +3447,11 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
             <div className="text-center">
               <button
                 onClick={() => {
+                  void leaveWorker(() => {
                   setStep("select_worker");
                   setSelectedWorker(null);
                   localStorage.removeItem("kiosk_worker_token");
+                  });
                 }}
                 className="text-xs text-zinc-400 hover:text-white font-bold"
               >
@@ -3939,54 +4351,43 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                       setCashOutNote("");
                       setCashOutFile(null);
 
-                      // 2. ДЭЭД ТАЛД МЭДЭЭЛЭЛ ШУУД ГАРНА
-                      setRecentToast({
-                        id: "temp-" + Date.now(),
-                        text: `Касснаас гарсан: ${amount.toLocaleString()}₮ (${typeToSave === "owner_draw" ? "Эзний таталт" : "Жижиг зардал"})`,
-                      });
-
-                      // 3. ЗУРАГ БА ДАТАГ ЦААНА НЬ ЧИМЭЭГҮЙ ХАДГАЛАХ (Background)
-                      (async () => {
-                        try {
-                          let uploadedImg = null;
-                          if (fileToUpload)
-                            uploadedImg = await uploadEvidencePhoto(
-                              fileToUpload,
-                              "petty_cash",
-                            );
-
+// 2. Хадгалагдсаны дараа л «Бүртгэгдсэн» гарна.
                           const noteText =
                             typeToSave === "owner_draw"
                               ? `Эзний хувийн таталт (Cash Draw): ${noteToSave || "Бэлнээр авсан"}`
                               : `Жижиг зардал (Petty Cash): ${noteToSave || "Ахуйн хэрэгсэл"}`;
-
-                          const saved = await kioskSaveLogs([
-                            {
+                      const cashRow = {
                               ingredient_id: null,
-                              non_food_item:
-                                typeToSave === "owner_draw"
-                                  ? "Эзний таталт"
-                                  : noteToSave || "Ахуйн зардал",
+                        non_food_item: typeToSave === "owner_draw" ? "Эзний таталт" : noteToSave || "Ахуйн зардал",
                               quantity: 1,
                               total_cost: amount,
                               type: typeToSave === "owner_draw" ? "other" : "purchase",
                               payment_method: "cash",
                               notes: noteText,
-                              image_url: uploadedImg,
+                        image_url: null as string | null,
                               is_food: false,
-                            },
-                          ]);
-                          const newId = saved.ids?.[0];
-                          if (newId) {
+                      };
+                      queueKioskLogs({
+                        key: "cashout:" + newRowId(),
+                        label: `Касснаас гарсан: ${amount.toLocaleString()}₮`,
+                        logs: [cashRow],
+                        photo: fileToUpload ? { blob: fileToUpload, folder: "petty_cash" } : null,
+                        prepare: fileToUpload
+                          ? async () => [{ ...cashRow, image_url: await uploadEvidencePhoto(fileToUpload, "petty_cash") }]
+                          : undefined,
+                        onDone: (savedIds) => {
                             setRecentToast({
-                              id: newId,
+                            id: savedIds[0],
                               text: `Касснаас гарсан: ${amount.toLocaleString()}₮ (${typeToSave === "owner_draw" ? "Эзний таталт" : "Жижиг зардал"})`,
                             });
-                          }
-                        } catch (e: any) {
-                          notify(e.message || "Кассын бүртгэл хадгалагдсангүй.");
-                        }
-                      })();
+                          refreshTodayLogs();
+                        },
+                        onFail: () => {
+                          setCashOutAmount((prev) => prev || String(amount));
+                          setCashOutNote((prev) => prev || noteToSave);
+                          if (fileToUpload) setCashOutFile((prev) => prev || fileToUpload);
+                        },
+                      });
                     }}
                     className="w-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black py-3.5 rounded-2xl text-xs sm:text-sm transition shadow-lg active:scale-95"
                   >
@@ -4348,67 +4749,48 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
             ? "Тооллого"
             : "Орлого";
 
-  quickSavingRef.current = true;
-  setIsAiLoading(true);
-  try {
-    let confirmedDup = false;
-    if (kioskMode === "purchase" && itemToSave.id) {
-      const isDup = await kioskCheckDuplicatePurchase({
-        ingredient_id: itemToSave.id,
-        quantity: finalQty,
-        total_cost: costVal,
-        input_unit: itemToSave.unit,
-      });
-      if (isDup) {
-        const ok = await kioskConfirm("Сүүлийн 45 хоногт ийм орлого бүртгэгдсэн байна. Давхардаж байвал баталгаажуулна уу.\n\nДавхардаж хадгалах уу?");
-        if (!ok) return;
-        confirmedDup = true;
-      }
-    }
-
-    let uploadedUrl = null;
-    if (kioskMode === "purchase" && fileToUpload) {
-      uploadedUrl = await uploadEvidencePhoto(
-        fileToUpload,
-        "purchases_proofs",
-      );
-    }
-
     const asExpense = kioskMode === "purchase" && quickPurchaseKind === "expense";
-    const saved = await kioskSaveLogs([
-      {
+const logRow = {
         ingredient_id: asExpense ? null : itemToSave.id,
         ...(asExpense ? { non_food_item: itemToSave.name, is_food: false } : {}),
         quantity: finalQty,
         total_cost: costVal,
         type: kioskMode === "spoilage" && chosenReason ? chosenReason.type : kioskMode,
         payment_method: kioskMode === "purchase" ? payMethod : null,
-        image_url: uploadedUrl,
+  image_url: null as string | null,
         is_ebarimt: false,
         incident_type: kioskMode === "count" ? "kiosk_count" : null,
         notes: kioskMode === "count"
           ? `Таблет тооллого: ${itemToSave.name}`
           : tabletSourceNote(modeLabel, chosenReason?.label || chosenReason?.notes),
         input_unit: itemToSave.unit,
+};
+queueKioskLogs({
+  key: "quick:" + newRowId(),
+  label: `${itemToSave.name}: ${qtyNum} ${itemToSave.unit}`,
+  logs: [logRow],
+  photo: kioskMode === "purchase" && fileToUpload ? { blob: fileToUpload, folder: "purchases_proofs" } : null,
+  prepare: kioskMode === "purchase" && fileToUpload
+    ? async () => [{ ...logRow, image_url: await uploadEvidencePhoto(fileToUpload, "purchases_proofs") }]
+    : undefined,
+  onDone: (savedIds) => {
+    setRecentToast({
+      id: savedIds[0],
+      text: `${itemToSave.name}: ${qtyNum} ${itemToSave.unit} (${costVal > 0 ? costVal.toLocaleString() + "₮" : modeLabel}) хадгалагдлаа`,
+    });
+    refreshTodayLogs();
       },
-    ], [], confirmedDup);
+  onFail: () => {
+    setQuickItemModal((prev: any) => prev || itemToSave);
+    setQuickQty((prev) => prev || quickQty);
+    setPurchaseCost((prev) => prev || purchaseCost);
+    if (fileToUpload) setNoEbarimtFile((prev) => prev || fileToUpload);
+  },
+});
     setQuickItemModal(null);
     setQuickQty("");
     setPurchaseCost("");
     setNoEbarimtFile(null);
-    const newId = saved.ids?.[0];
-    setRecentToast({
-      id: newId || "ok",
-      text: `${itemToSave.name}: ${qtyNum} ${itemToSave.unit} (${costVal > 0 ? costVal.toLocaleString() + "₮" : modeLabel}) хадгалагдлаа`,
-    });
-    refreshTodayLogs();
-  } catch (err: any) {
-    notify(err?.message || "Хадгалж чадсангүй.");
-    console.error("Kiosk save failed:", err);
-  } finally {
-    quickSavingRef.current = false;
-    setIsAiLoading(false);
-  }
 }}
                     className="w-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black py-3.5 rounded-2xl text-[13px] sm:text-sm transition shadow-lg active:scale-95"
                        >
@@ -4696,16 +5078,8 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                       // 2. ДЭЭД ТАЛД TOAST МЭДЭЭЛЭЛ ШУУД ГАРНА
                       setRecentToast({
                         id: "temp-" + Date.now(),
-                        text: `${reviewData.items.length} бараа E-Barimt-аар хадгалагдаж байна...`,
+                        text: `${reviewData.items.length} бараа E-Barimt-аар: хадгалж байна`,
                       });
-
-                      // 3. ЗУРАГ БА ЛОГИЙГ ЦААНА НЬ ЧИМЭЭГҮЙ ХАДГАЛАХ
-                      (async () => {
-                        try {
-                          const uploadedImgUrl = await uploadEvidencePhoto(
-                            reviewData.file,
-                            "receipts_evidence",
-                          );
 
                           const logsToInsert = reviewData.items.map((it) => {
                             const isFood = (it as any).kind !== "expense";
@@ -4719,7 +5093,7 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                               total_cost: it.total_cost || 0,
                               type: "purchase",
                               payment_method: reviewData.payMethod,
-                              image_url: uploadedImgUrl,
+                          image_url: null as string | null,
                               is_ebarimt: true,
                               is_food: isFood,
                               create_ingredient: isFood && !matchedIng,
@@ -4734,17 +5108,27 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                               ingredient_id: it.ingredient_id || matchIngredient(it.item_name)?.id,
                             }))
                             .filter((row) => row.ingredient_id);
-
-                          const saved = await kioskSaveLogs(logsToInsert, aliases);
+                      queueKioskLogs({
+                        key: "ebarimt:" + newRowId(),
+                        label: `E-Barimt (${logsToInsert.length} бараа)`,
+                        logs: logsToInsert,
+                        aliases,
+                        photo: reviewData.file ? { blob: reviewData.file, folder: "receipts_evidence" } : null,
+                        prepare: async () => {
+                          const uploadedImgUrl = await uploadEvidencePhoto(reviewData.file, "receipts_evidence");
+                          return logsToInsert.map((row) => ({ ...row, image_url: uploadedImgUrl }));
+                        },
+                        onDone: (savedIds) => {
                           setRecentToast({
-                            id: saved.ids?.[0] || "bulk",
+                            id: savedIds[0] || "bulk",
                             text: `${logsToInsert.length} бараа E-Barimt-аар орлогод орлоо.`,
                           });
                           refreshTodayLogs();
-                        } catch (e: any) {
-                          notify(e.message || "E-Barimt хадгалагдсангүй.");
-                        }
-                      })();
+                        },
+                        onFail: () => {
+                          setEbarimtReview((prev) => prev || reviewData);
+                        },
+                      });
                     }}
                     className="w-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black py-3 rounded-2xl text-xs sm:text-sm transition shadow-lg active:scale-95 shrink-0"
                   >
@@ -5833,49 +6217,41 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                         if (quickSavingRef.current || isAiLoading) return;
                         const itemsToProcess = [...purchaseCart];
                         const fileToUpload = cartFile;
-                        quickSavingRef.current = true;
-                        setIsAiLoading(true);
-                        (async () => {
-                          try {
-                            let uploadedUrl = null;
-                            if (fileToUpload) {
-                              uploadedUrl = await uploadEvidencePhoto(
-                                fileToUpload,
-                                "purchases_proofs",
-                              );
-                            }
-
-                            const saved = await kioskSaveLogs(
-                              itemsToProcess.map((it) => ({
+const rows = itemsToProcess.map((it) => ({
                                 ingredient_id: it.kind === "expense" ? null : it.ing_id,
                                 ...(it.kind === "expense" ? { non_food_item: it.name, is_food: false } : {}),
                                 quantity: Math.abs(it.qty),
                                 total_cost: it.cost,
                                 type: "purchase",
                                 payment_method: purchasePayMethod,
-                                image_url: uploadedUrl,
+  image_url: null as string | null,
                                 is_ebarimt: false,
                                 input_unit: it.unit,
                                 notes: "Бөөний сагсаар",
-                              })),
-                            );
+}));
+queueKioskLogs({
+  key: "cart:" + newRowId(),
+  label: `Сагс (${itemsToProcess.length} бараа)`,
+  logs: rows,
+  photo: fileToUpload ? { blob: fileToUpload, folder: "purchases_proofs" } : null,
+  prepare: fileToUpload
+    ? async () => {
+        const uploadedUrl = await uploadEvidencePhoto(fileToUpload, "purchases_proofs");
+        return rows.map((row) => ({ ...row, image_url: uploadedUrl }));
+      }
+    : undefined,
+  onDone: (savedIds) => {
+    setRecentToast({ id: savedIds[0], text: `Сагсан дахь ${itemsToProcess.length} бараа бүртгэгдлээ.` });
+    refreshTodayLogs();
+  },
+  onFail: () => {
+    setPurchaseCart((prev) => (prev.length ? prev : itemsToProcess));
+    if (fileToUpload) setCartFile((prev) => prev || fileToUpload);
+  },
+});
                             setShowCartModal(false);
                             setPurchaseCart([]);
                             setCartFile(null);
-                            if (saved.ids?.length) {
-                              setRecentToast({
-                                id: saved.ids[0],
-                                text: `Сагсан дахь ${itemsToProcess.length} бараа бүртгэгдлээ.`,
-                              });
-                              refreshTodayLogs();
-                            }
-                          } catch (err: any) {
-                            notify(err.message || "Сагс хадгалагдсангүй.");
-                          } finally {
-                            quickSavingRef.current = false;
-                            setIsAiLoading(false);
-                          }
-                        })();
                       }}
                       className="w-full bg-white hover:bg-zinc-200 disabled:opacity-40 text-zinc-950 font-black py-3.5 rounded-2xl text-[13px] sm:text-sm transition shadow-lg active:scale-95"
                     >
@@ -5898,6 +6274,10 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
             )}
       </main>
       {showHelp && <HelpPanel items={KIOSK_HELP} onClose={() => setShowHelp(false)} />}
+      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[88] w-[min(36rem,calc(100%-1.5rem))]">
+        {shiftStarting && <p className="text-xs font-bold text-zinc-300 text-center mb-1">Ээлж эхэлж байна</p>}
+        <SaveQueueStatus />
+      </div>
       {recentToast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[90] w-[min(36rem,calc(100%-1.5rem))] bg-white text-zinc-950 px-4 py-3 rounded-2xl font-black text-sm shadow-[0_8px_30px_rgba(0,0,0,0.65)] flex items-center justify-between border-2 border-zinc-900">
           <div className="flex flex-wrap items-center gap-1.5 pr-2 flex-1 min-w-0">
@@ -5915,6 +6295,8 @@ const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
                 const idToUndo = recentToast.id;
                 setRecentToast(null);
                 try {
+                  // Хадгалалт дуусахыг хүлээгээд буцаана.
+                  await waitForInsert(idToUndo);
                   await kioskOps("logs.delete", { id: idToUndo });
                   await fetchKioskData(tenantClientId);
                   setMsg("Бүртгэл цуцлагдлаа.");
