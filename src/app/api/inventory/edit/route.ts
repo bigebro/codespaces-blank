@@ -50,13 +50,13 @@ export async function POST(request: Request) {
 
     const { data: log } = await supabaseAdmin
       .from("inventory_logs")
-      .select("id, client_id, type, quantity, total_cost")
+      .select("id, client_id, type, quantity, total_cost, ingredient_id, non_food_item")
       .eq("id", logId)
       .eq("client_id", actor.clientId)
       .maybeSingle();
     if (!log) return NextResponse.json({ ok: false, message: "Бичлэг олдсонгүй." }, { status: 404 });
 
-    const update: Record<string, number> = {};
+    const update: Record<string, number | string | null> = {};
     const edits: { field: string; old_value: string | null; new_value: string }[] = [];
     const oldQty = Number(log.quantity) || 0;
     if (qtyIn !== null) {
@@ -74,6 +74,59 @@ export async function POST(request: Request) {
       if (oldCost !== costIn) {
         update.total_cost = costIn;
         edits.push({ field: "total_cost", old_value: oldCost == null ? null : String(oldCost), new_value: String(costIn) });
+      }
+    }
+    // «Орц» / «Зардал» солих: ingredient_id ба non_food_item-ийн яг нэг нь л бөглөгдөнө.
+    const kindIn = body.purchaseKind === "ingredient" || body.purchaseKind === "expense" ? (body.purchaseKind as "ingredient" | "expense") : null;
+    if (body.purchaseKind != null && !kindIn) return NextResponse.json({ ok: false, message: "Төрөл буруу байна." }, { status: 400 });
+    if (kindIn) {
+      if (log.type !== "purchase") return NextResponse.json({ ok: false, message: "Төрлийг зөвхөн татан авалтын бичлэг дээр солино." }, { status: 400 });
+      const currentKind = log.ingredient_id ? "ingredient" : "expense";
+      if (kindIn !== currentKind) {
+        if (kindIn === "expense") {
+          const { data: ing } = await supabaseAdmin
+            .from("ingredients")
+            .select("name")
+            .eq("id", log.ingredient_id)
+            .eq("client_id", actor.clientId)
+            .maybeSingle();
+          const name = String(ing?.name || log.non_food_item || "").trim();
+          if (!name) return NextResponse.json({ ok: false, message: "Барааны нэр олдсонгүй." }, { status: 400 });
+          (update as Record<string, unknown>).ingredient_id = null;
+          (update as Record<string, unknown>).non_food_item = name.slice(0, 255);
+          edits.push({ field: "purchase_kind", old_value: "Орц", new_value: "Зардал" });
+        } else {
+          const name = String(log.non_food_item || "").trim();
+          if (!name) return NextResponse.json({ ok: false, message: "Барааны нэр олдсонгүй." }, { status: 400 });
+          const { data: same } = await supabaseAdmin
+            .from("ingredients")
+            .select("id, name")
+            .eq("client_id", actor.clientId)
+            .ilike("name", name.replace(/[%_]/g, "\\$&"))
+            .limit(1)
+            .maybeSingle();
+          let ingredientId = same?.id || null;
+          if (!ingredientId && body.confirmCreate !== true) {
+            return NextResponse.json(
+              { ok: false, code: "needs_create", message: `«${name}» каталогт алга. «Орц» болговол шинэ орц үүснэ.` },
+              { status: 409 },
+            );
+          }
+          if (!ingredientId) {
+            const qty = Math.abs(Number(update.quantity ?? log.quantity) || 0);
+            const cost = Number(update.total_cost ?? log.total_cost) || 0;
+            const { data: created, error: createError } = await supabaseAdmin
+              .from("ingredients")
+              .insert([{ client_id: actor.clientId, name, unit: "ш", unit_price: qty > 0 && cost > 0 ? Math.round((cost / qty) * 100) / 100 : 0, current_stock: 0 }])
+              .select("id")
+              .single();
+            if (createError || !created) return NextResponse.json({ ok: false, message: createError?.message || "Шинэ орц үүсгэж чадсангүй." }, { status: 500 });
+            ingredientId = created.id;
+          }
+          (update as Record<string, unknown>).ingredient_id = ingredientId;
+          (update as Record<string, unknown>).non_food_item = null;
+          edits.push({ field: "purchase_kind", old_value: "Зардал", new_value: "Орц" });
+        }
       }
     }
     if (edits.length === 0) return NextResponse.json({ ok: true, unchanged: true, log, edits: [] });

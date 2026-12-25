@@ -241,7 +241,18 @@ async function missingList(clientId: string) {
   await Promise.all(shifts.map(async (s) => {
     if (s.pos_z_image_url) sidecars[s.id] = await readSidecar(s.pos_z_image_url, clientId);
   }));
-  return missingZSales(shifts, salesRowsTyped, sidecars);
+  // Шалгалт хүлээсэн Z: тухайн өдөр борлуулалт орсон ч эзэн батлаагүй мөр үлдсэн ээлжүүд (зөвхөн уншина).
+  const reviews: { shiftId: string; day: string; lines: number }[] = [];
+  for (const s of shifts) {
+    const side = sidecars[s.id] as Record<string, any> | null | undefined;
+    const status = String(side?.status || "");
+    const lines = Array.isArray(side?.uncertain) ? side!.uncertain.length : 0;
+    if ((status === "partial" || status === "review") && lines > 0) {
+      const day = typeof side?.business_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(side.business_date) ? side.business_date : ubDay(String(s.start_time));
+      reviews.push({ shiftId: String(s.id), day, lines });
+    }
+  }
+  return { items: missingZSales(shifts, salesRowsTyped, sidecars), reviews };
 }
 
 // Эзэн хадгалсан Z зургийг дахин уншуулна. Тухайн өдөр борлуулалт байвал уншихгүй (давхардахгүй).
@@ -289,7 +300,10 @@ export async function POST(request: Request) {
     if (!actor) return NextResponse.json({ ok: false, message: "Энэ үйлдлийг зөвхөн эзэн хийнэ." }, { status: 403 });
     const body = await request.json().catch(() => ({}));
     const clientId = actor.client_id as string;
-    if (String(body.action || "") === "missing") return NextResponse.json({ ok: true, items: await missingList(clientId) });
+    if (String(body.action || "") === "missing") {
+      const missing = await missingList(clientId);
+      return NextResponse.json({ ok: true, items: missing.items, reviews: missing.reviews });
+    }
     const { data: shift } = await supabaseAdmin
       .from("shifts")
       .select("id, start_time, pos_z_image_url")

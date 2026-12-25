@@ -74,6 +74,10 @@ const LOG_TYPES = new Set([
   "other",
 ]);
 
+function cost0(row: { total_cost?: unknown }) {
+  return Number(row.total_cost) || 0;
+}
+
 function fail(message: string, status = 400, extra: Record<string, unknown> = {}) {
   return NextResponse.json({ ok: false, message, ...extra }, { status });
 }
@@ -190,7 +194,32 @@ export async function POST(request: Request) {
           qty = convertToIngredientUnit(qty, row.input_unit, ing.unit || "");
         }
         if (type === "purchase" && !ingredientId && row.is_food !== false && row.non_food_item) {
-          return fail(`"${row.non_food_item}" аль орц болохыг сонгоно уу.`, 409, { code: "needs_match" });
+          // «Орц» гэж сонгосон, каталогт байхгүй нэр: зөвхөн тэр үед шинэ орц үүсгэнэ.
+          if (row.create_ingredient === true) {
+            const newName = String(row.non_food_item).trim();
+            const { data: sameName } = await supabaseAdmin
+              .from("ingredients")
+              .select("id, unit")
+              .eq("client_id", worker.clientId)
+              .ilike("name", newName.replace(/[%_]/g, "\\$&"))
+              .limit(1)
+              .maybeSingle();
+            if (sameName) {
+              ingredientId = sameName.id;
+              qty = convertToIngredientUnit(qty, row.input_unit, sameName.unit || "");
+            } else {
+              const unitPrice = Math.abs(qty) > 0 && cost0(row) > 0 ? Math.round((cost0(row) / Math.abs(qty)) * 100) / 100 : 0;
+              const { data: created, error: createError } = await supabaseAdmin
+                .from("ingredients")
+                .insert([{ client_id: worker.clientId, name: newName, unit: "ш", unit_price: unitPrice, current_stock: 0 }])
+                .select("id")
+                .single();
+              if (createError || !created) return fail(createError?.message || "Шинэ орц үүсгэж чадсангүй.", 500);
+              ingredientId = created.id;
+            }
+          } else {
+            return fail(`"${row.non_food_item}" аль орц болохыг сонгоно уу.`, 409, { code: "needs_match" });
+          }
         }
         const cost = Number(row.total_cost) || 0;
         if (type === "purchase" && ingredientId && !body.confirmDuplicate) {
