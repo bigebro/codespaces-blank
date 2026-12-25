@@ -453,16 +453,19 @@ export default function DataGradePanel({
           </p>
           <div className="space-y-2 mt-2">
             {lockedPager.pageItems.map((row) => (
-              <div key={row.ingredient_id} className="border border-zinc-800 rounded-xl p-3">
-                <div className="flex items-center gap-2">
-                  <span className={`text-xs font-black px-2 py-1 rounded-lg ${COLOR[row.status] || COLOR.Check}`}>
-                    {STATUS_LABEL[row.status] || row.status}
-                  </span>
-                  <span className="font-bold text-zinc-100 truncate">{row.name}</span>
+              <div key={row.ingredient_id} className="flex flex-col sm:flex-row sm:items-center gap-3 border border-zinc-800 rounded-xl p-3">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className={`text-xs font-black px-2 py-1 rounded-lg ${COLOR[row.status] || COLOR.Check}`}>
+                      {STATUS_LABEL[row.status] || row.status}
+                    </span>
+                    <span className="font-bold text-zinc-100 truncate">{row.name}</span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-1">{(row.reasons || []).join(". ")}</p>
+                  {guideBlock(row)}
+                  <p className="text-xs text-zinc-500 mt-1">{itemPurchaseLine({ ...row, measured_from: null, gap_money: null })}</p>
                 </div>
-                <p className="text-xs text-zinc-400 mt-1">{(row.reasons || []).join(". ")}</p>
-                {guideBlock(row)}
-                <p className="text-xs text-zinc-500 mt-1">{itemPurchaseLine({ ...row, measured_from: null, gap_money: null })}</p>
+                {confirmControl(row)}
               </div>
             ))}
           </div>
