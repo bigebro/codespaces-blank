@@ -15,7 +15,7 @@ function reply(body: Record<string, unknown>, status = 200) {
   return NextResponse.json(body, { status });
 }
 
-type Ctx = {
+export type Ctx = {
   clientId: string;
   day: string;
   shiftImage: string | null;
@@ -57,7 +57,7 @@ function secondMessage(reason: string): string {
 }
 
 // Ээлж хаагдсаны дараа дэвсгэрт ажиллана: хоёр уншилт, шалгалт, хадгалалт, эцсийн JSON.
-async function readInBackground(c: Ctx) {
+export async function readInBackground(c: Ctx) {
   const base = { image_path: c.usedImage, business_date: c.day };
   try {
     // Өдөрт борлуулалт аль хэдийн байвал уншаад эхний уншилттай тулгана (доор).
