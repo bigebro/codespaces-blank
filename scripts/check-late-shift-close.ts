@@ -15,6 +15,9 @@ import {
   ownerEndIso,
   shiftClosedAt,
   missingHoursNote,
+  postponedState,
+  daysSinceCountLine,
+  canPostponeCount,
 } from "../src/lib/lateShiftClose";
 import { selectCountBounds } from "../src/lib/analytics";
 import { computeBetweenCounts, lastTwoCounts } from "../src/lib/betweenCounts";
@@ -415,4 +418,278 @@ check("closed just after midnight keeps the real end time; a morning close does 
   assert.ok(route.includes("late && !closedSameNight(openShift.start_time, nowIso) ? null : nowIso"));
 });
 
-console.log(`late shift close checks passed (${passed})`);
+// Тооллого хойшлуулах: жинхэнэ киоскийн route-ийг санах ойн баазаар ажиллуулна.
+type Row = Record<string, any>;
+const db: Record<string, Row[]> = {};
+let clock = 0;
+let failInsert = "";
+let seq = 0;
+const RealDate = Date;
+class FakeDate extends RealDate {
+  constructor(...args: any[]) {
+    if (args.length === 0) super(clock);
+    else super(...(args as [any]));
+  }
+  static now() { return clock; }
+}
+const at = (s: string) => { clock = new RealDate(s + "+08:00").getTime(); };
+
+function fakeFrom(table: string) {
+  const filters: ((r: Row) => boolean)[] = [];
+  let op: "select" | "insert" | "update" = "select";
+  let payload: any = null;
+  let sort: { col: string; asc: boolean } | null = null;
+  let max = Infinity;
+  let one = false;
+  const run = () => {
+    const rows = (db[table] ||= []);
+    if (op === "insert") {
+      if (failInsert === table) { failInsert = ""; return { data: null, error: { message: "network down" } }; }
+      const next = (payload as Row[]).map((r) => ({ id: "row-" + ++seq, created_at: new RealDate(clock).toISOString(), ...(table === "shifts" ? { start_time: new RealDate(clock).toISOString() } : {}), ...r }));
+      const ids = [...rows, ...next].map((r) => r.id);
+      if (new Set(ids).size !== ids.length) return { data: null, error: { code: "23505", message: "duplicate key" } };
+      rows.push(...next);
+      return { data: one ? next[0] : next, error: null };
+    }
+    let found = rows.filter((r) => filters.every((f) => f(r)));
+    if (op === "update") { found.forEach((r) => Object.assign(r, structuredClone(payload))); return { data: found, error: null }; }
+    if (sort) { const { col, asc } = sort; found = [...found].sort((a, b) => String(a[col]).localeCompare(String(b[col])) * (asc ? 1 : -1)); }
+    found = structuredClone(found.slice(0, max));
+    return { data: one ? found[0] ?? null : found, error: null };
+  };
+  const q: any = {
+    select: () => q,
+    insert: (v: any) => { op = "insert"; payload = Array.isArray(v) ? v : [v]; return q; },
+    update: (v: any) => { op = "update"; payload = v; return q; },
+    eq: (c: string, v: any) => { filters.push((r) => r[c] === v); return q; },
+    in: (c: string, v: any[]) => { filters.push((r) => v.includes(r[c])); return q; },
+    not: (c: string) => { filters.push((r) => r[c] != null); return q; },
+    gt: (c: string, v: string) => { filters.push((r) => new RealDate(r[c]).getTime() > new RealDate(v).getTime()); return q; },
+    order: (col: string, o?: { ascending?: boolean }) => { sort = { col, asc: o?.ascending !== false }; return q; },
+    limit: (n: number) => { max = n; return q; },
+    maybeSingle: () => { one = true; return q; },
+    single: () => { one = true; return q; },
+    then: (ok: any, bad: any) => Promise.resolve().then(run).then(ok, bad),
+  };
+  return q;
+}
+
+async function routeChecks() {
+  process.env.KIOSK_TOKEN_SECRET = "test-secret";
+  const { supabaseAdmin } = await import("../src/lib/supabaseAdmin");
+  (supabaseAdmin as any).from = fakeFrom;
+  const { signWorkerToken } = await import("../src/lib/kioskAuth");
+  const { POST } = await import("../src/app/api/kiosk/ops/route");
+  globalThis.Date = FakeDate as DateConstructor;
+
+  const call = async (who: string, action: string, body: Row = {}) => {
+    const workerToken = signWorkerToken({ wid: who, did: "dev", cid: "cafe" } as any);
+    const res = await POST(new Request("http://t", { method: "POST", body: JSON.stringify({ deviceToken: "tablet", workerToken, action, ...body }) }));
+    return { status: res.status, ...(await res.json()) };
+  };
+  const reset = () => {
+    for (const k of Object.keys(db)) delete db[k];
+    db.kiosk_devices = [{ id: "dev", client_id: "cafe", device_token: "tablet", is_active: true }];
+    db.profiles = [["own", "Owner"], ["bar", "Бариста"], ["mgr", "Manager"], ["cook", "Тогооч"], ["staff", "Ажилтан"]].map(([id, role]) => ({ id, role, full_name: id, client_id: "cafe", salary_type: "hourly" }));
+    db.ingredients = [{ id: "milk", client_id: "cafe" }, { id: "beans", client_id: "cafe" }, { id: "other", client_id: "else" }];
+    db.shifts = [];
+    db.inventory_logs = [];
+    db.sales_logs = [];
+  };
+  const openShift = (id: string, start: string) => db.shifts.push({ id, client_id: "cafe", is_active: true, start_time: ub(start), character_role: "owner (own)", closing_checklist: [] });
+  const shift = (id: string) => db.shifts.find((r) => r.id === id)!;
+  const sale = (day: string) => db.sales_logs.push({ id: "s" + day, client_id: "cafe", date: ub(day + "T12:00:00") });
+  const count = (qty: number) => ({ counts: [{ ingredient_id: "milk", name: "Сүү", quantity: qty }] });
+  const counts = () => db.inventory_logs.filter((r) => r.type === "count" && r.ingredient_id);
+  const later = (id: string, extra: Row = {}) => call("own", "shift.close", { id, postpone_count: true, cash: 50000, pos_z_image_url: "cafe/z.jpg", closing_checklist: [], ...extra });
+  const test = async (name: string, fn: () => Promise<void>) => {
+    reset();
+    await fn();
+    passed += 1;
+    console.log("ok  " + name);
+  };
+
+  await test("only the profile role owner may postpone; role is read on the server", async () => {
+    for (const who of ["bar", "mgr", "cook", "staff"]) {
+      for (const now of ["2026-12-20T21:00:00", "2026-12-21T09:00:00"]) {
+        db.shifts = [];
+        openShift("a", "2026-12-20T08:00:00");
+        at(now);
+        const res = await call(who, "shift.close", { id: "a", postpone_count: true, role: "owner", cash: 1 });
+        assert.equal(res.status, 403);
+        assert.equal(res.message, "Тооллогогүй ээлж хаах эрх зөвхөн эзэнд бий. Тоолоод хаана уу.");
+        assert.equal(shift("a").is_active, true);
+      }
+      assert.equal((await call(who, "count.postponed", { role: "owner" })).status, 403);
+      assert.equal((await call(who, "count.beforeOpen", { role: "owner", ...count(1) })).status, 403);
+    }
+    assert.equal(db.inventory_logs.length, 0);
+    assert.equal(canPostponeCount(" OWNER "), true);
+    assert.equal(canPostponeCount("co-owner"), false);
+  });
+
+  await test("owner same-day postponed close: cash and Z photo kept, no count or gap rows", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-20T21:00:00");
+    const res = await later("a", { unexplained: [{ ingredientId: "milk", qty: -5 }] });
+    assert.equal(res.ok, true);
+    assert.equal(db.inventory_logs.length, 1);
+    assert.equal(db.inventory_logs[0].ingredient_id, null);
+    assert.equal(db.inventory_logs[0].total_cost, 50000);
+    assert.equal(shift("a").pos_z_image_url, "cafe/z.jpg");
+    assert.equal(shift("a").end_time, ub("2026-12-20T21:00:00"));
+    assert.deepEqual(shift("a").closing_checklist, [{ marker: "count_postponed", counted_at: ub("2026-12-20T21:00:00") }]);
+  });
+
+  await test("owner next-morning postponed close: rows stay on the shift's day, finish time unknown, cash is not a count", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-21T09:00:00");
+    assert.equal((await later("a", { end_time_answer: "21:00" })).ok, true);
+    assert.equal(shift("a").end_time, null);
+    assert.equal(db.inventory_logs[0].date, new RealDate(ub("2026-12-20T23:59:59.999")).toISOString());
+    assert.equal((await call("own", "count.pendingInfo")).ask, true);
+  });
+
+  await test("empty close without the flag, and flag with counts, are refused", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-20T21:00:00");
+    assert.equal((await call("own", "shift.close", { id: "a", counts: [] })).message, "Эхлээд тооллогоо дуусгана уу.");
+    assert.equal((await later("a", count(5))).status, 400);
+    assert.equal(shift("a").is_active, true);
+    assert.equal(db.inventory_logs.length, 0);
+  });
+
+  await test("same evening count is dated after that day's sales", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    sale("2026-12-20");
+    at("2026-12-20T21:00:00");
+    await later("a");
+    at("2026-12-20T21:30:00");
+    assert.equal((await call("own", "count.pendingInfo")).ask, true);
+    assert.equal((await call("own", "count.beforeOpen", count(7000))).ok, true);
+    assert.equal(counts()[0].date, ub("2026-12-20T21:30:00"));
+    assert.ok(counts()[0].date > db.sales_logs[0].date);
+    assert.equal(counts()[0].shift_id, null);
+    assert.equal((await call("own", "count.pendingInfo")).ask, false);
+  });
+
+  const stretch = (to: { date: string; quantity: number }, sold: number) =>
+    computeBetweenCounts({
+      ingredients: [{ id: "milk", name: "Сүү", unit: "мл", unitPrice: 5 }],
+      counts: [{ ingredient_id: "milk", qty: 10000, date: ub("2026-12-19T22:00:00") }, { ingredient_id: "milk", qty: to.quantity, date: to.date }],
+      purchases: [],
+      usage: [{ ingredient_id: "milk", qty: sold, date: ub("2026-12-20T12:00:00") }],
+      wasteLogs: [],
+    } as any).rows[0] as any;
+
+  await test("skip one day, count next morning: dated before today's sales, one stretch", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    sale("2026-12-20");
+    at("2026-12-20T21:00:00");
+    await later("a");
+    at("2026-12-21T08:30:00");
+    assert.equal((await call("own", "count.beforeOpen", count(7000))).ok, true);
+    sale("2026-12-21");
+    const row = counts()[0];
+    assert.equal(row.date, new RealDate(ub("2026-12-20T23:59:59.999")).toISOString());
+    assert.ok(row.date > db.sales_logs[0].date && row.date < db.sales_logs[1].date);
+    const span = stretch(row as any, 2800);
+    assert.equal(span.actualUsage, 3000);
+    assert.equal(span.unexplainedGap, 200);
+  });
+
+  await test("postponed twice and two days skipped: later_at only, then count before the first sale", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-20T21:00:00");
+    await later("a");
+    at("2026-12-20T21:05:00");
+    assert.equal((await call("own", "count.postponed")).ok, true);
+    assert.equal((await call("own", "count.postponed")).skipped, true);
+    assert.deepEqual(shift("a").closing_checklist, [{ marker: "count_postponed", counted_at: ub("2026-12-20T21:00:00"), later_at: ub("2026-12-20T21:05:00") }]);
+    assert.equal(db.inventory_logs.length, 1);
+    openShift("b", "2026-12-21T08:00:00");
+    at("2026-12-21T21:00:00");
+    await later("b");
+    at("2026-12-22T08:00:00");
+    assert.equal((await call("own", "count.postponed")).ok, true);
+    assert.equal((await call("own", "count.pendingInfo")).ask, true);
+    assert.equal((await call("own", "count.beforeOpen", count(4000))).ok, true);
+    assert.equal(counts().length, 1);
+    assert.equal(counts()[0].date, new RealDate(ub("2026-12-21T23:59:59.999")).toISOString());
+    assert.equal(stretch(counts()[0] as any, 5500).actualUsage, 6000);
+  });
+
+  await test("retry and double tap write once; a failed save is reported", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-20T21:00:00");
+    await later("a");
+    at("2026-12-20T21:10:00");
+    const body = { ...count(7000), waste: [{ ingredientId: "milk", qty: 100, type: "spoilage" }] };
+    failInsert = "inventory_logs";
+    const failed = await call("own", "count.beforeOpen", body);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.message, "network down");
+    assert.equal(counts().length, 0);
+    const both = await Promise.all([call("own", "count.beforeOpen", body), call("own", "count.beforeOpen", body)]);
+    assert.deepEqual(both.map((r) => r.ok), [true, true]);
+    assert.equal((await call("own", "count.beforeOpen", body)).skipped, true);
+    assert.equal(db.inventory_logs.length, 3); // касс, тооллого, хаягдал
+  });
+
+  await test("foreign ingredient or waste id is refused and nothing is written", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-20T21:00:00");
+    await later("a");
+    const bad = [
+      { counts: [{ ingredient_id: "other", quantity: 1 }] },
+      { ...count(1), waste: [{ ingredientId: "other", qty: 1, type: "spoilage" }] },
+    ];
+    for (const body of bad) assert.equal((await call("own", "count.beforeOpen", body)).status, 403);
+    assert.equal(db.inventory_logs.length, 1);
+  });
+
+  await test("barista opening with a pending owner count is not blocked; their closing count clears it", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-20T21:00:00");
+    await later("a");
+    at("2026-12-21T08:00:00");
+    assert.equal((await call("bar", "count.pendingInfo")).ask, false);
+    const started = await call("bar", "shift.start", {});
+    assert.equal(started.ok, true);
+    assert.equal((await call("own", "count.pendingInfo")).ask, false);
+    assert.equal((await call("own", "count.beforeOpen", count(1))).status, 409);
+    at("2026-12-21T21:00:00");
+    assert.equal((await call("bar", "shift.close", { id: started.shift.id, ...count(6000) })).ok, true);
+    assert.equal(counts()[0].date, ub("2026-12-21T21:00:00"));
+    assert.equal((await call("own", "count.pendingInfo")).ask, false);
+  });
+
+  await test("normal same-day and morning close are unchanged", async () => {
+    openShift("a", "2026-12-20T08:00:00");
+    at("2026-12-20T21:00:00");
+    assert.equal((await call("bar", "shift.close", { id: "a", ...count(9), closing_checklist: [{ ingredient_id: "milk" }] })).ok, true);
+    assert.equal(counts()[0].date, ub("2026-12-20T21:00:00"));
+    assert.equal(shift("a").end_time, ub("2026-12-20T21:00:00"));
+    assert.deepEqual(shift("a").closing_checklist, [{ ingredient_id: "milk" }]);
+    openShift("b", "2026-12-21T08:00:00");
+    at("2026-12-22T09:00:00");
+    assert.equal((await call("own", "shift.close", { id: "b", ...count(8) })).ok, true);
+    assert.equal(counts()[1].date, new RealDate(ub("2026-12-21T23:59:59.999")).toISOString());
+    assert.equal(shift("b").end_time, null);
+    assert.equal((await call("own", "count.pendingInfo")).ask, false);
+  });
+  globalThis.Date = RealDate;
+}
+
+check("owner line: days since the last count, never-counted shows nothing", () => {
+  const now = ub("2026-12-25T10:00:00");
+  assert.equal(daysSinceCountLine([ub("2026-12-22T23:59:00"), null], now), "Сүүлийн тооллогоос хойш 3 хоног өнгөрсөн.");
+  assert.equal(daysSinceCountLine(["2000-01-01T00:00:00+00:00"], now), null);
+  assert.equal(daysSinceCountLine([], now), null);
+  assert.equal(postponedState([], null).pending, false);
+});
+
+routeChecks().then(
+  () => console.log(`late shift close checks passed (${passed})`),
+  (error) => { console.error(error); process.exit(1); },
+);

@@ -1,12 +1,12 @@
 // src/features/tasks/TasksTab.tsx
 "use client";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CheckSquare, Activity, Camera } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import StaffPinReset from "./StaffPinReset";
 import ZReportCell from "./ZReportCell";
 import ListSearch, { Pagination, usePagination } from "@/components/shared/ListSearch";
-import { missingHoursNote, ownerCanFillEnd } from "@/lib/lateShiftClose";
+import { daysSinceCountLine, missingHoursNote, ownerCanFillEnd, postponedState } from "@/lib/lateShiftClose";
 
 // Эзэн: дуусах цаг нь тодорхойгүй хаагдсан ээлжид цагийн ажилтны дууссан цагийг оруулна.
 function ShiftEndEntry({ shiftId, onSaved }: { shiftId: string; onSaved: () => Promise<void> }) {
@@ -53,6 +53,26 @@ function ShiftEndEntry({ shiftId, onSaved }: { shiftId: string; onSaved: () => P
       {err && <span className="text-xs text-red-300">{err}</span>}
     </div>
   );
+}
+
+// Тооллого хойшилсон үед л харагдах мөр. Огнооны хүрээнээс үл хамааран өөрөө татна.
+function CountPendingLine({ clientId, refresh }: { clientId: string; refresh: unknown }) {
+  const [line, setLine] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      supabase.from("shifts").select("id, start_time, is_active, closing_checklist").eq("client_id", clientId).eq("is_active", false).order("start_time", { ascending: false }).limit(60),
+      supabase.from("inventory_logs").select("created_at").eq("client_id", clientId).eq("type", "count").not("ingredient_id", "is", null).order("created_at", { ascending: false }).limit(1),
+      supabase.from("ingredients").select("last_counted_at").eq("client_id", clientId).not("last_counted_at", "is", null).order("last_counted_at", { ascending: false }).limit(1),
+    ]).then(([closed, entered, counted]) => {
+      if (cancelled) return;
+      const failed = closed.error || entered.error || counted.error;
+      const pending = !failed && postponedState(closed.data || [], entered.data?.[0]?.created_at || null).pending;
+      setLine(pending ? daysSinceCountLine((counted.data || []).map((r) => r.last_counted_at), new Date().toISOString()) : null);
+    });
+    return () => { cancelled = true; };
+  }, [clientId, refresh]);
+  return line ? <p className="mb-3 text-sm text-zinc-300">{line}</p> : null;
 }
 
 const SHIFT_STEP = 10;
@@ -633,6 +653,7 @@ export default function TasksTab({
               <Activity className="h-5 w-5" /> Хаагдсан ээлжүүдийн түүх (Shift
               History)
             </h3>
+            <CountPendingLine clientId={activeClient} refresh={shifts} />
             {zReviewCount > 0 && (
               <p className="mb-3 text-sm font-bold text-amber-300">Шалгах Z: {zReviewCount} ээлж</p>
             )}

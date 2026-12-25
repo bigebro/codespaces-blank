@@ -7,6 +7,7 @@ import { fixMnBusinessSpelling } from "../../ai/runtime/mnSpelling";
 import OwnScore from "../../features/kiosk/OwnScore";
 import CupCheck from "../../features/finance/CupCheck";
 import TeamGoalBar from "../../features/finance/TeamGoalBar";
+import { canPostponeCount } from "@/lib/lateShiftClose";
 import CycleCount, { type CycleResult } from "../../features/kiosk/CycleCount";
 import CountEntryFields from "../../features/kiosk/CountEntryFields";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
@@ -1152,6 +1153,7 @@ function KioskPage() {
     | "close_shift"
     | "shift_closed"
     | "opening_recount"
+    | "pending_count"
   >("initializing");
   const [zRetake, setZRetake] = useState(false);
   const [zBgNote, setZBgNote] = useState(false);
@@ -1212,6 +1214,14 @@ function KioskPage() {
   // Өмнөх өдрийн нээлттэй ээлж: энгийн асуулт, цагийн ажилтны дууссан цаг.
   const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null } } | null>(null);
   const [endTimeAnswer, setEndTimeAnswer] = useState("");
+  const [postponeClose, setPostponeClose] = useState(false);
+  const [pendingCountAsk, setPendingCountAsk] = useState(false);
+  const [pendingCounting, setPendingCounting] = useState(false);
+  // Дэлгэцээс ямар ч замаар гарвал (нэвтрэх, гарах, буцах) «тоолохгүй» сонголт үлдэхгүй.
+  useEffect(() => {
+    if (step !== "close_shift") setPostponeClose(false);
+    if (step !== "pending_count") setPendingCounting(false);
+  }, [step]);
   useEffect(() => {
     if (step !== "menu" || !activeShift?.id) return;
     let cancelled = false;
@@ -2072,7 +2082,16 @@ const initKioskContext = async () => {
       const liveTasks = await loadLiveTodayTasks(tenantClientId, selectedWorker, session);
       setTasks(liveTasks);
       if (!session.activeShift) {
-        setStep("shift_handover");
+        // Бүх ээлж хаалттай, өмнөх тооллого хойшилсон бол нээхийн өмнө асууна.
+        let pendingAsk = false;
+        try {
+          pendingAsk = (await kioskOps("count.pendingInfo", {})).ask === true;
+        } catch {
+          pendingAsk = false;
+        }
+        setPendingCountAsk(pendingAsk);
+        setPendingCounting(false);
+        setStep(pendingAsk ? "pending_count" : "shift_handover");
       } else {
         setActiveShift(session.activeShift);
         setStep("menu");
@@ -2211,23 +2230,30 @@ const initKioskContext = async () => {
     }
   };
 
+  // Тооллогын жагсаалт: өдөр бүрийн ээлжит (анхдагч), ундаа, бүгд. Хаалт ба хойшлуулсан тооллогод ижил.
+  const applyClosePlan = (plan: any): boolean => {
+    const items: CycleItem[] = plan.closeItems || [];
+    const planDrinks: CycleItem[] = Array.isArray(plan.drinksItems) ? plan.drinksItems : [];
+    if (items.length === 0 && planDrinks.length === 0) return false;
+    setCloseItems(items);
+    setCloseAllItems(Array.isArray(plan.allItems) && plan.allItems.length ? plan.allItems : items);
+    setCloseDrinksItems(planDrinks);
+    setCloseDrinksDue(plan.drinksDue === true);
+    setCloseDrinksOldestDays(typeof plan.drinksOldestDays === "number" ? plan.drinksOldestDays : null);
+    setCloseCountMode(items.length === 0 ? "drinks" : "daily");
+    return true;
+  };
+
   const openCloseShift = async () => {
+    setPostponeClose(false);
     setMsg("");
     setIsAiLoading(true);
     try {
       const plan = await kioskOps("cycle.plan", { activeShiftId: activeShift?.id || null });
-      const items = plan.closeItems || [];
-      const planDrinks: CycleItem[] = Array.isArray(plan.drinksItems) ? plan.drinksItems : [];
-      if (items.length === 0 && planDrinks.length === 0) {
+      if (!applyClosePlan(plan)) {
         setMsg("Тоолох бараа алга.");
         return;
       }
-      setCloseItems(items);
-      setCloseAllItems(Array.isArray(plan.allItems) && plan.allItems.length ? plan.allItems : items);
-      setCloseDrinksItems(planDrinks);
-      setCloseDrinksDue(plan.drinksDue === true);
-      setCloseDrinksOldestDays(typeof plan.drinksOldestDays === "number" ? plan.drinksOldestDays : null);
-      setCloseCountMode(items.length === 0 ? "drinks" : "daily");
       setCycleResult(null);
       setCountStreak(Number(plan.streak) || 0);
       setCounts({});
@@ -2291,7 +2317,7 @@ const initKioskContext = async () => {
   // 0 МИЛЛИСЕКУНДЭД ШУУД ХААГДАЖ ГАРДАГ ХАМГИЙН ХУРДАН ХААЛТ
 
 const handleCloseShift = async (skipRead = false) => {
-    if (!cycleResult || cycleResult.counts.length === 0) {
+    if (!postponeClose && (!cycleResult || cycleResult.counts.length === 0)) {
       setMsg("Эхлээд тооллогоо дуусгана уу.");
       return;
     }
@@ -2316,7 +2342,8 @@ const handleCloseShift = async (skipRead = false) => {
     const fileToUpload = posZFile;
     const cashVal = actualCashDrawer;
     const currentShift = activeShift;
-    const counted = cycleResult;
+    const counted = cycleResult || { counts: [], waste: [], unexplained: [] };
+    const postponed = postponeClose;
 
     setIsAiLoading(true);
     setMsg("");
@@ -2381,9 +2408,10 @@ const handleCloseShift = async (skipRead = false) => {
           count_detail: item.countDetail ?? {},
         })),
         waste: counted.waste,
-        unexplained: counted.unexplained,
+        unexplained: postponed ? [] : counted.unexplained,
+        postpone_count: postponed || undefined,
         end_time_answer: lateClose?.hours?.ask && endTimeAnswer ? endTimeAnswer : undefined,
-        closing_checklist: counted.counts.map((item) => ({
+        closing_checklist: postponed ? [] : counted.counts.map((item) => ({
           ingredient_id: item.ingredientId,
           name: item.name,
           quantity: item.quantity,
@@ -2467,6 +2495,19 @@ const handleCloseShift = async (skipRead = false) => {
       </div>
     );
   }
+
+  const countListProps = {
+    items: closeCountMode === "all" ? closeAllItems : closeCountMode === "drinks" ? closeDrinksItems : closeItems,
+    countMode: closeAllItems.length > closeItems.length || closeDrinksItems.length > 0 ? closeCountMode : undefined,
+    dailyCount: closeItems.length,
+    totalCount: closeAllItems.length,
+    totalItems: closeAllItems,
+    drinksItems: closeDrinksItems,
+    drinksDue: closeDrinksDue,
+    drinksOldestDays: closeDrinksOldestDays,
+    onModeChange: closeAllItems.length > closeItems.length || closeDrinksItems.length > 0 ? setCloseCountMode : undefined,
+  };
+  const isOwner = canPostponeCount(selectedWorker?.role);
 
   return (
     <div className="h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden">
@@ -2948,6 +2989,21 @@ const handleCloseShift = async (skipRead = false) => {
                 >
                   Тоолоод хаах
                 </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPostponeClose(true);
+                      setCycleResult(null);
+                      setActualCashDrawer("");
+                      setPosZFile(null);
+                      setStep("close_shift");
+                    }}
+                    className="shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 font-black px-3 py-2 rounded-lg text-xs cursor-pointer"
+                  >
+                    Тоолохгүй хаах
+                  </button>
+                )}
               </div>
             )}
             {/* ТОЛГОЙ БА ШУУРХАЙ ТОХИРГОО */}
@@ -5232,26 +5288,25 @@ const handleCloseShift = async (skipRead = false) => {
         {/* 8. CLOSE SHIFT & POS Z-REPORT */}
         {step === "close_shift" && (
           <div className="w-full h-full bg-zinc-900 p-3 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
-            {!cycleResult ? (
-              <CycleCount
-                items={closeCountMode === "all" ? closeAllItems : closeCountMode === "drinks" ? closeDrinksItems : closeItems}
-                countMode={closeAllItems.length > closeItems.length || closeDrinksItems.length > 0 ? closeCountMode : undefined}
-                dailyCount={closeItems.length}
-                totalCount={closeAllItems.length}
-                totalItems={closeAllItems}
-                drinksItems={closeDrinksItems}
-                drinksDue={closeDrinksDue}
-                drinksOldestDays={closeDrinksOldestDays}
-                onModeChange={closeAllItems.length > closeItems.length || closeDrinksItems.length > 0 ? setCloseCountMode : undefined}
-                title="Ээлж хаах тооллого"
-                onCancel={() => setStep("menu")}
-                onDone={(result) => setCycleResult(result)}
-              />
+            {!cycleResult && !postponeClose ? (
+              <>
+                {isOwner && (
+                  <button type="button" onClick={() => setPostponeClose(true)} className="shrink-0 self-end mb-2 bg-zinc-800 border border-zinc-600 text-zinc-100 font-black px-3 py-2 rounded-lg text-xs cursor-pointer">
+                    Тоолохгүй хаах
+                  </button>
+                )}
+                <CycleCount
+                  {...countListProps}
+                  title="Ээлж хаах тооллого"
+                  onCancel={() => setStep("menu")}
+                  onDone={(result) => setCycleResult(result)}
+                />
+              </>
             ) : (
               <>
                 <div className="shrink-0 mb-2">
                   <h2 className="text-lg font-black text-zinc-200">Z-тайлан ба касс</h2>
-                  <p className="text-xs text-zinc-400">Тооллого дууссан. Зураг ба бэлэн мөнгийг оруулна уу.</p>
+                  <p className="text-xs text-zinc-400">{postponeClose ? "Тооллогыг дараа хийнэ. Зураг ба бэлэн мөнгийг оруулна уу." : "Тооллого дууссан. Зураг ба бэлэн мөнгийг оруулна уу."}</p>
                 </div>
                 <div className="space-y-2 py-1 flex-1 min-h-0 overflow-y-auto touch-pan-y pr-1">
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">
@@ -5340,8 +5395,8 @@ const handleCloseShift = async (skipRead = false) => {
                   </div>
                 </div>
                 <div className="flex gap-2.5 mt-2.5 shrink-0">
-                  <button type="button" onClick={() => setCycleResult(null)} className="flex-1 bg-zinc-950 border border-zinc-800 text-zinc-300 font-bold py-3 rounded-xl text-xs">
-                    Тооллого руу буцах
+                  <button type="button" onClick={() => { if (postponeClose) { setPostponeClose(false); setStep("menu"); } else setCycleResult(null); }} className="flex-1 bg-zinc-950 border border-zinc-800 text-zinc-300 font-bold py-3 rounded-xl text-xs">
+                    {postponeClose ? "Буцах" : "Тооллого руу буцах"}
                   </button>
                   <button
                     type="button"
@@ -5354,6 +5409,70 @@ const handleCloseShift = async (skipRead = false) => {
                   </button>
                 </div>
               </>
+            )}
+          </div>
+        )}
+        {step === "pending_count" && pendingCountAsk && (
+          <div className="w-full h-full bg-zinc-900 p-4 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
+            {pendingCounting ? (
+              <CycleCount
+                {...countListProps}
+                title="Хойшлуулсан тооллого"
+                onCancel={() => setPendingCounting(false)}
+                onDone={async (result) => {
+                  try {
+                    await kioskOps("count.beforeOpen", {
+                      counts: result.counts.map((item) => ({ ingredient_id: item.ingredientId, name: item.name, quantity: item.quantity, count_method: item.countMethod, count_detail: item.countDetail ?? {} })),
+                      waste: result.waste,
+                    });
+                    setMsg("");
+                    setPendingCountAsk(false);
+                    setStep("shift_handover");
+                  } catch (err: any) {
+                    setMsgTone("error");
+                    setMsg(err?.message || "Тооллого хадгалагдсангүй.");
+                    throw err; // CycleCount дахин илгээх боломжийг нээнэ.
+                  }
+                }}
+              />
+            ) : (
+              <div className="my-auto space-y-3 text-center">
+                <p className="text-base font-black text-white">Хойшлуулсан тооллого байна.</p>
+                <p className="text-sm text-zinc-300">Одоо тоолох уу?</p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const plan = await kioskOps("cycle.plan", { activeShiftId: null });
+                      if (!applyClosePlan(plan)) {
+                        setMsg("Тоолох бараа алга.");
+                        return;
+                      }
+                      setPendingCounting(true);
+                    } catch (err: any) {
+                      setMsg(err?.message || "Тооллогын жагсаалт гарсангүй.");
+                    }
+                  }}
+                  className="w-full bg-white text-zinc-950 font-black py-3 rounded-xl text-sm"
+                >
+                  Одоо тоолох
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await kioskOps("count.postponed", {});
+                    } catch {
+                      // хойшлуулалт бүртгэгдээгүй ч ээлж нээхийг зогсоохгүй
+                    }
+                    setPendingCountAsk(false);
+                    setStep("shift_handover");
+                  }}
+                  className="w-full bg-zinc-800 border border-zinc-600 text-zinc-100 font-black py-3 rounded-xl text-sm"
+                >
+                  Дараа тоолъё
+                </button>
+              </div>
             )}
           </div>
         )}
