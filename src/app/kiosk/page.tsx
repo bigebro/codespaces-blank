@@ -1769,15 +1769,20 @@ queueKioskLogs({
 
   // Эзэн самбараас орсон үед л «Самбар» товч. Шийдвэрийг сервер cookie-гоор гаргана.
   const [ownerKiosk, setOwnerKiosk] = useState(false);
-  const refreshOwnerKiosk = () => {
+  const refreshOwnerKiosk = (): Promise<string | null> =>
     fetch("/api/dashboard/owner-kiosk", {
       cache: "no-store",
       headers: { "x-kiosk-device": localStorage.getItem("kiosk_device_token") || "" },
     })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data) => setOwnerKiosk(data?.ownerKiosk === true))
-      .catch(() => setOwnerKiosk(false));
-  };
+      .then((data) => {
+        setOwnerKiosk(data?.ownerKiosk === true);
+        return data?.ownerKiosk === true && data.ownerId ? String(data.ownerId) : null;
+      })
+      .catch(() => {
+        setOwnerKiosk(false);
+        return null;
+      });
 
   useEffect(() => {
     initKioskContext();
@@ -1786,7 +1791,6 @@ queueKioskLogs({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ deviceToken: localStorage.getItem("kiosk_device_token") || "" }),
     }).catch(() => {});
-    refreshOwnerKiosk();
   }, []);
 
   useEffect(() => {
@@ -1912,7 +1916,7 @@ const initKioskContext = async () => {
 
   // 3. Төхөөрөмж шалгах, салбарын лого, дата татах гурвыг зэрэг хийнэ (өмнө нь дарааллаар явдаг байсан).
   try {
-    const [verifyJson, data] = await Promise.all([
+    const [verifyJson, data, ownerId] = await Promise.all([
       fetch("/api/kiosk/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1921,6 +1925,7 @@ const initKioskContext = async () => {
         .then((res) => (res.ok ? res.json() : null))
         .catch(() => null),
       fetchKioskData(savedClient).catch(() => null),
+      refreshOwnerKiosk(),
     ]);
 
     // ЗӨВХӨН админ Dashboard-аас тухайн таблетыг зориуд устгасан үед л салгана:
@@ -1932,7 +1937,17 @@ const initKioskContext = async () => {
       return;
     }
 
-    if (data) await restoreOpenShiftSession(savedClient, data);
+    const restored = data ? await restoreOpenShiftSession(savedClient, data) : false;
+    // Эзэн самбараасаа орсон: нэрийг нь сонгоод PIN л асууна. Дуусаагүй хаалт байвал түүнийг түрүүлнэ.
+    if (data && ownerId && !restored && !(await loadCloseSnapshot(savedClient))) {
+      const ownerRow = (data.staff || []).find((row: any) => row.id === ownerId);
+      if (ownerRow) {
+        setSelectedWorker(ownerRow);
+        setStep("pin_code");
+      } else {
+        setMsg("Танд PIN алга. Самбар руу буцаад «Киоск» товч дарж PIN-ээ тавина уу.");
+      }
+    }
     if (data?.sharedDevice === true) setOwnerKiosk(false);
   } catch (err) {
     // Сүлжээ унасан, сервер гацсан ч түлхүүрийг ХЭЗЭЭ Ч УСТГАХГҮЙ, ажилласаар байна!
@@ -1947,11 +1962,11 @@ const initKioskContext = async () => {
   // салбарт холбогдсон HMAC-ээр гарын үсэглэсэн, 16 цагт дуусах ажилтны токенийг сервер талд
   // шалгаж, worker-ийг буцаана. Түүнээс гадна (3) тэр ажилтны нээлттэй ээлж байх ёстой.
   // Аль нэг нь дутвал токеныг устгаад ажилтан сонгох дэлгэц рүү буцаана, PIN заавал шаардана.
-  const restoreOpenShiftSession = async (client: string, data: Record<string, any>) => {
+  const restoreOpenShiftSession = async (client: string, data: Record<string, any>): Promise<boolean> => {
     const hasToken = Boolean(localStorage.getItem("kiosk_worker_token"));
     if (!data.worker || !data.activeShift) {
       if (hasToken) localStorage.removeItem("kiosk_worker_token");
-      return;
+      return false;
     }
     const staffRow =
       (data.staff || []).find((row: any) => row.id === data.worker.workerId) || {
@@ -1965,6 +1980,7 @@ const initKioskContext = async () => {
     setTasks(liveTasks);
     setActiveShift(data.activeShift);
     setStep("menu");
+    return true;
   };
 
   const matchIngredient = (name: string) => {
