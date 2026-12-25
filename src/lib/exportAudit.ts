@@ -1,4 +1,5 @@
 import { countMethodLabel } from "@/lib/roughCount";
+import { STRETCH_TITLE, stretchNote, stretchValue, type StretchGap } from "@/lib/countStretch";
 import { ebitText, grossProfitText, netProfitText, taxText } from "@/lib/profitLock";
 import * as XLSX from "xlsx";
 
@@ -141,6 +142,12 @@ export function exportAuditExcel(
       fin.net_margin || "0%",
     ],
   );
+
+  // Өдөр бүр тоолоогүй барааны зөрүү: дээрх ашигт ороогүй, тоолсон огноотой нь тусад нь.
+  const stretchRows: StretchGap[] = analyticsData.stretch_gaps || [];
+  if (stretchRows.length) {
+    pnlData.push([], [STRETCH_TITLE], [stretchNote(analyticsData.period_start === analyticsData.period_end)], ...stretchRows.map((row) => [row.name, stretchValue(row)]));
+  }
 
   const wsPnl = XLSX.utils.aoa_to_sheet(pnlData);
   wsPnl["!cols"] = [{ wch: 55 }, { wch: 22 }, { wch: 18 }];
