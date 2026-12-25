@@ -1,3 +1,4 @@
+import { findQuestionDates, normalizeLatinDays, questionDateLabel } from "./questionDates";
 import {
   addDaysStr,
   currentWeekBounds,
@@ -69,6 +70,7 @@ function labelForRange(start: string, end: string, today: string): string {
 }
 
 const NAMED_PERIODS: Array<{ re: RegExp; make: (today: string) => OverviewPeriod }> = [
+  { re: /уржигдар|уржигдрын/, make: (today: string) => { const day = addDaysStr(today, -2); return period(day, day, `Уржигдар (${day})`, "named"); } },
   { re: /өчигдөр|өчигдрийн|yesterday/, make: yesterdayPeriod },
   { re: /энэ\s*долоо\s*хоног|энэ\s*7\s*хоног|this\s*week/, make: weekPeriod },
   { re: /энэ\s*сар|this\s*month/, make: monthPeriod },
@@ -85,8 +87,9 @@ const YEAR_WORD_RE_G = /(?:өнгөрсөн|энэ)\s*жил(?:ийн)?/g;
 
 /** Асуултад өчигдөр/өнөөдөр/энэ сар зэрэг нэрлэсэн хугацаа байгаа эсэх. */
 export function hasNamedPeriod(text: string): boolean {
-  const t = String(text || "").toLowerCase();
-  return NAMED_PERIODS.some((item) => item.re.test(t));
+  const t = normalizeLatinDays(String(text || "").toLowerCase());
+  if (NAMED_PERIODS.some((item) => item.re.test(t))) return true;
+  return findQuestionDates(t, "2000-06-15") !== null;
 }
 
 /** Асуултад нэрлэсэн хугацаа байвал тэрийг, үгүй бол самбарын сонгосон хүрээг, тэр ч байхгүй бол өнөөдрийг авна. */
@@ -97,7 +100,7 @@ export function resolveOverviewPeriod(
   now = new Date(),
 ): OverviewPeriod {
   const today = ubDay(now);
-  const t = String(text || "").toLowerCase();
+  const t = normalizeLatinDays(String(text || "").toLowerCase());
   let named: { index: number; period: OverviewPeriod } | null = null;
   for (const item of NAMED_PERIODS) {
     const match = t.match(item.re);
@@ -106,6 +109,10 @@ export function resolveOverviewPeriod(
     }
   }
   if (named) return named.period;
+
+  // Нэг өдөр эсвэл өдрийн хүрээ («12.21 нд», «12 сарын 21») сарын нэрээс («12 сар») түрүүлнэ.
+  const dates = findQuestionDates(t, today, dashboardStart, dashboardEnd);
+  if (dates) return period(dates.startDay, dates.endDay, questionDateLabel(dates, today), "named");
 
   const month = namedMonthPeriod(t, today);
   if (month) return month;

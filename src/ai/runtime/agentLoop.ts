@@ -109,7 +109,7 @@ export async function runToolAgent(opts: {
   userMessage: string;
   systemInstruction: string;
   tools: FunctionDeclaration[];
-  sanitizeArgs?: (args: Record<string, unknown>) => Record<string, unknown>;
+  sanitizeArgs?: (args: Record<string, unknown>, toolName?: string) => Record<string, unknown>;
   preamble?: string;
   disableTools?: boolean;
   historyLimit?: number;
@@ -314,7 +314,7 @@ export async function runToolAgent(opts: {
 
           const executed = await Promise.all(
             calls.map(async (call) => {
-              const rawArgs = opts.sanitizeArgs ? opts.sanitizeArgs(call.args) : call.args;
+              const rawArgs = opts.sanitizeArgs ? opts.sanitizeArgs(call.args, call.name) : call.args;
               const execResult = await executeAiTool(opts.context, call.name, rawArgs);
               return { call, execResult };
             }),

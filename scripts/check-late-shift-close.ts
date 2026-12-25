@@ -136,6 +136,7 @@ check("hourly staff: asked only when single person and a prefill exists", () => 
   assert.equal(hoursAsk({ ...base, role: "owner" }).ask, false);
   assert.equal(hoursAsk({ ...base, staffCount: 2 }).ask, false);
   assert.equal(hoursAsk({ ...base, prefill: null }).ask, false);
+  assert.deepEqual(hoursAsk({ ...base, prefill: null, askEmpty: true }), { ask: true, question: "Өчигдөр хэдэн цагт ажлаа дуусгасан бэ?", prefill: null });
   assert.equal(hoursAsk({ ...base, nowIso: ub("2026-12-20T22:00:00") }).ask, false);
 });
 
@@ -667,7 +668,7 @@ async function routeChecks() {
   await test("normal same-day and morning close are unchanged", async () => {
     openShift("a", "2026-12-20T08:00:00");
     at("2026-12-20T21:00:00");
-    assert.equal((await call("bar", "shift.close", { id: "a", ...count(9), closing_checklist: [{ ingredient_id: "milk" }] })).ok, true);
+    assert.equal((await call("bar", "shift.close", { id: "a", ...count(9), pos_z_image_url: "cafe/z.jpg", closing_checklist: [{ ingredient_id: "milk" }] })).ok, true);
     assert.equal(counts()[0].date, ub("2026-12-20T21:00:00"));
     assert.equal(shift("a").end_time, ub("2026-12-20T21:00:00"));
     assert.deepEqual(shift("a").closing_checklist, [{ ingredient_id: "milk" }]);
@@ -675,6 +676,11 @@ async function routeChecks() {
     at("2026-12-22T09:00:00");
     assert.equal((await call("own", "shift.close", { id: "b", ...count(8) })).ok, true);
     assert.equal(counts()[1].date, new RealDate(ub("2026-12-21T23:59:59.999")).toISOString());
+    // Closed without a Z photo: the shift records who and when.
+    const noPhoto = shift("b").closing_checklist.filter((r: Row) => r.marker === "z_photo_missing");
+    assert.equal(noPhoto.length, 1);
+    assert.equal(noPhoto[0].counted_at, ub("2026-12-22T09:00:00"));
+    assert.ok(noPhoto[0].by);
     assert.equal(shift("b").end_time, null);
     assert.equal((await call("own", "count.pendingInfo")).ask, false);
   });

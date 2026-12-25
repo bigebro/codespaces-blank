@@ -45,7 +45,13 @@ export const ToolSchemas = {
   }),
   skill_detect_fraud_and_leakage: DateRange,
   skill_forecast_procurement: z.object({}).passthrough(),
-  skill_review_shift_handovers: z.object({ limit: z.number().int().optional() }),
+  skill_review_shift_handovers: z.object({ limit: z.number().int().optional(), startDate: z.string().optional(), endDate: z.string().optional() }),
+  action_get_sales: z.object({
+    startDate: z.string().optional(),
+    endDate: z.string().optional(),
+    product: z.string().optional(),
+    groupBy: z.string().optional(),
+  }),
   action_create_staff_task: z.object({
     role: z.string().min(1),
     taskName: z.string().min(1),

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { storageFolder } from "@/lib/storageFolder";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unknown device" }, { status: 403 });
   }
 
-  const path = `${device.client_id}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+  const path = `${storageFolder(device.client_id)}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
   const bytes = Buffer.from(await file.arrayBuffer());
   const { error } = await supabaseAdmin.storage.from("receipts_evidence").upload(path, bytes, {
     contentType: file.type || "image/jpeg",

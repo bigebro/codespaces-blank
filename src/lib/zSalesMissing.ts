@@ -1,5 +1,6 @@
 // Хаагдсан ээлжийн Z зураг байгаа ч тухайн өдрийн борлуулалт ороогүйг өгөгдлөөс тодорхойлно (шинэ баганагүй).
 import { ubDay } from "@/lib/ubDate";
+import { zPhotoMissingBy } from "@/lib/lateShiftClose";
 
 /** Z тайлан уншигч 2026-12-14-нд нэвтэрсэн. Үүнээс өмнөх ээлжийг харуулахгүй. */
 export const Z_READER_SINCE_DAY = "2026-12-14";
@@ -14,9 +15,10 @@ export type ZMissingShift = {
   end_time?: string | null;
   is_active?: boolean | null;
   pos_z_image_url?: string | null;
+  closing_checklist?: unknown;
 };
 export type ZMissingSidecar = { status?: string; updated_at?: string } | null | undefined;
-export type ZMissingItem = { shiftId: string; day: string; image: string; state: "not_read" | "reading_stuck" | "not_saved" | "review" };
+export type ZMissingItem = { shiftId: string; day: string; image: string; state: "not_read" | "reading_stuck" | "not_saved" | "review" | "no_photo"; closedBy?: string };
 
 /**
  * Ээлжийн Z борлуулалт аль өдрийнх вэ.
@@ -49,7 +51,10 @@ export function missingZSales(
   const from = new Date(Date.parse(today + "T00:00:00Z") - Z_MISSING_WINDOW_DAYS * 86400000).toISOString().slice(0, 10);
   const byDay = new Map<string, ZMissingItem>();
   for (const s of shifts || []) {
-    if (!s || s.is_active || !s.pos_z_image_url || !s.start_time) continue;
+    if (!s || s.is_active || !s.start_time) continue;
+    // Зураггүй ээлжээс зөвхөн «зураг хадгалагдаагүй» тэмдэгтэйг нь харуулна (хуучин зураггүй ээлж гарахгүй).
+    const noPhotoBy = s.pos_z_image_url ? null : zPhotoMissingBy(s.closing_checklist);
+    if (!s.pos_z_image_url && !noPhotoBy) continue;
     const startDay = ubDay(s.start_time);
     if (startDay < Z_READER_SINCE_DAY || startDay < from) continue;
     const day = zSalesDay(s, sales, sidecars[s.id]);
@@ -59,7 +64,8 @@ export function missingZSales(
     const side = sidecars[s.id];
     const status = String(side?.status || "");
     let state: ZMissingItem["state"] = "not_read";
-    if (status === "pending") {
+    if (noPhotoBy) state = "no_photo";
+    else if (status === "pending") {
       const at = Date.parse(String(side?.updated_at || ""));
       // Дөнгөж эхэлсэн уншилт: дуусахыг хүлээнэ.
       if (!Number.isFinite(at) || now.getTime() - at < Z_PENDING_STUCK_MS) continue;
@@ -69,7 +75,7 @@ export function missingZSales(
     const prev = byDay.get(day);
     // Нэг өдөрт хэд хэдэн ээлж байвал зурагтай сүүлийн ээлжийг харуулна.
     if (!prev || String(s.start_time) >= String(shifts.find((x) => x.id === prev.shiftId)?.start_time || "")) {
-      byDay.set(day, { shiftId: String(s.id), day, image: String(s.pos_z_image_url), state });
+      byDay.set(day, { shiftId: String(s.id), day, image: String(s.pos_z_image_url || ""), state, ...(noPhotoBy ? { closedBy: noPhotoBy } : {}) });
     }
   }
   return [...byDay.values()].sort((a, b) => (a.day < b.day ? 1 : -1));

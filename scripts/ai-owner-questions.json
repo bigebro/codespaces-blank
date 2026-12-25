@@ -1,0 +1,366 @@
+{
+  "today": "2026-12-25",
+  "dashboard": {
+    "start": "2026-12-01",
+    "end": "2026-12-31"
+  },
+  "note": "expected dates are relative to today 2026-12-25 (UB). model = only the model decides the final wording.",
+  "questions": [
+    {
+      "id": "q01",
+      "question": "12.21 нд борлуулалт байна уу",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21",
+        "борлуулалт байгаа эсэх, дүн"
+      ]
+    },
+    {
+      "id": "q02",
+      "question": "12.21nd borluulalt baina uu",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21"
+      ]
+    },
+    {
+      "id": "q03",
+      "question": "12/21-нд борлуулалт хэд байсан бэ",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21",
+        "нийт дүн"
+      ]
+    },
+    {
+      "id": "q04",
+      "question": "2026-12-21-ний борлуулалт",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21"
+      ]
+    },
+    {
+      "id": "q05",
+      "question": "12 сарын 21-нд борлуулалт байна уу",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21"
+      ]
+    },
+    {
+      "id": "q06",
+      "question": "21-нд борлуулалт байсан уу",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21"
+      ]
+    },
+    {
+      "id": "q07",
+      "question": "12.14-12.19 хооронд борлуулалт ямар байсан",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-14",
+        "2026-12-19"
+      ],
+      "mustContain": [
+        "2026-12-14",
+        "2026-12-19",
+        "өдрөөр"
+      ]
+    },
+    {
+      "id": "q08",
+      "question": "12.21-нд латте хэд зарагдсан бэ",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "Latte",
+        "хэмжээ тодорхойгүй бол хувилбарууд"
+      ]
+    },
+    {
+      "id": "q09",
+      "question": "12.21-нд Latte M хэд зарагдсан",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "Latte M",
+        "Latte L-тэй холихгүй"
+      ]
+    },
+    {
+      "id": "q10",
+      "question": "12.22 нд борлуулалт байна уу",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-22",
+        "2026-12-22"
+      ],
+      "mustContain": [
+        "2026-12-22",
+        "борлуулалт бүртгэгдээгүй"
+      ]
+    },
+    {
+      "id": "q11",
+      "question": "тэгвэл өчигдөр?",
+      "previous": "12.21 нд борлуулалт байна уу",
+      "expectedRoute": "needs development (classifier)",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-24",
+        "2026-12-24"
+      ],
+      "mustContain": [
+        "2026-12-24"
+      ]
+    },
+    {
+      "id": "q12",
+      "question": "odoo hen eeljind baina",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": null,
+      "mustContain": [
+        "нээлттэй ээлж нээсэн хүн",
+        "эхэлсэн цаг",
+        "өмнөх өдөр эхэлсэн бол хаагдаагүй гэдэг"
+      ]
+    },
+    {
+      "id": "q13",
+      "question": "Одоо хэн ээлж дээр байна, хэзээ эхэлсэн бэ",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": null,
+      "mustContain": [
+        "нээлттэй ээлж"
+      ]
+    },
+    {
+      "id": "q14",
+      "question": "сүүлийн ээлж хэн байсан",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": null,
+      "mustContain": [
+        "сүүлийн хаагдсан ээлжийн хүн",
+        "огноо"
+      ]
+    },
+    {
+      "id": "q15",
+      "question": "suuliin eeljiig hen haasan",
+      "expectedRoute": "needs development (classifier)",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": null,
+      "mustContain": [
+        "сүүлийн хаагдсан ээлж"
+      ]
+    },
+    {
+      "id": "q16",
+      "question": "12.21-нд хэн ажилласан",
+      "expectedRoute": "needs development (classifier)",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21",
+        "ээлж нээсэн хүн"
+      ]
+    },
+    {
+      "id": "q17",
+      "question": "show shifts on 2026-12-21",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "2026-12-21"
+      ]
+    },
+    {
+      "id": "q18",
+      "question": "who had the last shift",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": null,
+      "mustContain": [
+        "сүүлийн ээлж"
+      ]
+    },
+    {
+      "id": "q19",
+      "question": "12.21-нд ээлжийн борлуулалт хадгалагдсан уу",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": [
+        "2026-12-21",
+        "2026-12-21"
+      ],
+      "mustContain": [
+        "борлуулалт хадгалагдсан эсэх"
+      ]
+    },
+    {
+      "id": "q20",
+      "question": "12.14-12.19 хооронд юу худалдаж авсан бэ",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_purchases",
+      "expectedDates": [
+        "2026-12-14",
+        "2026-12-19"
+      ],
+      "mustContain": [
+        "худалдан авалтын мөрүүд"
+      ]
+    },
+    {
+      "id": "q21",
+      "question": "Энэ сарын OPEX хэд вэ",
+      "expectedRoute": "direct: OPEX answer",
+      "expectedTool": null,
+      "expectedDates": [
+        "2026-12-01",
+        "2026-12-31"
+      ],
+      "mustContain": [
+        "OPEX"
+      ]
+    },
+    {
+      "id": "q22",
+      "question": "Сүүний үлдэгдэл хэд байна",
+      "expectedRoute": "COO",
+      "expectedTool": "action_get_current_stock",
+      "expectedDates": null,
+      "mustContain": [
+        "сүү",
+        "үлдэгдэл"
+      ]
+    },
+    {
+      "id": "q23",
+      "question": "Латтегийн жор юу вэ",
+      "expectedRoute": "COO",
+      "expectedTool": "action_get_recipes",
+      "expectedDates": null,
+      "mustContain": [
+        "орц"
+      ]
+    },
+    {
+      "id": "q24",
+      "question": "Ажилчдын цалин хэр байна?",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_analyze_staff_performance",
+      "expectedDates": [
+        "2026-12-01",
+        "2026-12-31"
+      ],
+      "mustContain": [
+        "цалин"
+      ]
+    },
+    {
+      "id": "q25",
+      "question": "Энэ сарын цэвэр ашиг хэд вэ",
+      "expectedRoute": "direct: finance summary",
+      "expectedTool": null,
+      "expectedDates": [
+        "2026-12-01",
+        "2026-12-31"
+      ],
+      "mustContain": [
+        "Цэвэр ашиг"
+      ]
+    },
+    {
+      "id": "q26",
+      "question": "12.14-12.19 болон 12.07-12.12-ын борлуулалтыг харьцуул",
+      "expectedRoute": "CFO",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-14",
+        "2026-12-19"
+      ],
+      "mustContain": [
+        "хоёр хугацааны дүн тус бүр"
+      ]
+    },
+    {
+      "id": "q27",
+      "question": "uchigdur borluulalt hed baisan",
+      "expectedRoute": "needs development (classifier)",
+      "expectedTool": "action_get_sales",
+      "expectedDates": [
+        "2026-12-24",
+        "2026-12-24"
+      ],
+      "mustContain": [
+        "2026-12-24"
+      ]
+    },
+    {
+      "id": "q28",
+      "question": "уржигдар хэн ээлжинд байсан бэ",
+      "expectedRoute": "HR",
+      "expectedTool": "skill_review_shift_handovers",
+      "expectedDates": [
+        "2026-12-23",
+        "2026-12-23"
+      ],
+      "mustContain": [
+        "2026-12-23"
+      ]
+    }
+  ]
+}

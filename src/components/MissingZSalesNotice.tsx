@@ -9,6 +9,7 @@ const STATE: Record<ZMissingItem["state"], string> = {
   reading_stuck: "Z уншилт дуусаагүй",
   not_saved: "Z тайлангаас борлуулалт хадгалагдаагүй",
   review: "Z тайлан эзний шалгалтад үлдсэн",
+  no_photo: "Z зураг хадгалагдаагүй",
 };
 
 /** Эзний самбар: Z зурагтай хаагдсан ээлжийн борлуулалт ороогүй бол огноотой нь харуулна. Борлуулалт ормогц алга болно. */
@@ -63,8 +64,8 @@ export default function MissingZSalesNotice({ clientId, onEnterSales }: { client
       <p className="font-bold">Борлуулалт ороогүй ээлж</p>
       {items.map((it) => (
         <div key={it.shiftId} className="flex flex-wrap items-center gap-2">
-          <span className="flex-1 min-w-[12rem]">{zDayLabel(it.day)}: {STATE[it.state]}. Энэ өдрийн борлуулалт ороогүй байна.</span>
-          {it.state !== "review" && (
+          <span className="flex-1 min-w-[12rem]">{zDayLabel(it.day)}: {STATE[it.state]}{it.closedBy ? " (хаасан: " + it.closedBy + ")" : ""}. Энэ өдрийн борлуулалт ороогүй байна.</span>
+          {it.state !== "review" && it.state !== "no_photo" && (
             <button type="button" onClick={() => void reread(it.shiftId)} disabled={busy === it.shiftId} className="bg-zinc-800 border border-zinc-600 text-zinc-100 font-bold px-3 py-1.5 rounded-lg text-xs disabled:opacity-40 cursor-pointer">
               Зургийг дахин унших
             </button>

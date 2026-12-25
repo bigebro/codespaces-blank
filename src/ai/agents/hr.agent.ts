@@ -1,5 +1,6 @@
 import { ubDay, ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
-import { wholeYearFromMessage } from "@/lib/overviewPeriod";
+import { resolveOverviewPeriod, wholeYearFromMessage } from "@/lib/overviewPeriod";
+import { fillToolDates } from "@/lib/aiToolDates";
 import { hrSkills } from "@/ai/tools/skills.network";
 import { AgentContext } from "@/types/agent.types";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -40,6 +41,7 @@ If a staff member needs training or accountability, call action_create_staff_tas
 When asked for next week's schedule, call skill_propose_shift_plan. Always say clearly that it is only a draft suggestion (it does not check staff availability) and that approving it from the alerts panel does not create shifts; the owner still has to set the real shifts.
 Answer in professional Mongolian.
 
+- Sales and shift answers: always name the dates they cover (from the tool result), and if there is no data, name exactly which dates have none. If the tool says the lookup failed, say it failed; never say there is no data. For sales on a day or product call action_get_sales. For who is on shift now, the last shift, or shifts on a date call skill_review_shift_handovers; an open shift that started on an earlier day is still open.
 [CONTEXT]:
 - TODAY: ${currentIsoDate}
 - CURRENT YEAR: ${targetYear}
@@ -52,12 +54,20 @@ ${businessRulesText}
     userMessage,
     systemInstruction: hrSystemPrompt,
     tools: hrSkills as never,
-    sanitizeArgs: (raw) => wholeYear
-      ? { ...raw, startDate: ubDayStartIso(wholeYear.startDay), endDate: ubDayEndIso(wholeYear.endDay) }
-      : ({
-      ...raw,
-      startDate: sanitizeDateWithYear(raw.startDate as string | undefined, context.activeStartDate || `${targetYear}-01-01`, targetYear),
-      endDate: sanitizeDateWithYear(raw.endDate as string | undefined, context.activeEndDate || currentIsoDate, targetYear),
-    }),
+    sanitizeArgs: (raw, toolName) => {
+      if (wholeYear) return { ...raw, startDate: ubDayStartIso(wholeYear.startDay), endDate: ubDayEndIso(wholeYear.endDay) };
+      const asked = resolveOverviewPeriod(userMessage, context.activeStartDate, context.activeEndDate, now);
+      const shiftNoDate = toolName === "skill_review_shift_handovers" && asked.source !== "named";
+      if (shiftNoDate) return fillToolDates(raw, null);
+      if (asked.source === "named") return fillToolDates(raw, asked);
+      // Модель огноо өгсөн бол түүнийг үлдээнэ. Үгүй бол өмнөх зан төлөв.
+      const kept = fillToolDates(raw, null);
+      if (kept.startDate || kept.endDate) return kept;
+      return {
+        ...raw,
+        startDate: sanitizeDateWithYear(raw.startDate as string | undefined, context.activeStartDate || `${targetYear}-01-01`, targetYear),
+        endDate: sanitizeDateWithYear(raw.endDate as string | undefined, context.activeEndDate || currentIsoDate, targetYear),
+      };
+    },
   });
 }

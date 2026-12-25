@@ -2,11 +2,14 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveTenantFromRequest } from "@/lib/tenant";
 import { parseStoredObject, type StorageBucket } from "@/lib/storagePath";
+import { isOwnStoragePath } from "@/lib/storageFolder";
 
 export const dynamic = "force-dynamic";
 
 async function tenantOwns(clientId: string, stored: string, path: string) {
-  if (path === clientId || path.startsWith(`${clientId}/`)) return true;
+  if (isOwnStoragePath(clientId, path)) return true;
+  // Зам нь .. зэрэг тойрох тэмдэгттэй бол өөрийн бүртгэлд бичигдсэн байсан ч өгөхгүй.
+  if (!isOwnStoragePath(clientId, path) && /\.\.|\\|^\/|%(2e|2f|5c)/i.test(path)) return false;
   const values = Array.from(new Set([stored, path, decodeURIComponent(path)])).filter(Boolean);
   for (const value of values) {
     const { data: log } = await supabaseAdmin

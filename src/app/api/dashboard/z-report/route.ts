@@ -2,7 +2,7 @@ import { NextResponse, after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ubDay } from "@/lib/ubDate";
 import { Z_MSG, isExactNameReviewLine, normalizeAliasKey, pickRevenue, zLineUnitPrice, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
-import { confirmPicks, dayHasSales, readSidecar, writeSidecar, Z_BUCKET } from "@/lib/zReportServer";
+import { alreadyResolved, confirmPicks, dayHasSales, readSidecar, writeSidecar, Z_BUCKET } from "@/lib/zReportServer";
 import { readInBackground } from "@/app/api/kiosk/z-report/route";
 import { zReaderGate } from "@/lib/subscription";
 import { addDaysStr, ubDayStartIso } from "@/lib/ubDate";
@@ -10,6 +10,7 @@ import { canRereadZ, missingZSales, Z_MISSING_WINDOW_DAYS, Z_READER_SINCE_DAY } 
 import { sanitizeName } from "@/lib/autoReconcile";
 import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
+import { isOwnStoragePath } from "@/lib/storageFolder";
 
 const MENU_CATEGORIES = ["HOT_BEVERAGE", "COLD_BEVERAGE", "FOOD_PREP", "BAKERY_DESSERT", "RETAIL_FMCG", "GENERAL"];
 
@@ -59,6 +60,8 @@ async function bulkApprove(clientId: string, shift: { start_time: string; pos_z_
   const uncertain: ZUncertainLine[] = Array.isArray(sidecar.uncertain) ? sidecar.uncertain : [];
   const eligible = uncertain.filter((u) => keys.has(String(u?.key)) && isExactNameReviewLine(u));
   const none = () => NextResponse.json({ ok: false, message: "Бөөнөөр батлах яг ижил нэртэй мөр алга." }, { status: 400 });
+  // Дахин ирсэн бөөн баталгаа: бүх мөр аль хэдийн шийдэгдсэн бол амжилт гэж хариулна (дахин нэмэхгүй).
+  if (!eligible.length && alreadyResolved(sidecar, [...keys].map(String))) return NextResponse.json({ ok: true, status: "saved", count: 0, already: true });
   if (!eligible.length) return none();
 
   const updatePrices = body.updatePrices === true;
@@ -228,15 +231,15 @@ async function missingList(clientId: string) {
   const windowFrom = addDaysStr(today, -Z_MISSING_WINDOW_DAYS);
   const from = windowFrom > Z_READER_SINCE_DAY ? windowFrom : Z_READER_SINCE_DAY;
   const [{ data: shiftRows }, saleRows] = await Promise.all([
-    supabaseAdmin.from("shifts").select("id, start_time, end_time, is_active, pos_z_image_url").eq("client_id", clientId).eq("is_active", false)
-      .gte("start_time", ubDayStartIso(from)).not("pos_z_image_url", "is", null).order("start_time", { ascending: false }).limit(200),
+    supabaseAdmin.from("shifts").select("id, start_time, end_time, is_active, pos_z_image_url, closing_checklist").eq("client_id", clientId).eq("is_active", false)
+      .gte("start_time", ubDayStartIso(from)).order("start_time", { ascending: false }).limit(200),
     saleDatesSince(clientId, ubDayStartIso(addDaysStr(from, -1))),
   ]);
-  const shifts = (shiftRows || []) as { id: string; start_time: string; pos_z_image_url: string | null; is_active: boolean }[];
+  const shifts = (shiftRows || []) as { id: string; start_time: string; pos_z_image_url: string | null; is_active: boolean; closing_checklist?: unknown }[];
   const salesRowsTyped = (saleRows || []) as { date: string }[];
   const sidecars: Record<string, Record<string, any> | null> = {};
   await Promise.all(shifts.map(async (s) => {
-    sidecars[s.id] = await readSidecar(s.pos_z_image_url, clientId);
+    if (s.pos_z_image_url) sidecars[s.id] = await readSidecar(s.pos_z_image_url, clientId);
   }));
   return missingZSales(shifts, salesRowsTyped, sidecars);
 }
@@ -244,14 +247,14 @@ async function missingList(clientId: string) {
 // Эзэн хадгалсан Z зургийг дахин уншуулна. Тухайн өдөр борлуулалт байвал уншихгүй (давхардахгүй).
 async function reread(clientId: string, shift: { id: string; start_time: string; pos_z_image_url: string | null }) {
   const shiftImage = shift.pos_z_image_url || null;
-  if (!shiftImage || !shiftImage.startsWith(clientId + "/")) return NextResponse.json({ ok: false, message: "Z зураг олдсонгүй." }, { status: 404 });
+  if (!isOwnStoragePath(clientId, shiftImage)) return NextResponse.json({ ok: false, message: "Z зураг олдсонгүй." }, { status: 404 });
   const gate = await zReaderGate(clientId);
   if (!gate.ok) return NextResponse.json({ ok: false, message: gate.message || "Энэ багцад Z тайлан автоматаар уншигдахгүй. Борлуулалтыг гараар оруулна уу." }, { status: 400 });
   const day = ubDay(shift.start_time);
   const side = await readSidecar(shiftImage, clientId);
   const allowed = canRereadZ(side, (await dayHasSales(clientId, day)).length > 0);
   if (!allowed.ok) return NextResponse.json({ ok: false, message: allowed.message }, { status: 409 });
-  const imagePath = typeof side?.image_path === "string" && side.image_path.startsWith(clientId + "/") ? side.image_path : shiftImage;
+  const imagePath = typeof side?.image_path === "string" && isOwnStoragePath(clientId, side.image_path) ? side.image_path : shiftImage;
   const { data: file } = await supabaseAdmin.storage.from(Z_BUCKET).download(imagePath);
   if (!file) return NextResponse.json({ ok: false, message: "Z зургийг авч чадсангүй. Борлуулалтыг гараар оруулна уу." }, { status: 404 });
   const imageBase64 = Buffer.from(await file.arrayBuffer()).toString("base64");
@@ -302,6 +305,13 @@ export async function POST(request: Request) {
       if (!sidecar) return NextResponse.json({ ok: false, message: "Z тайлангийн уншилт олдсонгүй." }, { status: 404 });
       return await editAlias(clientId, shift, sidecar, { ...body, action });
     }
+    const askedKeys = Array.isArray(body.resolvedKeys) ? body.resolvedKeys.map(String) : [];
+    // Дахин ирсэн хүсэлт (хариу нь алдагдсан, «Дахин оролдох», өөр төхөөрөмж): мөр нь аль хэдийн шийдэгдсэн бол
+    // алдаа биш, ижил амжилт. Юу ч дахин нэмэхгүй, цэсийн үйлдлийг ч дахин хийхгүй.
+    const bulkKeys = action === "bulk_approve" && Array.isArray(body.keys) ? body.keys.map(String) : [];
+    if (action !== "alias_update" && action !== "alias_remove" && alreadyResolved(sidecar, action === "bulk_approve" ? bulkKeys : askedKeys)) {
+      return NextResponse.json({ ok: true, status: "saved", count: 0, already: true, product: null });
+    }
     if (!sidecar || (sidecar.status !== "partial" && sidecar.status !== "review")) {
       return NextResponse.json({ ok: false, message: "Баталгаажуулах мөр алга." }, { status: 400 });
     }
@@ -315,9 +325,8 @@ export async function POST(request: Request) {
         : body.picks;
     // Аль хэдийн шийдсэн мөрийг дахин баталбал давхар хадгалахгүй.
     const stillOpen = new Set((Array.isArray(sidecar.uncertain) ? sidecar.uncertain : []).map((u: any) => String(u?.key)));
-    const askedKeys = Array.isArray(body.resolvedKeys) ? body.resolvedKeys.map(String) : [];
     if (askedKeys.length && !askedKeys.some((k: string) => stillOpen.has(k))) {
-      return NextResponse.json({ ok: false, message: "Энэ мөр аль хэдийн шийдэгдсэн." }, { status: 409 });
+      return NextResponse.json({ ok: true, status: "saved", count: 0, already: true, product: menu.product });
     }
     const res = await confirmPicks({
       clientId,

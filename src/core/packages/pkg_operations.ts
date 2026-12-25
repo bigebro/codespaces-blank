@@ -5,6 +5,7 @@ import { applyCountPick, gradeIngredient } from "@/lib/analytics";
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import { stretchValue, type StretchGap } from "@/lib/countStretch";
 import { ubDay } from "@/lib/ubDate";
+import { formatUbDateTime } from "@/lib/formatUbTime";
 import { missingHoursNote } from "@/lib/lateShiftClose";
 import { addWasteLog, emptyWasteBuckets, wasteLoggedTotal } from "@/lib/shiftCycle";
 
@@ -364,8 +365,9 @@ export async function getShiftHandoversPackage(clientId: string, limit = 10) {
     return {
       id: shift.id,
       worker: shift.character_role || "Ажилтан",
-      start_time: shift.start_time,
-      end_time: shift.end_time || (shift.is_active === false ? "—" : "Идэвхтэй (Хаагдаагүй)"),
+      // AI-д очдог цаг: UTC биш, Улаанбаатарын цагаар.
+      start_time: formatUbDateTime(shift.start_time),
+      end_time: shift.end_time ? formatUbDateTime(shift.end_time) : (shift.is_active === false ? "—" : "Идэвхтэй (Хаагдаагүй)"),
       is_active: shift.is_active,
       pos_z_image_url: shift.pos_z_image_url,
       start_notes: shift.start_notes,

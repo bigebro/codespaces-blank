@@ -1,6 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  enqueueZBulk,
+  enqueueZResolve,
+  registerZRefresh,
+  retryZFailed,
+  subscribeZQueue,
+  zQueueVersion,
+  zShiftQueue,
+} from "./zApproveQueue";
 import { SignedImg, signStored } from "@/components/shared/SignedImg";
 import { supabase } from "@/lib/supabase";
 import { TOTAL_TOLERANCE, isExactNameReviewLine, pickRevenue, zSidecarPath, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
@@ -153,6 +162,10 @@ export default function ZReportCell({
   const [aliasEdit, setAliasEdit] = useState<string | null>(null);
   const [aliasPick, setAliasPick] = useState("");
 
+  // Дараалал модулийн түвшинд: самбар хаагдсан ч хадгалалт үргэлжилж, дахин нээхэд төлөв нь харагдана.
+  useSyncExternalStore(subscribeZQueue, zQueueVersion, zQueueVersion);
+  const queue = zShiftQueue(shiftId);
+
   const load = useCallback(async () => {
     const path = stored.split("?")[0];
     if (/^https?:\/\//i.test(path)) return null;
@@ -186,6 +199,14 @@ export default function ZReportCell({
       if (timer) clearTimeout(timer);
     };
   }, [load]);
+
+  // Дараалал дуусахад нэг л удаа шинэчилнэ. Зөвхөн серверийн өгөгдлийг солино: эзний бусад мөрд хийж буй сонголт (picks) хэвээр.
+  useEffect(() => {
+    return registerZRefresh(shiftId, async () => {
+      const fresh = await load();
+      if (fresh) setData(fresh);
+    });
+  }, [shiftId, load]);
 
   const needsReview = (data?.status === "partial" || data?.status === "review") && (data.uncertain || []).length > 0;
   const aliasMatches = Array.isArray(data?.aliasMatches) ? data!.aliasMatches! : [];
@@ -221,7 +242,8 @@ export default function ZReportCell({
   const image = data?.image_path || stored;
   const lines: ZRow[] = [...(data?.saved || []), ...(data?.picked || [])];
   const total = lines.reduce((s, l) => s + (Number(l.revenue) || 0), 0);
-  const uncertain = data?.uncertain || [];
+  // Дараалалд байгаа эсвэл хадгалагдсан мөрийг шууд нууна.
+  const uncertain = (data?.uncertain || []).filter((u) => !queue.hidden.includes(u.key));
   // Бүх уншсан мөрийн нийлбэр (хадгалсан + хянаж байгаа) vs баримтын Нийт дүн.
   const uncertainSum = uncertain.reduce((s, u) => {
     if (u.amount !== null && u.amount !== undefined && Number.isFinite(Number(u.amount))) return s + Number(u.amount);
@@ -234,50 +256,36 @@ export default function ZReportCell({
   const totalDiff = hasReceiptTotal && hasParsedLines ? Math.round(parsedLinesSum - Number(data!.report_total)) : null;
   const totalMatched = totalDiff !== null && Math.abs(totalDiff) <= TOTAL_TOLERANCE;
   const reviewPager = usePagination(uncertain, 6);
-  const menu = [...liveMenu, ...(data?.menu || []).filter((m) => !liveMenu.some((l) => l.name === m.name))];
+  const knownMenu = [...queue.menu, ...liveMenu.filter((m) => !queue.menu.some((q) => q.name === m.name))];
+  const menu = [...knownMenu, ...(data?.menu || []).filter((m) => !knownMenu.some((l) => l.name === m.name))];
   const label = data ? STATUS[data.status || ""] || "—" : "";
   const subtitle = data ? label + " · Z нийт " + fmt(data.report_total) + " · Хадгалсан " + fmt(total) : undefined;
 
-  const pickOf = (u: ZUncertainLine): LinePick => picks[u.key] || { product: u.suggestion || "", qty: String(u.qty) };
+  // Амжилтгүй болж буцаж гарсан мөр өмнөх сонголтоо харуулна.
+  const pickOf = (u: ZUncertainLine): LinePick => picks[u.key] || queue.failed[u.key]?.job.choices[u.key] || { product: u.suggestion || "", qty: String(u.qty) };
 
-  // Нэг мөрийг баталж эсвэл алгасана. Серверт бичигдсэний дараа л мөр жагсаалтаас гарна.
-  const resolve = async (u: ZUncertainLine, skip: boolean, menuAction?: MenuAction) => {
+  // Нэг мөрийг баталж эсвэл алгасана. Мөр шууд жагсаалтаас гарч, хадгалалт дарааллаар ард нь явна.
+  const resolve = (u: ZUncertainLine, skip: boolean, menuAction?: MenuAction) => {
     const p = menuAction ? { ...pickOf(u), product: menuAction.productName } : pickOf(u);
     const qty = Math.round(Number(p.qty));
     if (!skip && (!p.product || !(qty > 0))) {
       setErr("Цэснээс бүтээгдэхүүн сонгож, тоог бөглөнө үү.");
       return;
     }
-    setBusy(u.key);
     setErr("");
-    try {
-      const { data: session } = await supabase.auth.getSession();
-      const chosen: ZSaveLine[] = [];
-      if (!skip) {
-        const menuPrice = menuAction ? menuAction.price : (menu.find((m) => m.name === p.product)?.price ?? null);
-        chosen.push({ zName: u.zName, productName: p.product, qty, revenue: pickRevenue(qty, qty === u.qty ? u.amount : null, menuPrice) });
-      }
-      const res = await fetch("/api/dashboard/z-report", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + (session.session?.access_token || "") },
-        body: JSON.stringify({ shiftId, picks: chosen, skipped: skip ? [u.zName] : [], resolvedKeys: [u.key], menuAction: skip ? undefined : menuAction }),
-      });
-      const out = await res.json().catch(() => ({}));
-      if (!res.ok || out.ok === false) throw new Error(out.message || "Хадгалж чадсангүй.");
-      // Шинэчилсэн эсвэл шинээр нэмсэн цэсийг бусад мөрийн сонголтод шууд харуулна.
-      const changed = out.product && typeof out.product.name === "string" ? (out.product as MenuItem) : null;
-      if (changed) {
-        setLiveMenu((prev) => [changed, ...prev.filter((m) => m.name !== changed.name)]);
-        setCreateFor(null);
-      }
-      if (out.status === "duplicate") setErr(out.message || "Давхар тоолохгүй.");
-      const fresh = await load();
-      if (fresh) setData(fresh);
-    } catch (e: any) {
-      setErr(e?.message || "Хадгалж чадсангүй.");
-    } finally {
-      setBusy(null);
+    const chosen: ZSaveLine[] = [];
+    if (!skip) {
+      const menuPrice = menuAction ? menuAction.price : (menu.find((m) => m.name === p.product)?.price ?? null);
+      chosen.push({ zName: u.zName, productName: p.product, qty, revenue: pickRevenue(qty, qty === u.qty ? u.amount : null, menuPrice) });
     }
+    if (menuAction?.type === "create") setCreateFor(null);
+    void enqueueZResolve({
+      shiftId,
+      clientId,
+      keys: [u.key],
+      body: { picks: chosen, skipped: skip ? [u.zName] : [], resolvedKeys: [u.key], menuAction: skip ? undefined : menuAction },
+      choices: { [u.key]: { product: p.product, qty: p.qty } },
+    });
   };
 
   const post = async (body: Record<string, unknown>) => {
@@ -303,26 +311,20 @@ export default function ZReportCell({
     return unit !== null && unit > 0;
   });
 
-  const bulkApprove = async (updatePrices: boolean) => {
+  const bulkApprove = (updatePrices: boolean) => {
     const cards = updatePrices ? exactPriceCards : exactCards;
     if (!cards.length) return;
-    setBusy("bulk");
     setErr("");
-    try {
-      const out = await post({ action: "bulk_approve", keys: cards.map((u) => u.key), updatePrices });
-      if (out.status === "duplicate") setErr(out.message || "Давхар тоолохгүй.");
-      if (updatePrices && clientId) {
-        // Шинэчилсэн үнийг бусад мөрийн сонголтод шууд харуулна.
-        const { data: rows } = await supabase.from("products").select("name, selling_price").eq("client_id", clientId);
-        if (rows) setLiveMenu(rows.map((p: any) => ({ name: String(p.name || ""), price: Number(p.selling_price) || 0 })).filter((p) => p.name));
-      }
-      const fresh = await load();
-      if (fresh) setData(fresh);
-    } catch (e: any) {
-      setErr(e?.message || "Хадгалж чадсангүй.");
-    } finally {
-      setBusy(null);
-    }
+    const choices: Record<string, LinePick> = {};
+    for (const u of cards) choices[u.key] = pickOf(u);
+    void enqueueZBulk({
+      shiftId,
+      clientId,
+      keys: cards.map((u) => u.key),
+      body: { action: "bulk_approve", keys: cards.map((u) => u.key), updatePrices },
+      choices,
+      bulkPrices: updatePrices,
+    });
   };
 
   const editAlias = async (posName: string, remove: boolean) => {
@@ -363,6 +365,11 @@ export default function ZReportCell({
           </button>
         )}
       </div>
+      {(queue.pending > 0 || Object.keys(queue.failed).length > 0) && (
+        <p className={"text-[11px] " + (queue.pending > 0 ? "text-zinc-400" : "text-rose-400")}>
+          {queue.pending > 0 ? "Хадгалж байна" : "Зарим мөр хадгалагдсангүй. Нээж «Дахин оролдох» дарна уу."}
+        </p>
+      )}
       {open && data && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={() => setOpen(false)}>
         <div className="w-[calc(100vw-1rem)] max-w-5xl max-h-[92vh] overflow-y-auto bg-zinc-950 border border-zinc-800 rounded-2xl p-4 sm:p-5 text-xs text-left space-y-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
@@ -425,17 +432,15 @@ export default function ZReportCell({
                   <div className="flex flex-col sm:flex-row gap-2">
                   <button
                     type="button"
-                    disabled={busy !== null}
-                    onClick={() => void bulkApprove(false)}
+                    onClick={() => bulkApprove(false)}
                     className="w-full sm:flex-1 min-h-[40px] bg-white text-zinc-950 font-bold py-2 px-3 rounded disabled:opacity-40 cursor-pointer"
                   >
-                    {busy === "bulk" ? "Хадгалж байна..." : "Бүгдийг батлах (" + exactCards.length + ")"}
+                    {"Бүгдийг батлах (" + exactCards.length + ")"}
                   </button>
                   {exactPriceCards.length > 0 && (
                     <button
                       type="button"
-                      disabled={busy !== null}
-                      onClick={() => void bulkApprove(true)}
+                      onClick={() => bulkApprove(true)}
                       className="w-full sm:flex-1 min-h-[40px] bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold py-2 px-3 rounded disabled:opacity-40 cursor-pointer"
                     >
                       Бүх үнийг шинэчлээд батлах ({exactPriceCards.length})
@@ -478,18 +483,17 @@ export default function ZReportCell({
                       />
                     </div>
                     <div className="flex gap-1">
-                      <button type="button" disabled={busy !== null} onClick={() => void resolve(u, false)} className="flex-1 bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer">
-                        {busy === u.key ? "Хадгалж байна..." : "Батлах"}
+                      <button type="button" onClick={() => resolve(u, false)} className="flex-1 bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded cursor-pointer">
+                        Батлах
                       </button>
-                      <button type="button" disabled={busy !== null} onClick={() => void resolve(u, true)} className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer">
+                      <button type="button" onClick={() => resolve(u, true)} className="flex-1 bg-zinc-900 border border-zinc-700 text-zinc-300 font-bold min-h-[40px] py-2 rounded cursor-pointer">
                         Алгасах
                       </button>
                     </div>
                     {canUpdatePrice && unit !== null && (
                       <button
                         type="button"
-                        disabled={busy !== null}
-                        onClick={() => void resolve(u, false, { type: "update_price", productName: p.product, price: unit })}
+                        onClick={() => resolve(u, false, { type: "update_price", productName: p.product, price: unit })}
                         className="w-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                       >
                         Цэсний үнийг шинэчлэх ({fmt(unit)}) ба батлах
@@ -498,7 +502,6 @@ export default function ZReportCell({
                     {canCreate && createFor !== u.key && (
                       <button
                         type="button"
-                        disabled={busy !== null}
                         onClick={() => {
                           setCreateFor(u.key);
                           setCreateDraft({ name: u.zName, price: unit !== null ? String(unit) : "", category: "GENERAL" });
@@ -541,7 +544,6 @@ export default function ZReportCell({
                         <div className="flex gap-1">
                           <button
                             type="button"
-                            disabled={busy !== null}
                             onClick={() => {
                               const name = createDraft.name.trim();
                               const price = Math.round(Number(createDraft.price));
@@ -549,11 +551,11 @@ export default function ZReportCell({
                                 setErr("Цэсний нэр ба үнийг бөглөнө үү.");
                                 return;
                               }
-                              void resolve(u, false, { type: "create", productName: name, price, category: createDraft.category });
+                              resolve(u, false, { type: "create", productName: name, price, category: createDraft.category });
                             }}
                             className="flex-1 bg-white text-zinc-950 font-bold min-h-[40px] py-2 rounded disabled:opacity-40 cursor-pointer"
                           >
-                            {busy === u.key ? "Хадгалж байна..." : "Нэмээд батлах"}
+                            Нэмээд батлах
                           </button>
                           <button
                             type="button"
@@ -565,12 +567,25 @@ export default function ZReportCell({
                         </div>
                       </div>
                     )}
+                    {queue.failed[u.key] && (
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-rose-400">{queue.failed[u.key].message}</p>
+                        <button
+                          type="button"
+                          onClick={() => void retryZFailed(shiftId, u.key)}
+                          className="shrink-0 min-h-[40px] px-2 rounded bg-zinc-900 border border-rose-700 text-rose-200 font-bold cursor-pointer"
+                        >
+                          Дахин оролдох
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
               </div>
               <Pagination page={reviewPager.page} totalPages={reviewPager.totalPages} total={reviewPager.total} onPage={reviewPager.setPage} unit="мөр" />
               {err && <p className="text-rose-400">{err}</p>}
+              {queue.notice && <p className="text-amber-300">{queue.notice}</p>}
             </div>
           )}
           {aliasMatches.length > 0 && (

@@ -32,20 +32,28 @@ export const ALL_SKILLS: FunctionDeclaration[] = deduplicateTools(
  * Agent-specific slices preventing context window bloat and routing hallucinations.
  */
 
+// Борлуулалт, ээлжийн хэрэгсэл эзний бүх агентад (CFO, COO, HR) хүрнэ.
+const salesLookupDefs = financeDefs.filter((tool) => tool.name === "action_get_sales");
+const shiftLookupDefs = operationsDefs.filter((tool) => tool.name === "skill_review_shift_handovers");
+
 // CFO: Finance domain + Memory capabilities
 export const cfoSkills: FunctionDeclaration[] = deduplicateTools(
   financeDefs,
+  shiftLookupDefs,
   memoryDefs
 );
 
 // COO: Operations domain + Memory capabilities
 export const cooSkills: FunctionDeclaration[] = deduplicateTools(
   operationsDefs,
+  salesLookupDefs,
   memoryDefs
 );
 
 // HR: HR domain + Memory capabilities
 export const hrSkills: FunctionDeclaration[] = deduplicateTools(
   hrDefs,
+  salesLookupDefs,
+  shiftLookupDefs,
   memoryDefs
 );

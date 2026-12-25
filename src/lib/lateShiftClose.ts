@@ -98,14 +98,17 @@ type ShiftTimes = {
  * эсвэл өмнө нь өөрөө оруулсан дуусах цаг (end_time нь ээлжийн бизнесийн өдөртөө байгаа).
  * Маргааш нь хаасан, цаг нь оруулаагүй ээлжийн end_time-г ашиглахгүй.
  */
-export function prefillEndClock(shifts: ShiftTimes[], workerName: string): string | null {
+export function prefillEndClock(shifts: ShiftTimes[], workerName: string, startTime?: string | null): string | null {
   const mine = (shifts || [])
     .filter((s) => s && s.end_time && s.start_time && s.is_active === false)
     .filter((s) => String(s.character_role || "") === workerName)
     .filter((s) => ubDay(String(s.end_time)) === ubDay(String(s.start_time)))
     .filter((s) => new Date(String(s.end_time)).getTime() > new Date(String(s.start_time)).getTime())
     .sort((a, b) => new Date(String(b.start_time)).getTime() - new Date(String(a.start_time)).getTime());
-  return mine[0]?.end_time ? ubClock(String(mine[0].end_time)) : null;
+  const clock = mine[0]?.end_time ? ubClock(String(mine[0].end_time)) : null;
+  // Энэ ээлжид сервер хүлээж авахгүй цагийг (ээлж эхэлснээс өмнөх) урьдчилан бөглөхгүй: хоосон үлдээнэ.
+  if (clock && startTime && !answeredEndIso(String(startTime), clock)) return null;
+  return clock;
 }
 
 export type HoursAsk = { ask: boolean; question: string | null; prefill: string | null };
@@ -121,6 +124,8 @@ export function hoursAsk(input: {
   role: string | null | undefined;
   staffCount: number;
   prefill: string | null;
+  /** Дадал болсон цаг нь энэ ээлжид таарахгүй (ээлж эхлэхээс өмнөх): хоосон нүдтэй асууна. */
+  askEmpty?: boolean;
   /** Хааж байгаа хүн ээлжийн хүн мөн эсэх. */
   samePerson: boolean;
 }): HoursAsk {
@@ -131,7 +136,7 @@ export function hoursAsk(input: {
   if (String(input.role || "").toLowerCase() === "owner") return none;
   if (String(input.salaryType || "hourly") !== "hourly") return none;
   if (input.staffCount !== 1) return none;
-  if (!input.prefill) return none;
+  if (!input.prefill && !input.askEmpty) return none;
   return { ask: true, question: endTimeQuestion(input.startTime, input.nowIso), prefill: input.prefill };
 }
 
@@ -218,6 +223,18 @@ export const COUNT_POSTPONED = "count_postponed";
 
 export function postponedMarker(closedAt: string) {
   return { marker: COUNT_POSTPONED, counted_at: closedAt };
+}
+
+/** Z зураг хадгалагдаагүй ч хаасан ээлжийн тэмдэг: хэн, хэзээ. Барааны мөр биш. */
+export const Z_PHOTO_MISSING = "z_photo_missing";
+
+export function zPhotoMissingMarker(closedAt: string, workerName: string) {
+  return { marker: Z_PHOTO_MISSING, counted_at: closedAt, by: workerName };
+}
+
+export function zPhotoMissingBy(checklist: unknown): string | null {
+  const row = checklistRows(checklist).find((r) => r && typeof r === "object" && r.marker === Z_PHOTO_MISSING);
+  return row ? String(row.by || "").trim() || "—" : null;
 }
 
 /** Тооллогыг зөвхөн эзэн хойшлуулна. Бусад бүх үүрэг тоолоод хаана. */
