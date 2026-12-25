@@ -14,11 +14,12 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import { addDaysStr, mondayOf, ubDay, type RangeMode } from "@/lib/ubDate";
+import { addDaysStr, detectRangeMode, mondayOf, ubDay, type RangeMode } from "@/lib/ubDate";
 // 2. САНГУУД:
 import { exportAuditExcel } from "@/lib/exportAudit";
 import { supabase } from "@/lib/supabase";
 import DataGradePanel from "./DataGradePanel";
+import { setCatchupReturn } from "./catchupReturn";
 import UnexplainedGaps from "./UnexplainedGaps";
 import BetweenCounts from "./BetweenCounts";
 import TeamBoard from "./TeamBoard";
@@ -160,6 +161,20 @@ export default function FinanceTab({
     }
     setActiveTab(target);
     if (target === "tasks" || target === "inventory") void fetchDatabaseData(activeClient, startDate, endDate, false, "tasks");
+  };
+  // Борлуулалт: тухайн өдөр. Орлого: завсрын хугацаа. Буцахад өмнөх хугацаа сэргэнэ.
+  const openCatchupTab = (tab: "import" | "tasks" | "inventory" | "settings", from?: string, to?: string) => {
+    setCatchupReturn({ tab, prevStart: startDate, prevEnd: endDate, prevMode: rangeMode });
+    if (tab === "settings") setCatalogTab("recipes");
+    const start = from || startDate;
+    const end = to || from || endDate;
+    if (from) {
+      setRangeMode(detectRangeMode(start, end));
+      setStartDate(start);
+      setEndDate(end);
+    }
+    setActiveTab(tab);
+    void fetchDatabaseData(activeClient, start, end, false, tab);
   };
   const [spikeSearch, setSpikeSearch] = useState("");
   const [isSpikesExpanded, setIsSpikesExpanded] = useState(false);
@@ -653,6 +668,7 @@ export default function FinanceTab({
           endDate={endDate}
           loading={loading}
           onOpenStep={openOwnerStep}
+          onCatchupGo={openCatchupTab}
           onReportFold={setReportFolded}
           onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
         />
