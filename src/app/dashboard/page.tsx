@@ -107,6 +107,8 @@ import AlertsPanel from "@/features/alerts/AlertsPanel";
 import AiCfoChat from "@/features/ai-cfo/AiCfoChat";
 import CheckoutModal from "@/components/shared/CheckoutModal";
 import { Pagination } from "@/components/shared/ListSearch";
+import { CatchupReturnBar } from "@/features/finance/ReportCatchup";
+import { getCatchupReturn, setCatchupReturn } from "@/features/finance/catchupReturn";
 
 export function OperlinkLogo({
   className = "h-8 w-8",
@@ -2120,6 +2122,19 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeReady, isAuthChecking, activeClient]);
 
+  // «Тайлангаа гүйцээх»-ээс өөр таб руу очоод (товчоор эсвэл цэсээр) буцахад өмнөх хугацаа сэргэнэ.
+  useEffect(() => {
+    if (activeTab !== "dashboard" || !tabFromUrlReady || !rangeReady || isAuthChecking || !activeClient) return;
+    const back = getCatchupReturn();
+    if (!back) return;
+    setCatchupReturn(null);
+    setStartDate(back.prevStart);
+    setEndDate(back.prevEnd);
+    setRangeMode(back.prevMode);
+    void fetchDatabaseData(activeClient, back.prevStart, back.prevEnd, true, "dashboard");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, tabFromUrlReady, rangeReady, isAuthChecking, activeClient]);
+
   const handleSaveCategoryMargins = async () => {
     setLoading(true);
     try {
@@ -2986,6 +3001,10 @@ salesLogs
         {/* SCROLLABLE BODY (Tab Contents go here) */}
       <main className={`flex-1 p-4  relative w-full ${activeTab === "ai_cfo" ? "overflow-hidden md:p-2" : "overflow-y-auto overflow-x-hidden md:p-8 "}`}>
           <div className="max-w-7xl mx-auto w-full max-w-full relative">
+            <CatchupReturnBar
+              activeTab={activeTab}
+              onBack={() => setActiveTab("dashboard")}
+            />
             {/* ЭРХ ДУУССАН ҮЕД ДЭЛГЭЦИЙГ БҮХЭЛД НЬ ТҮГЖИХ (FIXED VIEWPORT LOCK) */}
             {tenantInfo?.isExpired && (
               <div className="fixed inset-0 z-50 bg-zinc-950/95 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center">
