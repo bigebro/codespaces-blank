@@ -36,6 +36,8 @@ const plan = (d: CatchupData | null, over: Record<string, unknown> = {}, postpon
       startDay: "2026-12-01",
       endDay: today,
       today,
+      // Хуучин тохиолдлууд эхлэх өдрөөс хойших зан төлөвийг шалгана: туршилтын кафе 2026-12-01-ээс эхэлнэ.
+      clientId: "Тест 3 өдөр",
       ...over,
     } as any,
     new Set(postponed),
@@ -325,6 +327,152 @@ const filled = data({
   const early = flow.indexOf("if (!step) return null");
   assert.ok(early > 0 && !/\buse[A-Z]\w*\(/.test(flow.slice(early)), "no hook after the early return");
   assert.ok(!ui.includes("readCatchupData"));
+}
+
+
+// --- эхлэх өдөр ба өглөөний дүрэм (анхдагч кафе: 2026-12-25) ---
+{
+  const live = (d: CatchupData | null, over: Record<string, unknown> = {}) => plan(d, { clientId: "Кафе Н", ...over });
+  // old gaps ignored: 22, 23, 24 empty, today 25
+  const p0 = live(three);
+  assert.equal(p0.status, "none", "days before the start day are not asked");
+  assert.equal(p0.salesBlocking, false);
+  assert.equal(p0.yesterdayOnly, false);
+
+  // old saved answer must not trigger purchases/count
+  const oldAns = live(data({ ...three, answers: { days: { "2026-12-22": "worked", "2026-12-23": "worked", "2026-12-24": "worked" }, noPurchase: [] } }));
+  assert.equal(oldAns.status, "none", "old saved answers trigger nothing");
+
+  // old open shift ignored by the guide
+  const oldOpen = live(data({ ...normal, shifts: [...normal.shifts, shift("2026-12-20", { is_active: true, end_time: null })] }));
+  assert.equal(oldOpen.status, "none", "old open shift not asked");
+
+  // old Z ignored by the guide
+  const oldZ = live(normal, { zItems: [{ shiftId: "zold", day: "2026-12-23", state: "not_saved" }] });
+  assert.equal(oldZ.status, "none", "old Z not asked by the guide");
+
+  // test café override: same old gaps are asked
+  const t = plan(three, { clientId: "Тест 3 өдөр" });
+  assert.equal(t.status, "flow");
+  assert.deepEqual(kinds(t).slice(0, 3), ["empty_day:2026-12-22", "empty_day:2026-12-23", "empty_day:2026-12-24"]);
+  const g = plan(three, { clientId: "TEST Кафе Grok" });
+  assert.equal(g.status, "flow", "second test café override");
+
+  // start day boundary with a real café id: Dec 24 empty is not asked, Dec 25 empty is asked (today Dec 26 and Dec 27)
+  const recorded = (skip: string[], extra: string[] = []) => {
+    const ds = [...normalDays.filter((d) => !skip.includes(d)), ...extra];
+    return data({ shiftDays: ds, salesDays: ds, shifts: ds.map((d) => shift(d)), purchaseDays: ["2026-12-23"], countedItems: { [extra[extra.length - 1] || "2026-12-24"]: 6 } });
+  };
+  for (const t of ["2026-12-26", "2026-12-27"]) {
+    const extra = t === "2026-12-27" ? ["2026-12-25", "2026-12-26"] : ["2026-12-25"];
+    const d24 = live(recorded(["2026-12-24"], extra), { today: t, endDay: t });
+    assert.ok(!kinds(d24).some((k) => k.includes("2026-12-24")), t + ": Dec 24 empty not asked");
+    assert.equal(d24.status, "none", t + ": only Dec 24 empty -> nothing asked");
+    assert.equal(d24.salesBlocking, false);
+    const d25 = live(recorded(["2026-12-25"], extra.filter((d) => d !== "2026-12-25")), { today: t, endDay: t });
+    assert.ok(kinds(d25).includes("empty_day:2026-12-25"), t + ": Dec 25 empty asked");
+    // a non-override café behaves like the real one; the test café asks about Dec 24
+    const other = plan(recorded(["2026-12-24"], extra), { clientId: "Өөр кафе", today: t, endDay: t });
+    assert.equal(other.status, "none", t + ": non-override café ignores Dec 24");
+    const test = plan(recorded(["2026-12-24"], extra), { clientId: "TEST Кафе Grok", today: t, endDay: t });
+    assert.ok(kinds(test).includes("empty_day:2026-12-24"), t + ": test café asks Dec 24");
+  }
+
+  const daysTo26 = normalDays;
+  const miss25 = live(data({
+    firstDay: "2026-12-01",
+    shiftDays: [...daysTo26, "2026-12-26"],
+    salesDays: [...daysTo26, "2026-12-26"],
+    shifts: [...daysTo26, "2026-12-26"].map((d) => shift(d)),
+    purchaseDays: ["2026-12-26"],
+    countedItems: { "2026-12-26": 6 },
+  }), { today: "2026-12-27", endDay: "2026-12-27" });
+  assert.deepEqual(kinds(miss25).filter((k) => k.startsWith("empty")), ["empty_day:2026-12-25"], "start day itself is asked");
+  assert.equal(miss25.salesBlocking, true, "day before yesterday unfinished hides profit");
+  assert.equal(miss25.yesterdayOnly, false);
+
+  // yesterday only, today 2026-12-26: 25 is start and yesterday, empty
+  const yOnly = live(data({ ...normal, purchaseDays: ["2026-12-24"], countedItems: { "2026-12-24": 6 } }), { today: "2026-12-26", endDay: "2026-12-26" });
+  assert.equal(yOnly.status, "flow");
+  assert.equal(yOnly.current?.kind, "empty_day");
+  assert.ok(yOnly.current && "day" in yOnly.current && yOnly.current.day === "2026-12-25");
+  assert.equal(yOnly.salesBlocking, false, "yesterday only keeps profit");
+  assert.equal(yOnly.yesterdayOnly, true);
+  assert.equal(yOnly.position, 1);
+  assert.equal(yOnly.total, 2, "empty yesterday + result");
+
+  // yesterday plus the day before, today 2026-12-27: 25 and 26 empty
+  const both = live(data({ ...normal }), { today: "2026-12-27", endDay: "2026-12-27" });
+  assert.deepEqual(kinds(both).filter((k) => k.startsWith("empty")), ["empty_day:2026-12-25", "empty_day:2026-12-26"]);
+  assert.equal(both.salesBlocking, true);
+  assert.equal(both.yesterdayOnly, false);
+
+  // yesterday answered then purchases: today 2026-12-26, 25 answered worked and sales in, no purchase after
+  const yAns = live(data({
+    ...normal,
+    salesDays: [...normalDays, "2026-12-25"],
+    shiftDays: [...normalDays, "2026-12-25"],
+    shifts: [...normalDays, "2026-12-25"].map((d) => shift(d)),
+    purchaseDays: ["2026-12-10"],
+    countedItems: { "2026-12-20": 6 },
+    answers: { days: { "2026-12-25": "worked" }, noPurchase: [] },
+  }), { today: "2026-12-26", endDay: "2026-12-26" });
+  assert.ok(yAns.steps.some((s) => s.kind === "purchases"), "purchases still asked");
+  assert.equal(yAns.costBlocking, false, "purchase gap from yesterday only does not hide profit");
+  assert.equal(yAns.yesterdayOnly, false, "yesterday answered: no morning line");
+
+  // filled day before yesterday needs purchase: blocks
+  const oldFill = live(data({
+    ...normal,
+    salesDays: [...normalDays, "2026-12-25", "2026-12-26"],
+    shiftDays: [...normalDays, "2026-12-25", "2026-12-26"],
+    shifts: [...normalDays, "2026-12-25", "2026-12-26"].map((d) => shift(d)),
+    purchaseDays: ["2026-12-10"],
+    countedItems: { "2026-12-26": 6 },
+    answers: { days: { "2026-12-25": "worked", "2026-12-26": "worked" }, noPurchase: [] },
+  }), { today: "2026-12-27", endDay: "2026-12-27" });
+  assert.equal(oldFill.costBlocking, true, "filled day before yesterday needing purchase hides profit");
+}
+
+
+// «Тест 3 өдөр»: owner shift opened Dec 25 20:25 UB, still open on Dec 26; Dec 21–24 complete, counted Dec 25
+{
+  const done = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
+  const ownerOpen = shift("2026-12-25", { id: "owner", start_time: "2026-12-25T12:25:00Z", end_time: null, is_active: true, character_role: "Эзэн" });
+  const mk = (closed: boolean, sales25: boolean) => data({
+    firstDay: "2026-12-21",
+    shiftDays: [...done, "2026-12-25"],
+    salesDays: sales25 ? [...done, "2026-12-25"] : done,
+    shifts: [...done.map((d) => shift(d)), closed ? { ...ownerOpen, is_active: false, end_time: "2026-12-26T02:00:00Z" } : ownerOpen],
+    purchaseDays: ["2026-12-24"],
+    countedItems: { "2026-12-25": 10 },
+    ingredientCount: 10,
+  });
+  const over = { today: "2026-12-26", endDay: "2026-12-31", clientId: "Тест 3 өдөр" };
+  const open = plan(mk(false, false), over);
+  assert.equal(open.status, "flow");
+  assert.deepEqual(kinds(open), ["sales:2026-12-25", "result"]);
+  assert.equal(open.position, 1);
+  assert.equal(open.total, 2);
+  assert.equal(open.salesBlocking, false, "yesterday open shift keeps profit");
+  assert.equal(open.yesterdayOnly, true);
+  const steps = ownerNextSteps({
+    ...stepsBase, today: "2026-12-26", endDay: "2026-12-31", clientId: "Тест 3 өдөр",
+    shifts: mk(false, false).shifts,
+    catchup: { state: "ready", salesBlocking: open.salesBlocking || open.costBlocking, show: true, yesterdayOnly: open.yesterdayOnly },
+  } as any);
+  assert.notEqual(steps.profitText, "—");
+  assert.equal(steps.yesterdayLine, true);
+  assert.equal(steps.blocking, false);
+  // closed next morning, no sales entered: still asks that day's sales, profit still visible
+  const closedNoSales = plan(mk(true, false), over);
+  assert.deepEqual(kinds(closedNoSales), ["sales:2026-12-25", "result"]);
+  assert.ok(closedNoSales.current?.kind === "sales" && closedNoSales.current.canSayNoSales);
+  assert.equal(closedNoSales.yesterdayOnly, true);
+  // closed and sales in: nothing left, no line
+  const closedSales = plan(mk(true, true), over);
+  assert.equal(closedSales.status, "none");
+  assert.equal(closedSales.yesterdayOnly, false);
 }
 
 console.log("report catchup checks passed");

@@ -18,6 +18,8 @@ const base = () => ({
   startDay: "2026-12-01",
   endDay: "2026-12-25",
   today,
+  // Хуучин тохиолдлууд эхлэх өдрөөс хойших зан төлөвийг шалгана.
+  clientId: "Тест 3 өдөр",
 });
 
 // nothing left
@@ -143,6 +145,61 @@ for (const key of ["analyticsState", "shiftsState", "zState"] as const) {
   assert.equal(r.profitText, "—");
   assert.equal(r.steps[0]?.kind, "recipe");
   assert.equal(r.steps[0]?.target, "recipes");
+}
+
+
+// --- эхлэх өдөр (анхдагч кафе) ---
+{
+  const live = (over: Record<string, unknown> = {}) => ({ ...base(), clientId: "Кафе Н", ...over });
+  // old open shift visible but not blocking
+  const i: any = live();
+  i.shifts = [{ start_time: "2026-12-20T01:00:00Z", is_active: true, end_time: null, character_role: "Батаа" }];
+  const r = ownerNextSteps(i);
+  assert.equal(r.status, "steps");
+  assert.deepEqual(r.steps.map((s) => s.kind), ["open_shift"], "old open shift stays visible");
+  assert.equal(r.blocking, false, "old open shift does not block");
+  assert.equal(r.profitText, "12,000 ₮");
+  assert.equal(r.yesterdayLine, false);
+
+  // old Z item visible but not blocking
+  const z: any = live();
+  z.zItems = [{ shiftId: "zold", day: "2026-12-23", image: "", state: "not_saved" }];
+  const rz = ownerNextSteps(z);
+  assert.ok(rz.steps.some((s) => s.kind === "missing_z"), "old Z stays visible");
+  assert.equal(rz.blocking, false);
+  assert.equal(rz.profitText, "12,000 ₮");
+
+  // test café override: old Z blocks
+  const zt: any = live({ clientId: "Тест 3 өдөр" });
+  zt.zItems = [{ shiftId: "zold", day: "2026-12-23", image: "", state: "not_saved" }];
+  assert.equal(ownerNextSteps(zt).blocking, true, "test café starts 2026-12-01");
+
+  // yesterday only open shift, today 2026-12-26
+  const y: any = live({ today: "2026-12-26", endDay: "2026-12-26" });
+  y.shifts = [{ start_time: "2026-12-25T01:00:00Z", is_active: true, end_time: null, character_role: "Батаа" }];
+  const ry = ownerNextSteps(y);
+  assert.equal(ry.blocking, false);
+  assert.equal(ry.profitText, "12,000 ₮");
+  assert.equal(ry.yesterdayLine, true);
+  assert.ok(ry.steps.some((s) => s.kind === "open_shift"));
+
+  // yesterday plus day before, today 2026-12-27
+  const b: any = live({ today: "2026-12-27", endDay: "2026-12-27" });
+  b.zItems = [
+    { shiftId: "a", day: "2026-12-25", image: "", state: "not_saved" },
+    { shiftId: "b", day: "2026-12-26", image: "", state: "not_saved" },
+  ];
+  const rb = ownerNextSteps(b);
+  assert.equal(rb.blocking, true);
+  assert.equal(rb.profitText, "—");
+  assert.equal(rb.yesterdayLine, false);
+
+  // catchup yesterday only
+  const c: any = live({ today: "2026-12-26", endDay: "2026-12-26", catchup: { state: "ready", salesBlocking: false, show: true, yesterdayOnly: true } });
+  const rc = ownerNextSteps(c);
+  assert.equal(rc.profitText, "12,000 ₮");
+  assert.equal(rc.yesterdayLine, true);
+  assert.equal(rc.blocking, false);
 }
 
 console.log("owner steps checks passed");

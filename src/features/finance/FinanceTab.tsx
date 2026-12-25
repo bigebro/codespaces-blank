@@ -152,6 +152,7 @@ export default function FinanceTab({
   if (financeView === "team" && !teamVisited) setTeamVisited(true);
   const [showSummary, setShowSummary] = useState(false);
   const [reportFolded, setReportFolded] = useState(false);
+  const [yesterdayLine, setYesterdayLine] = useState(false);
   const [fullReportOpen, setFullReportOpen] = useState(false);
   const openOwnerStep = (target: "tasks" | "import" | "inventory" | "recipes") => {
     if (target === "recipes") {
@@ -670,6 +671,7 @@ export default function FinanceTab({
           onOpenStep={openOwnerStep}
           onCatchupGo={openCatchupTab}
           onReportFold={setReportFolded}
+          onYesterdayLine={setYesterdayLine}
           onChanged={() => fetchDatabaseData(activeClient, startDate, endDate, true)}
         />
         {reportFolded && (
@@ -855,6 +857,9 @@ export default function FinanceTab({
                   ).toLocaleString()}{" "}
                   ₮
                 </p>
+              )}
+              {yesterdayLine && showMoney && (
+                <p className="text-xs text-amber-200 mt-1">Өчигдрийн мэдээлэл дутуу байна</p>
               )}
               <span className="text-xs text-zinc-400 mt-2 block">
                 Цэвэр маржин:{" "}

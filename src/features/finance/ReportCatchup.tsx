@@ -127,6 +127,7 @@ export default function ReportCatchup({
   priceStep,
   salesText,
   profitText,
+  yesterdayLine,
   children,
   onGoTab,
   onAnswers,
@@ -144,6 +145,7 @@ export default function ReportCatchup({
   priceStep: { name: string; button: React.ReactNode } | null;
   salesText: string;
   profitText: string;
+  yesterdayLine?: boolean;
   children?: React.ReactNode;
   onGoTab: GoTab;
   onAnswers: (next: CatchupAnswers) => void;
@@ -295,6 +297,7 @@ export default function ReportCatchup({
             <div className="bg-zinc-950 rounded-xl p-3 border border-zinc-800">
               <p className="text-zinc-400">Ашиг</p>
               <p className="text-lg font-black text-white font-mono">{profitText}</p>
+              {yesterdayLine && <p className="text-xs text-amber-200 mt-1">Өчигдрийн мэдээлэл дутуу байна</p>}
             </div>
           </div>
           {missing.length > 0 && (

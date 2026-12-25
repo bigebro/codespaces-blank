@@ -383,7 +383,7 @@ export default function InventoryTab({
                 <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-3 space-y-2">
                   <p className="text-sm text-zinc-200">Өмнөх тооллоготой харьцуулахгүй. Шинээр эхлэх үү?</p>
                   <div className="flex gap-2 justify-end">
-                    <button type="button" onClick={() => setBaselineAsk(false)} className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-bold">
+                    <button type="button" onClick={() => setBaselineAsk(false)} className="px-4 py-2 rounded-xl bg-white text-zinc-950 text-sm font-black">
                       Үгүй
                     </button>
                     <button
@@ -392,7 +392,7 @@ export default function InventoryTab({
                         setMarkBaseline(true);
                         setBaselineAsk(false);
                       }}
-                      className="px-4 py-2 rounded-xl bg-white text-zinc-950 text-sm font-black"
+                      className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-bold"
                     >
                       Тийм, шинээр эхлэх
                     </button>
@@ -414,7 +414,7 @@ export default function InventoryTab({
                 <button
                   type="button"
                   onClick={handleBulkSave}
-                  disabled={isSavingBulk || summary.counted === 0}
+                  disabled={isSavingBulk || summary.counted === 0 || (baselineAsk && !fromGuide)}
                   className="px-4 py-2 rounded-xl bg-white text-zinc-950 text-sm font-black disabled:opacity-40"
                 >
                   {isSavingBulk ? "Хадгалж байна..." : "Эцэслэн хадгалах"}
