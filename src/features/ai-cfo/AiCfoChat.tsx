@@ -13,6 +13,12 @@ import { supabase } from "@/lib/supabase";
 import { detectRangeMode, ubDay, type RangeMode } from "@/lib/ubDate";
 import { chatErrorMessage, isTransientChatFailure } from "@/lib/chatError";
 import { fixMnBusinessSpelling } from "@/ai/runtime/mnSpelling";
+import {
+  decisionResultText,
+  describeProposal,
+  splitProposalSegments,
+  type ProposalCard,
+} from "./proposalCards";
 
 interface AiCfoChatProps {
   activeClient: string;
@@ -45,6 +51,9 @@ export default function AiCfoChat({
   const [isCfoLoading, setIsCfoLoading] = useState(false);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
   const [executedProposals, setExecutedProposals] = useState<Record<string, string>>({});
+  const [proposalErrors, setProposalErrors] = useState<Record<string, string>>({});
+  const [savingProposals, setSavingProposals] = useState<Record<string, boolean>>({});
+  const proposalLockRef = useRef<Set<string>>(new Set());
   
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -125,9 +134,21 @@ const fetchChatHistory = useCallback(async () => {
     }
   }, [isCfoLoading]);
 
-  const handleApproveProposal = async (proposal: any, cardKey: string) => {
+  const handleApproveProposal = async (card: ProposalCard, cardKey: string) => {
+    const view = describeProposal(card);
+    if (!view.save) return;
+    if (proposalLockRef.current.has(cardKey) || executedProposals[cardKey]) return;
+    proposalLockRef.current.add(cardKey);
+    setSavingProposals((prev) => ({ ...prev, [cardKey]: true }));
+    setProposalErrors((prev) => {
+      const next = { ...prev };
+      delete next[cardKey];
+      return next;
+    });
+    let saved = false;
     try {
-      if (proposal.alertId) {
+      let doneText = view.doneText;
+      if (view.save === "alert") {
         const { data: { session } } = await supabase.auth.getSession();
         const res = await fetch("/api/alerts/decision", {
           method: "POST",
@@ -135,50 +156,43 @@ const fetchChatHistory = useCallback(async () => {
             "Content-Type": "application/json",
             Authorization: `Bearer ${session?.access_token || ""}`,
           },
-          body: JSON.stringify({ alertId: proposal.alertId, decision: "approve" }),
+          body: JSON.stringify({ alertId: card.alertId, decision: "approve" }),
         });
         const json = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(json.error || "Шийдвэр хадгалагдсангүй");
-        const status = json.alert?.status;
-        setExecutedProposals((prev) => ({
-          ...prev,
-          [cardKey]: status === "approved" ? "Зөвшөөрөгдлөө." : `Энэ санал аль хэдийн шийдэгдсэн: ${status || "тодорхойгүй"}`,
-        }));
-        return;
-      }
-      if (proposal.actionType === "UPDATE_MENU_PRICE") {
-        const { productName, proposedPrice } = proposal.payload;
+        if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : "");
+        doneText = decisionResultText(json.alert?.status, view.doneText);
+      } else if (view.save === "price") {
+        const proposedPrice = Number(card.payload.proposedPrice);
         const { error } = await supabase
           .from("products")
           .update({ selling_price: proposedPrice })
-          .ilike("name", productName)
+          .ilike("name", String(card.payload.productName))
           .eq("client_id", activeClient);
 
         if (error) throw error;
-        setExecutedProposals((prev) => ({
-          ...prev,
-          [cardKey]: `Зөвшөөрөгдлөө: ${productName}-ийн үнэ ${proposedPrice.toLocaleString()}₮ боллоо.`,
-        }));
-      } else if (proposal.actionType === "CREATE_STAFF_TASK") {
-        const { role, taskName, weight } = proposal.payload;
+      } else if (view.save === "task") {
         const { error } = await supabase.from("tasks").insert([
           {
             client_id: activeClient,
-            role,
-            task_name: taskName,
-            weight: weight || 10,
+            role: typeof card.payload.role === "string" && card.payload.role.trim() ? card.payload.role : "Бүх ажилтан",
+            task_name: String(card.payload.taskName),
+            weight: Number(card.payload.weight) || 10,
             is_active: true,
           },
         ]);
 
         if (error) throw error;
-        setExecutedProposals((prev) => ({
-          ...prev,
-          [cardKey]: `Зөвшөөрөгдлөө: "${taskName}" даалгавар үүслээ.`,
-        }));
       }
-    } catch (err: any) {
-      alert(`Алдаа гарлаа: ${err.message}`);
+      saved = true;
+      setExecutedProposals((prev) => ({ ...prev, [cardKey]: doneText }));
+    } catch {
+      setProposalErrors((prev) => ({
+        ...prev,
+        [cardKey]: "Хадгалагдсангүй. Дахин оролдоно уу.",
+      }));
+    } finally {
+      if (!saved) proposalLockRef.current.delete(cardKey);
+      setSavingProposals((prev) => ({ ...prev, [cardKey]: false }));
     }
   };
 
@@ -284,11 +298,6 @@ const fetchChatHistory = useCallback(async () => {
     // Final safeguard: Double check the full text has no emojis before rendering
     const cleanText = fixMnBusinessSpelling(stripEmojis(fullText));
     
-    const proposalRegex = /:::PROPOSAL_CARD\n([\s\S]*?)\n:::/g;
-    const parts: React.ReactNode[] = [];
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
     const markdownComponents = {
       table: ({ node, ...props }: any) => (
         <table className="w-full my-3 border-collapse border border-zinc-800 text-[15px] rounded-xl overflow-hidden" {...props} />
@@ -307,87 +316,64 @@ const fetchChatHistory = useCallback(async () => {
       ),
     };
 
-    while ((match = proposalRegex.exec(cleanText)) !== null) {
-      if (match.index > lastIndex) {
+    const parts: React.ReactNode[] = [];
+    splitProposalSegments(cleanText).forEach((segment, segmentIndex) => {
+      if (segment.type === "text") {
+        if (!segment.text.trim()) return;
         parts.push(
-          <div key={`md-${lastIndex}`} className="prose prose-invert max-w-none text-[15px] leading-relaxed">
+          <div key={`md-${segmentIndex}`} className="prose prose-invert max-w-none text-[15px] leading-relaxed">
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-              {cleanText.substring(lastIndex, match.index)}
+              {segment.text}
             </ReactMarkdown>
           </div>
         );
+        return;
       }
-      
-      const proposalRaw = match[1];
-      const cardKey = `card-${messageIndex}-${match.index}`;
-      try {
-        const proposal = JSON.parse(proposalRaw);
-        const isExecuted = executedProposals[cardKey];
 
-        parts.push(
-          <div
-            key={cardKey}
-            className="my-3 p-4 rounded-2xl bg-zinc-950 border border-zinc-700/80 shadow-lg space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
-                {proposal.actionType === "UPDATE_MENU_PRICE" ? (
-                  <>
-                    <ArrowUpRight className="h-4 w-4 text-zinc-400" /> Үнийн Өөрчлөлтийн Санал
-                  </>
-                ) : (
-                  <>
-                    <PlusCircle className="h-4 w-4 text-zinc-400" /> Шинэ Даалгавар
-                  </>
-                )}
-              </span>
+      const card = segment.card;
+      const view = describeProposal(card);
+      const cardKey = `card-${messageIndex}-${segmentIndex}`;
+      const isExecuted = executedProposals[cardKey];
+      const isSaving = !!savingProposals[cardKey];
+      const saveError = proposalErrors[cardKey];
+
+      parts.push(
+        <div
+          key={cardKey}
+          className="my-3 p-4 rounded-2xl bg-zinc-950 border border-zinc-700/80 shadow-lg space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-black uppercase tracking-wider text-white flex items-center gap-1.5">
+              {card.kind === "UPDATE_MENU_PRICE" ? (
+                <ArrowUpRight className="h-4 w-4 text-zinc-400" />
+              ) : (
+                <PlusCircle className="h-4 w-4 text-zinc-400" />
+              )}
+              {view.title}
+            </span>
+            {view.save && !isExecuted && (
               <span className="text-[10px] bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded font-mono">
                 Зөвшөөрөл хүлээгдэж байна
               </span>
-            </div>
-
-            {proposal.actionType === "UPDATE_MENU_PRICE" && (
-              <div className="text-sm space-y-1">
-                <p className="text-white font-bold text-[15px]">
-                  {proposal.payload.productName}
-                </p>
-                <div className="flex items-center gap-3 text-zinc-300">
-                  <span>
-                    Одоогийн:{" "}
-                    <del className="text-zinc-500 font-mono">
-                      {proposal.payload.currentPrice?.toLocaleString()} ₮
-                    </del>
-                  </span>
-                  <span>➔</span>
-                  <span className="font-bold text-white font-mono">
-                    Санал болгох: {proposal.payload.proposedPrice?.toLocaleString()} ₮
-                  </span>
-                </div>
-                {proposal.payload.marginImpact && (
-                  <p className="text-sm text-zinc-400 font-mono">{proposal.payload.marginImpact}</p>
-                )}
-                <p className="text-zinc-400 text-sm italic mt-1">
-                  Анализ: {proposal.payload.reason}
-                </p>
-              </div>
             )}
+          </div>
 
-            {proposal.actionType === "CREATE_STAFF_TASK" && (
-              <div className="text-sm space-y-1">
-                <p className="text-white font-bold text-[15px]">
-                  {proposal.payload.taskName}
-                </p>
-                <p className="text-zinc-300">
-                  Хэнд: <span className="font-bold text-white">{proposal.payload.role}</span> | Ачаалал:{" "}
-                  {proposal.payload.weight} оноо
-                </p>
-                <p className="text-zinc-400 text-sm italic mt-1">
-                  Анализ: {proposal.payload.reason}
-                </p>
-              </div>
+          <div className="text-sm space-y-1">
+            {view.lines.map((line, lineIndex) => (
+              <p
+                key={lineIndex}
+                className={`whitespace-pre-wrap break-words ${lineIndex === 0 && card.kind !== "unknown" ? "text-white font-bold text-[15px]" : "text-zinc-300"}`}
+              >
+                {line}
+              </p>
+            ))}
+            {view.effect && (
+              <p className="text-zinc-400 text-sm mt-1 whitespace-pre-wrap break-words">{view.effect}</p>
             )}
+          </div>
 
-            <div className="pt-2 border-t border-zinc-800 flex justify-end gap-2">
+          {view.save && (
+            <div className="pt-2 border-t border-zinc-800 flex flex-col items-end gap-2">
               {isExecuted ? (
                 <span className="text-sm font-bold text-white flex items-center gap-1">
                   <CheckCircle2 className="h-4 w-4" /> {isExecuted}
@@ -395,31 +381,21 @@ const fetchChatHistory = useCallback(async () => {
               ) : (
                 <button
                   type="button"
-                  onClick={() => handleApproveProposal(proposal, cardKey)}
-                  className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-4 py-1.5 rounded-xl text-sm transition active:scale-95 flex items-center gap-1 shadow cursor-pointer"
+                  disabled={isSaving}
+                  onClick={() => handleApproveProposal(card, cardKey)}
+                  className="bg-white hover:bg-zinc-200 text-zinc-950 font-black px-4 py-1.5 rounded-xl text-sm transition active:scale-95 flex items-center gap-1 shadow cursor-pointer disabled:opacity-50 disabled:cursor-default"
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Зөвшөөрөх
+                  <CheckCircle2 className="h-3.5 w-3.5" /> {isSaving ? "Хадгалж байна" : saveError ? "Дахин оролдох" : "Зөвшөөрөх"}
                 </button>
               )}
+              {saveError && !isExecuted && (
+                <span className="text-sm text-red-300" role="alert">{saveError}</span>
+              )}
             </div>
-          </div>
-        );
-      } catch (err) {
-        // Fallback if parsing fails
-      }
-
-      lastIndex = match.index + match[0].length;
-    }
-
-    if (lastIndex < cleanText.length) {
-      parts.push(
-        <div key={`md-${lastIndex}`} className="prose prose-invert max-w-none text-[15px] leading-relaxed">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-            {cleanText.substring(lastIndex)}
-          </ReactMarkdown>
+          )}
         </div>
       );
-    }
+    });
 
     return parts;
   };
