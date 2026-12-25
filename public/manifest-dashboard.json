@@ -1,7 +1,7 @@
 {
   "id": "/dashboard",
   "name": "Operlink Самбар",
-  "short_name": "Operlink",
+  "short_name": "Самбар",
   "description": "Operlink — The Universal AI Operating System",
   "start_url": "/dashboard",
   "scope": "/",

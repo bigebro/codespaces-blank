@@ -1,6 +1,6 @@
 {
-  "name": "Operlink Operations",
-  "short_name": "Operlink",
+  "name": "Operlink Киоск",
+  "short_name": "Киоск",
   "description": "Operlink — The Universal AI Operating System",
   "start_url": "/kiosk",
   "scope": "/",
