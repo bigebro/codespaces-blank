@@ -1,4 +1,5 @@
 import { displayUnit, UNEXPLAINED_GAP_HINT } from "@/lib/shiftCycle";
+import { BASELINE_IGNORED_RE } from "@/lib/countBaseline";
 import { STATUS_LABEL, normalizeStatus } from "@/lib/honestDashboard";
 import { stretchValue, type StretchGap } from "@/lib/countStretch";
 
@@ -181,6 +182,8 @@ export function gradeGuide(row: GradeGuideInput): GradeGuide {
   const gap = v.gapQty;
   const ended = row.fixable === false;
   const lateEnd = (row.reasons || []).some((r) => r.includes("7 хоног өнгөрсний дараа"));
+  // Өмнөх тооллого байсан ч эхлэлийн тооллогоор хасагдсан бол «Эхлэх тоо алга» гэж хэлэхгүй, импортлохыг зөвлөхгүй.
+  const ignoredStart = (row.reasons || []).find((r) => BASELINE_IGNORED_RE.test(r)) || null;
   const start = v.start;
   const end = v.end;
   const bought = v.purchased;
@@ -283,9 +286,13 @@ export function gradeGuide(row: GradeGuideInput): GradeGuide {
   }
   if (!hasStart || !hasEnd) {
     const missing = !hasStart && !hasEnd
-      ? "Эхлэх тоо болон эцсийн тоо хоёул алга."
+      ? ignoredStart
+        ? ignoredStart + ". Эцсийн тоо алга."
+        : "Эхлэх тоо болон эцсийн тоо хоёул алга."
       : !hasStart
-        ? "Эхлэх тоо алга."
+        ? ignoredStart
+          ? ignoredStart + "."
+          : "Эхлэх тоо алга."
         : "Эцсийн тоо алга.";
     return {
       facts: [missing, ...facts],
@@ -297,7 +304,9 @@ export function gradeGuide(row: GradeGuideInput): GradeGuide {
             : "Таблет дээр энэ барааг одоо тоол, эсвэл Тоолох даалгавар үүсгэ."
           : "Эцсийн тоо байна. Шинэ тооллого энэ мөрийг засахгүй.",
         !hasStart
-          ? "Хугацааны эхний тоо цаас эсвэл Excel дээр байвал Бөөнөөр импортлох хэсгээр яг тэр өдрөөр оруул."
+          ? ignoredStart
+            ? "Өмнөх тооллого байгаа тул дахин импортлох шаардлагагүй. Дараагийн тооллого энэ шинэ эхлэлтэй харьцуулагдана."
+            : "Хугацааны эхний тоо цаас эсвэл Excel дээр байвал Бөөнөөр импортлох хэсгээр яг тэр өдрөөр оруул."
           : "Эхлэх тоо байна. Түүнийг бүү дарж бич.",
         "Хоёр тоо хоёул орсон хойно л зөрүүг уншина.",
       ],

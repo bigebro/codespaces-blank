@@ -1,6 +1,6 @@
 import { missingHoursNote, ownerCanFillEnd } from "./lateShiftClose";
 import { supabaseAdmin } from './supabaseAdmin';
-import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
+import { baselineIgnoredReason, baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
 import { calculateMatchScore, transliterate } from './autoReconcile';
 import { findRecipeNameMatch } from './drinkSize';
 import { recipeUsageEvents } from './betweenCounts';
@@ -211,7 +211,13 @@ export function gradeIngredient(item: any, startDay: string, endDay: string, pri
   if (partial) {
     reasons.push(`Хэмжсэн: ${monthDay(item.measured_from)} – ${monthDay(item.measured_until || item.end_count_date)}`);
   } else if (!item.stretch_only) {
-    if (!item.has_start) reasons.push(`${startDay}-нд эсвэл түүнээс өмнө тооллого алга`);
+    if (!item.has_start) {
+      reasons.push(
+        item.baseline_ignored_start
+          ? baselineIgnoredReason(item.baseline_ignored_start)
+          : `${startDay}-нд эсвэл түүнээс өмнө тооллого алга`,
+      );
+    }
     if (!item.has_end) reasons.push(`${endDay}-нд эсвэл түүнээс хойш тооллого алга`);
   }
   if (item.future_log_id) reasons.push("Ирээдүйн огноотой бүртгэл");
@@ -804,6 +810,17 @@ for (const key in master) {
     const found = Object.keys(recipe).find((name) => cleanString(name) === ingredientName);
     return found ? recipe[found] : 0;
   };
+
+  // Өмнөх тооллого нь зөвхөн эхлэлийн тооллогоор хасагдсан эсэх (шалтгааны текстэд л хэрэглэнэ, тоо өөрчлөхгүй).
+  for (const key in master) {
+    master[key].baseline_ignored_start = null;
+    if (!countBaseline.cut || master[key].has_start) continue;
+    const full = (itemCountsHistory[key] || []).concat(afterCounts[key] || []);
+    const before = selectCountBounds(full, startDay, countEndDay, afterLimit);
+    if (before.start && new Date(before.start.date).getTime() < new Date(countBaseline.cut).getTime()) {
+      master[key].baseline_ignored_start = countBaseline.cut;
+    }
+  }
 
   for (const key in master) {
     const next = master[key].next_count;
