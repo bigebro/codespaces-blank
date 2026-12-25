@@ -398,8 +398,9 @@ export async function getAnalyticsData(
       .select("id, character_role, start_time, end_time, is_active, daily_tasks_checklist, pos_z_image_url, start_evidence_image")
       .eq("client_id", clientId.trim())
       .gte("start_time", finalStartDate)
+      .lte("start_time", finalEndDate)
       .order("start_time", { ascending: false })
-      .limit(50),
+      .limit(1000),
     supabaseAdmin.from("products").select("name, selling_price, category").eq("client_id", clientId.trim()),
     supabaseAdmin
       .from("profiles")
@@ -1548,7 +1549,7 @@ for (const key in master) {
 
   const timelineNewest = sortLogsNewestFirst(timelineLogs);
 
-  const formattedShifts = (rawShifts || []).map((s: any) => ({
+  const formattedShifts = (rawShifts || []).slice(0, 50).map((s: any) => ({
     worker: s.character_role || "Ерөнхий ажилтан",
     start_time: s.start_time ? new Date(s.start_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : "-",
     end_time: s.end_time ? new Date(s.end_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : s.is_active === false ? "—" : "Хаагдаагүй (Идэвхтэй)",
