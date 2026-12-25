@@ -1,8 +1,6 @@
 import { after } from "next/server";
 import { AgentContext } from "@/types/agent.types";
-import { namedGradeForQuestion, runCfoAgent } from "./cfo.agent";
-import { runCooAgent } from "./coo.agent";
-import { runHrAgent } from "./hr.agent";
+import { namedGradeForQuestion, runOwnerAgent } from "./cfo.agent";
 import { geminiApiKey, getGenAI } from "@/lib/ai/genai";
 import { MODELS } from "@/lib/ai/models";
 import { subscriptionBlockMessage } from "@/lib/subscription";
@@ -15,7 +13,7 @@ import { buildGapAnswer, isUnexplainedGapQuestion } from "@/lib/gapAnswer";
 import { buildFinanceSummaryAnswer, isFinanceSummaryAnswer, isFinanceSummaryQuestion } from "@/lib/financeSummaryAnswer";
 import type { OverviewPeriod } from "@/lib/overviewPeriod";
 import { isGradeStatusQuestion } from "@/lib/dashboardFactsBlock";
-import { isSalesLookupQuestion, isShiftLookupQuestion } from "@/lib/aiQuestionKind";
+import { isShiftLookupQuestion, isStaffPayQuestion } from "@/lib/aiQuestionKind";
 import { MN_BUSINESS_SPELLING_NOTE, createSpellingFixer } from "@/ai/runtime/mnSpelling";
 
 interface RouterDecision {
@@ -80,9 +78,11 @@ function departmentOnly(text: string): RouterDecision["route"] | null {
 export function fastRoute(userText: string): RouterDecision["route"] | null {
   const text = userText.trim().toLowerCase();
   if (!text) return "GENERAL";
-  if (text.length <= 24 && /^(hi|hello|hey|thanks|сайн уу|сайн байн|баярлалаа)\b/.test(text)) {
+  if (/^(hi|hello|hey|thanks|thank you|сайн уу|сайн байна уу|сайн байцгаана уу|баярлалаа|sain uu|sain baina uu|bayarlalaa)[\s!.,?]*$/.test(text)) {
     return "GENERAL";
   }
+  // Ажилчдын цалингийн асуулт тойм биш («Ажилчдын цалин хэр байна?»): цалингийн хэрэгсэлтэй зам руу.
+  if (isStaffPayQuestion(text)) return "HR";
   if (isOverviewQuestion(text) || isGradeStatusQuestion(text)) return "CFO";
   if (forcesCoo(text)) return "COO";
   const scores = routeScores(text);
@@ -307,21 +307,12 @@ export async function routeAiRequest(
   const agentText = await withPreviousQuestion(context.clientId, payload.text);
   console.log(`[ROUTER] Intent classified as: '${route}'`);
 
-  // Ерөнхий хариултад хэрэгсэл байхгүй: борлуулалт, ээлжийн асуултыг хэрэгсэлтэй агент руу.
-  if (route === "GENERAL" && (isSalesLookupQuestion(payload.text) || isShiftLookupQuestion(payload.text))) {
+  // Ерөнхий хариултад хэрэгсэл, өмнөх яриа байхгүй: зөвхөн мэндчилгээ тийшээ явна («тэгвэл өчигдөр?» явахгүй).
+  if (route === "GENERAL" && fastRoute(payload.text) !== "GENERAL") {
     route = isShiftLookupQuestion(payload.text) ? "HR" : "CFO";
   }
 
-  switch (route) {
-    case "COO":
-      return runCooAgent(context, agentText);
-    case "HR":
-      return runHrAgent(context, agentText);
-    case "CFO":
-      return runCfoAgent(context, agentText);
-    case "GENERAL":
-      return runGeneralBranch(agentText);
-    default:
-      return runCooAgent(context, agentText);
-  }
+  // Нэг эзний агент бүх унших хэрэгсэлтэй: CFO/COO/HR хуваалт асуултыг хэрэгсэлгүй үлдээхгүй.
+  if (route === "GENERAL") return runGeneralBranch(agentText);
+  return runOwnerAgent(context, agentText, route === "COO" || route === "HR" ? route : "CFO");
 }

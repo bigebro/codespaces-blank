@@ -7,7 +7,10 @@ import { stretchValue, type StretchGap } from "@/lib/countStretch";
 import { ubDay } from "@/lib/ubDate";
 import { formatUbDateTime } from "@/lib/formatUbTime";
 import { missingHoursNote } from "@/lib/lateShiftClose";
-import { addWasteLog, emptyWasteBuckets, wasteLoggedTotal } from "@/lib/shiftCycle";
+import { addWasteLog, emptyWasteBuckets, isRealWasteLog, wasteLoggedTotal } from "@/lib/shiftCycle";
+import { readAllRows } from "@/lib/aiReadAll";
+import { matchRecipeNames } from "@/lib/aiNameMatch";
+import { ubMonthStartIso } from "@/lib/ubDate";
 
 export async function getFraudAndLeakagePackage(
   clientId: string,
@@ -15,20 +18,15 @@ export async function getFraudAndLeakagePackage(
   endDate?: string
 ) {
   const now = new Date();
-  const start = startDate || new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const start = startDate || ubMonthStartIso(now);
   const end = endDate || now.toISOString();
 
   // 1. БҮХ шаардлагатай 4 хүснэгтийг зэрэг татах
-  const [
-    { data: logs },
-    { data: ingredients },
-    { data: sales },
-    { data: recipes }
-  ] = await Promise.all([
-    supabaseAdmin.from("inventory_logs").select("*").eq("client_id", clientId).gte("date", start).lte("date", end),
-    supabaseAdmin.from("ingredients").select("id, name, unit, unit_price, current_stock, last_counted_at").eq("client_id", clientId),
-    supabaseAdmin.from("sales_logs").select("product_name, quantity_sold").eq("client_id", clientId).gte("date", start).lte("date", end),
-    supabaseAdmin.from("recipes").select("product_name, ingredient_id, amount").eq("client_id", clientId),
+  const [logs, ingredients, sales, recipes] = await Promise.all([
+    readAllRows((from, to) => supabaseAdmin.from("inventory_logs").select("*").eq("client_id", clientId).gte("date", start).lte("date", end).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("ingredients").select("id, name, unit, unit_price, current_stock, last_counted_at").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("sales_logs").select("product_name, quantity_sold").eq("client_id", clientId).gte("date", start).lte("date", end).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("recipes").select("product_name, ingredient_id, amount").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
   ]);
 
   const ingMap = new Map((ingredients || []).map((i) => [i.id, i]));
@@ -37,11 +35,14 @@ export async function getFraudAndLeakagePackage(
 
   // 2. Ил бүртгэгдсэн хаягдлууд (Logged Spoilage)
   (logs || []).forEach((log) => {
-    if (["spoilage", "other"].includes(log.type)) {
+    // Тайлбаргүй зөрүү (type=other, incident_type=unexplained_gap) бүртгэсэн хаягдалд орохгүй.
+    if (["spoilage", "other"].includes(log.type) && isRealWasteLog(log)) {
       const ing = ingMap.get(log.ingredient_id);
       const name = ing ? ing.name : log.non_food_item || "Unknown";
       const unit = ing ? ing.unit : "ш";
-      const loss = Math.abs(Number(log.total_cost) || 0);
+      const stored = Math.abs(Number(log.total_cost) || 0);
+      // Өртөг нь 0 эсвэл хоосон бол тоо × нэгжийн үнэ.
+      const loss = stored > 0 ? stored : Math.abs(Number(log.quantity) || 0) * (Number(ing?.unit_price) || 0);
 
       if (!itemLossMap[name]) itemLossMap[name] = { name, unit, totalLossMnt: 0, qty: 0 };
       itemLossMap[name].totalLossMnt += loss;
@@ -61,16 +62,23 @@ export async function getFraudAndLeakagePackage(
   });
 
   const topWasters = Object.values(itemLossMap).sort((a, b) => b.totalLossMnt - a.totalLossMnt).slice(0, 5);
-  const totalLoggedWaste = topWasters.reduce((acc, i) => acc + i.totalLossMnt, 0);
+  // Нийт дүн бүх барааг оруулна, жагсаалт л эхний 5.
+  const totalLoggedWaste = Object.values(itemLossMap).reduce((acc, i) => acc + i.totalLossMnt, 0);
   const fraudMatrix = compileWorkerFraudMatrix(logs || []);
 
   // 3. Борлуулалтаас гарсан онолын зарлагыг (Theoretical Usage) тооцоолох
   const theoUsageMap = new Map<string, number>();
+  const recipeNameList = [...new Set((recipes || []).map((r) => String(r.product_name || "")))];
+  const ambiguousRecipeMatches = new Map<string, string>();
   (sales || []).forEach((sale) => {
-    const pName = (sale.product_name || "").toLowerCase().trim();
     const pQty = Number(sale.quantity_sold) || 0;
+    const hit = matchRecipeNames(sale.product_name, recipeNameList);
+    if (hit.ambiguous) {
+      ambiguousRecipeMatches.set(String(sale.product_name || ""), `${sale.product_name}: ${hit.names.join(", ")}`);
+      return;
+    }
     (recipes || []).forEach((r) => {
-      if ((r.product_name || "").toLowerCase().trim() === pName) {
+      if (hit.names.includes(String(r.product_name || ""))) {
         const prev = theoUsageMap.get(r.ingredient_id) || 0;
         theoUsageMap.set(r.ingredient_id, prev + pQty * (Number(r.amount) || 0));
       }
@@ -83,13 +91,15 @@ export async function getFraudAndLeakagePackage(
   const endDay = ubDay(end);
   const historyFrom = new Date(new Date(start).getTime() - 180 * 86400000).toISOString();
   const afterLimit = new Date(new Date(end).getTime() + 45 * 86400000).toISOString();
-  const { data: countHistory } = await supabaseAdmin
+  const countHistory = await readAllRows((from, to) => supabaseAdmin
     .from("inventory_logs")
     .select("id, date, ingredient_id, quantity, count_method")
     .eq("client_id", clientId)
     .eq("type", "count")
     .gte("date", historyFrom)
-    .lte("date", afterLimit);
+    .lte("date", afterLimit)
+    .order("id", { ascending: true })
+    .range(from, to));
 
   const countsByIngredient = new Map<string, Array<{ date: string; qty: number; id?: string; method?: string | null }>>();
   for (const row of countHistory || []) {
@@ -247,6 +257,9 @@ export async function getFraudAndLeakagePackage(
     missing_note: missingItems.length
       ? "Мэдээлэл дутуу бараанд тайлбаргүй мөнгө байхгүй. Тооллого дутуу тул зөрүүг бүү тооц."
       : null,
+    ...(ambiguousRecipeMatches.size
+      ? { ambiguous_recipe_names: [...ambiguousRecipeMatches.values()], ambiguous_recipe_note: "Эдгээр борлуулалтын нэр хэд хэдэн жорын нэртэй таарсан тул онолын зарцуулалтад оруулаагүй. Аль жор болохыг тодруулна уу." }
+      : {}),
     abc_summary: {
       total_items: (ingredients || []).length,
       counted_in_last_30_days: countedItems,
@@ -260,49 +273,70 @@ export async function getStaffPerformancePackage(
   endDate?: string
 ) {
   const now = new Date();
-  const start = startDate || new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+  const start = startDate || ubMonthStartIso(now);
   const end = endDate || now.toISOString();
 
-  const [
-    { data: shifts },
-    { data: profiles },
-    { data: logs },
-  ] = await Promise.all([
-    supabaseAdmin
-      .from("shifts")
-      .select("*")
-      .eq("client_id", clientId)
-      .gte("start_time", start)
-      .lte("start_time", end),
-    supabaseAdmin.from("profiles").select("*").eq("client_id", clientId),
-    supabaseAdmin.from("inventory_logs").select("*").eq("client_id", clientId).gte("date", start).lte("date", end),
+  const [shifts, profiles, logs] = await Promise.all([
+    readAllRows((from, to) =>
+      supabaseAdmin
+        .from("shifts")
+        .select("*")
+        .eq("client_id", clientId)
+        .gte("start_time", start)
+        .lte("start_time", end)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    readAllRows((from, to) => supabaseAdmin.from("profiles").select("*").eq("client_id", clientId).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("inventory_logs").select("*").eq("client_id", clientId).gte("date", start).lte("date", end).order("id", { ascending: true }).range(from, to)),
   ]);
 
-  const payroll = calculateStaffPayroll(shifts || [], profiles || []);
+  // Цалин: самбарын цалингийн хуудас, Excel-тэй ижил тоо (analytics payroll_summary).
+  // Самбарын тоо гарсангүй бол хуучин тооцоо.
+  let payroll: any[];
+  let dashboardNote: string | null | undefined;
+  try {
+    const dash: any = await getCachedAnalytics(clientId, start, end);
+    if (Array.isArray(dash?.payroll_summary)) {
+      payroll = dash.payroll_summary;
+      dashboardNote = dash.payroll_hours_note ?? null;
+    } else {
+      payroll = calculateStaffPayroll(shifts || [], profiles || []);
+    }
+  } catch (err) {
+    console.error("[staff pay] dashboard payroll failed", err);
+    payroll = calculateStaffPayroll(shifts || [], profiles || []);
+  }
   const fraudMatrix = compileWorkerFraudMatrix(logs || []);
 
-  const payrollHoursNote = missingHoursNote(payroll.reduce((n, p) => n + (p.missing_end_count || 0), 0));
+  const payrollHoursNote = dashboardNote !== undefined
+    ? dashboardNote
+    : missingHoursNote(payroll.reduce((n, p) => n + (p.missing_end_count || 0), 0));
   return { payroll, fraudMatrix, payroll_hours_note: payrollHoursNote };
 }
 
 export async function getShiftHandoversPackage(clientId: string, limit = 10) {
   // 1. Fetch recent shifts
-  const { data: shifts } = await supabaseAdmin
+  const shiftsResult = await supabaseAdmin
     .from("shifts")
     .select("id, character_role, start_time, end_time, is_active, pos_z_image_url, start_notes, closing_variance_score, daily_tasks_checklist, closing_checklist")
     .eq("client_id", clientId)
     .order("start_time", { ascending: false })
     .limit(limit);
+  if (shiftsResult.error) throw new Error(`Мэдээллийг татаж чадсангүй. Энэ нь өгөгдөл байхгүй гэсэн үг биш. (${shiftsResult.error.message})`);
+  const shifts = shiftsResult.data;
 
   if (!shifts || shifts.length === 0) return [];
 
   // 2. Fetch inventory counts for this client
-  const { data: countLogs } = await supabaseAdmin
+  const countLogs = await readAllRows((from, to) => supabaseAdmin
     .from("inventory_logs")
     .select("id, date, ingredient_id, quantity, incident_type, notes, worker_name, ingredients(name, unit)")
     .eq("client_id", clientId)
     .eq("type", "count")
-    .order("date", { ascending: false });
+    .order("date", { ascending: false })
+    .order("id", { ascending: false })
+    .range(from, to));
 
   // 3. Map over shifts and correlate counts
   const enrichedShifts = shifts.map((shift) => {
@@ -382,12 +416,13 @@ export async function getShiftHandoversPackage(clientId: string, limit = 10) {
 
 export async function getIngredientStock(clientId: string) {
   const id = clientId.trim();
-  const { data, error } = await supabaseAdmin
+  const data = await readAllRows((from, to) => supabaseAdmin
     .from("ingredients")
     .select("name, unit, unit_price, current_stock")
     .eq("client_id", id)
-    .order("name");
-  if (error) throw new Error(error.message);
+    .order("name")
+    .order("id", { ascending: true })
+    .range(from, to));
   return (data || []).map((i) => ({
     name: i.name,
     unit: i.unit,
@@ -398,12 +433,10 @@ export async function getIngredientStock(clientId: string) {
 
 export async function getRecipes(clientId: string) {
   const id = clientId.trim();
-  const [{ data: recipes, error }, { data: ingredients, error: ingError }] = await Promise.all([
-    supabaseAdmin.from("recipes").select("product_name, ingredient_id, amount").eq("client_id", id),
-    supabaseAdmin.from("ingredients").select("id, name, unit, unit_price").eq("client_id", id),
+  const [recipes, ingredients] = await Promise.all([
+    readAllRows((from, to) => supabaseAdmin.from("recipes").select("product_name, ingredient_id, amount").eq("client_id", id).order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("ingredients").select("id, name, unit, unit_price").eq("client_id", id).order("id", { ascending: true }).range(from, to)),
   ]);
-  if (error) throw new Error(error.message);
-  if (ingError) throw new Error(ingError.message);
   const ingMap = new Map((ingredients || []).map((i) => [i.id, i]));
   const byProduct = new Map<string, { ingredientName: string; amount: number; unit: string; unitPrice: number }[]>();
   for (const r of recipes || []) {
@@ -421,12 +454,13 @@ export async function getRecipes(clientId: string) {
 }
 
 export async function getMenu(clientId: string) {
-  const { data, error } = await supabaseAdmin
+  const data = await readAllRows((from, to) => supabaseAdmin
     .from("products")
     .select("name, category, selling_price")
     .eq("client_id", clientId.trim())
-    .order("name");
-  if (error) throw new Error(error.message);
+    .order("name")
+    .order("id", { ascending: true })
+    .range(from, to));
   return (data || []).map((p) => ({
     name: p.name,
     category: p.category,
@@ -441,13 +475,10 @@ export async function getOpeningCounts(clientId: string, asOfDate?: string) {
     : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ulaanbaatar", year: "numeric", month: "2-digit" }).format(new Date()) + "-01";
   const cutoff = new Date(`${day}T00:00:00+08:00`).toISOString();
 
-  const [{ data: ingredients, error }, { data: counts, error: countError }] = await Promise.all([
-    supabaseAdmin.from("ingredients").select("id, name, unit, unit_price, current_stock").eq("client_id", id).order("name"),
-    supabaseAdmin.from("inventory_logs").select("ingredient_id, quantity, date").eq("client_id", id).eq("type", "count").lte("date", cutoff).order("date", { ascending: false }),
+  const [ingredients, counts] = await Promise.all([
+    readAllRows((from, to) => supabaseAdmin.from("ingredients").select("id, name, unit, unit_price, current_stock").eq("client_id", id).order("name").order("id", { ascending: true }).range(from, to)),
+    readAllRows((from, to) => supabaseAdmin.from("inventory_logs").select("ingredient_id, quantity, date").eq("client_id", id).eq("type", "count").lte("date", cutoff).order("date", { ascending: false }).order("id", { ascending: false }).range(from, to)),
   ]);
-  if (error) throw new Error(error.message);
-  if (countError) throw new Error(countError.message);
-
   const latest = new Map<string, { quantity: number; date: string }>();
   for (const row of counts || []) {
     if (row.ingredient_id && !latest.has(row.ingredient_id)) {
@@ -466,22 +497,23 @@ export async function getOpeningCounts(clientId: string, asOfDate?: string) {
 /** Хугацааны татан авалтын мөрүүд (Import табын «татан авалт»-тай ижил: inventory_logs type=purchase). */
 export async function getPurchases(clientId: string, startIso?: string, endIso?: string) {
   const id = clientId.trim();
-  let q = supabaseAdmin
-    .from("inventory_logs")
-    .select("ingredient_id, non_food_item, quantity, total_cost, date, payment_method")
-    .eq("client_id", id)
-    .eq("type", "purchase")
-    .order("date", { ascending: true })
-    .limit(200);
-  if (startIso) q = q.gte("date", startIso);
-  if (endIso) q = q.lte("date", endIso);
-  const { data: rows, error } = await q;
-  if (error) throw new Error(error.message);
+  const rows = await readAllRows((from, to) => {
+    let q = supabaseAdmin
+      .from("inventory_logs")
+      .select("ingredient_id, non_food_item, quantity, total_cost, date, payment_method")
+      .eq("client_id", id)
+      .eq("type", "purchase")
+      .order("date", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
+    if (startIso) q = q.gte("date", startIso);
+    if (endIso) q = q.lte("date", endIso);
+    return q;
+  });
   const ids = Array.from(new Set((rows || []).map((r) => r.ingredient_id).filter(Boolean)));
   const names = new Map<string, { name: string; unit: string }>();
   if (ids.length > 0) {
-    const { data: ings, error: ingError } = await supabaseAdmin.from("ingredients").select("id, name, unit").in("id", ids);
-    if (ingError) throw new Error(ingError.message);
+    const ings = await readAllRows((from, to) => supabaseAdmin.from("ingredients").select("id, name, unit").in("id", ids).order("id", { ascending: true }).range(from, to));
     for (const i of ings || []) names.set(i.id, { name: i.name, unit: i.unit });
   }
   const lines = (rows || []).map((r) => {

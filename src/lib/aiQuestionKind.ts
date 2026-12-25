@@ -9,3 +9,8 @@ export function isShiftLookupQuestion(text: string) {
 export function isSalesLookupQuestion(text: string) {
   return /борлуулалт|borluulalt|\bsales\b|зарагдсан|zaragdsan/.test(String(text || "").toLowerCase());
 }
+
+/** Цалин, payroll, salary тухай асуулт. */
+export function isStaffPayQuestion(text: string): boolean {
+  return /цалин|tsalin|payroll|salary|salaries/.test(String(text || "").toLowerCase());
+}

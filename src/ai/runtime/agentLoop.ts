@@ -128,6 +128,7 @@ export async function runToolAgent(opts: {
 
   return new ReadableStream({
     async start(controller) {
+      let streamed = false;
       const spelling = createSpellingFixer();
       const enqueueRaw = (text: string) => {
         if (text) controller.enqueue(encoder.encode(text));
@@ -180,12 +181,12 @@ export async function runToolAgent(opts: {
         const scrubber = createNameScrubber(toolNames);
         const proposalCards: unknown[] = [];
         let finalText = "";
-        let streamed = false;
         let useThinking = !opts.disableThinking;
         let attemptSent = false;
+        let modelRun = 0;
 
         const readModel = async (thinking: boolean) => {
-
+          const run = ++modelRun;
           attemptSent = false;
           const useTools = !opts.disableTools && (opts.tools || []).length > 0;
           const stream = await ai.models.generateContentStream({
@@ -205,6 +206,8 @@ export async function runToolAgent(opts: {
           let truncated = false;
           const modelParts: ModelPart[] = [];
           for await (const chunk of stream) {
+            // Хугацаа хэтэрсэн хуучин дуудлага хожуу хариулбал дэлгэцэнд гаргахгүй.
+            if (run !== modelRun) break;
             if (isTruncatedFinish(chunk.candidates?.[0]?.finishReason)) truncated = true;
             const parts = chunk.candidates?.[0]?.content?.parts || [];
             let delta = "";
@@ -237,7 +240,7 @@ export async function runToolAgent(opts: {
               enqueueModel(scrubber.push(delta));
             }
           }
-          if (attemptSent) {
+          if (attemptSent && run === modelRun) {
             enqueueModel(scrubber.flush());
             flushPrefix();
           }
@@ -281,7 +284,9 @@ export async function runToolAgent(opts: {
           try {
             outcome = await callModel(useThinking, modelTimeoutMs, 1);
           } catch (err) {
-            if (!useThinking || !isInvalidArgument(err) || attemptSent) {
+            // Хариултын хэсэг аль хэдийн хэрэглэгчид очсон бол дахин оролдохгүй: текст давхардана.
+            if (attemptSent) throw err;
+            if (!useThinking || !isInvalidArgument(err)) {
               // Нэг удаагийн богино дахин оролдлого. Нийт хугацаа хязгаартай (анхны timeout + хамгийн ихдээ 8с).
               try {
                 outcome = await callModel(useThinking, retryTimeoutMs || modelTimeoutMs, 2);
@@ -363,7 +368,7 @@ export async function runToolAgent(opts: {
         console.error("[agent] advice failed", { reason, timedOut });
         if (sentLead) enqueueRaw(MODEL_TIMEOUT_NOTE);
         else if (timedOut) enqueueRaw(MODEL_TIMEOUT_NOTE);
-        else enqueue("Хариулт боловсруулахад түр саатал гарлаа. Та асуултаа дахин илгээнэ үү.");
+        else enqueue((streamed ? "\n\n" : "") + "Хариулт боловсруулахад түр саатал гарлаа. Та асуултаа дахин илгээнэ үү.");
         flushSpelling();
         controller.close();
       }

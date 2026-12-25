@@ -1,5 +1,7 @@
 import { ubDay, ubDayEndIso, ubDayStartIso } from "@/lib/ubDate";
-import { cfoSkills } from "@/ai/tools/skills.network";
+import { ALL_SKILLS } from "@/ai/tools/skills.network";
+import { lessonCutoffIso } from "@/ai/memory/ledger.memory";
+import { isStaffPayQuestion } from "@/lib/aiQuestionKind";
 import { getVitals } from "@/core/packages/pkg_vitals";
 import { AgentContext } from "@/types/agent.types";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -40,7 +42,11 @@ export async function namedGradeForQuestion(context: AgentContext, userMessage: 
   }
 }
 
-export async function runCfoAgent(context: AgentContext, userMessage: string): Promise<ReadableStream> {
+export async function runCfoAgent(
+  context: AgentContext,
+  userMessage: string,
+  routeHint?: "CFO" | "COO" | "HR",
+): Promise<ReadableStream> {
   const now = new Date();
   const currentIsoDate = ubDay(now);
 
@@ -64,7 +70,11 @@ export async function runCfoAgent(context: AgentContext, userMessage: string): P
     !dayLookup &&
     !periodOnly &&
     !isCashflowQuestion(userMessage) &&
-    (isOverviewQuestion(userMessage) || isGradeStatusQuestion(userMessage) || looksLikeItemFacts || Boolean(namedUp));
+    (isOverviewQuestion(userMessage) || isGradeStatusQuestion(userMessage) || looksLikeItemFacts || Boolean(namedUp)) &&
+    // Барааны нэр орсон асуулт: хэрэгсэл, өмнөх яриаг үлдээнэ (самбарын блок дангаараа хариулахгүй).
+    !namedUp &&
+    !looksLikeItemFacts &&
+    !isStaffPayQuestion(userMessage);
   const periodLine = overviewDateLine(overviewPeriod);
 
   const official = { text: "", itemName: "" };
@@ -121,7 +131,7 @@ ${MN_BUSINESS_SPELLING_NOTE}
     });
   }
 
-  const [vitals, rulesResult, briefResult] = await Promise.all([
+  const [vitals, rulesResult, briefResult, lessonsResult] = await Promise.all([
     getVitals(context.clientId),
     supabaseAdmin
       .from("business_memory")
@@ -136,8 +146,25 @@ ${MN_BUSINESS_SPELLING_NOTE}
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
+    supabaseAdmin
+      .from("business_experiences")
+      .select("situation, lesson")
+      .eq("client_id", context.clientId.trim())
+      .eq("status", "open")
+      .gte("created_at", lessonCutoffIso())
+      .order("created_at", { ascending: false })
+      .limit(3),
   ]);
   const rules = rulesResult.data;
+  const openLessons = lessonsResult.data;
+  const openLessonsText = openLessons && openLessons.length > 0
+    ? "\n[OPEN DATA LESSONS (From Nightly Audits)]:\n" +
+      openLessons.map((l) => `- Situation: ${l.situation}\n  Lesson: ${l.lesson}`).join("\n") +
+      "\n*CONFLICT RULE: If an open lesson conflicts with a tool result or live data, trust the tool and the live data.*"
+    : "";
+  const hintText = routeHint
+    ? `\n[TOPIC HINT]: The router thinks this question is about ${routeHint === "CFO" ? "finance (revenue, profit, costs, cash)" : routeHint === "COO" ? "operations (stock, waste, counts, recipes, purchases)" : "staff (shifts, pay, incidents)"}. This is only a hint: answer the actual question with whichever tools fit.`
+    : "";
   const businessRulesText = rules && rules.length > 0
     ? "\n[OWNER-APPROVED BUSINESS RULES]:\n" +
       rules.map((r) => `- ${r.topic}: ${r.fact}`).join("\n") +
@@ -149,7 +176,7 @@ ${MN_BUSINESS_SPELLING_NOTE}
     : "";
 
   const cfoSystemPrompt = `
-You are the Operlink AI Chief Financial Officer for "${context.clientId}".
+You are the Operlink AI owner assistant for "${context.clientId}": one assistant for finance (revenue, profitability, margins, cash), operations (stock, waste, counts, recipes, purchases) and staff (shifts, payroll, incidents).
 [ABSOLUTE CONSTRAINT: NO EMOJIS]. You analyze revenue, profitability, and margins. Use 'MNT' or '₮' for currency. Translate raw JSON keys into professional Mongolian text. Keep responses clinical, analytical, and highly structured using Markdown tables. If a price change is needed, call action_propose_price_change.
 ${MN_BUSINESS_SPELLING_NOTE}
 
@@ -176,6 +203,25 @@ ${businessRulesText}
 - MTD Revenue: ${vitals.monthToDateRevenue.toLocaleString()} ₮
 - Net profit is not given here. Never estimate it as a percentage of revenue; use only a profit figure from a tool result and name its period.
 - Opening balances from Settings, not the live till: Cash ${vitals.currentCashBalance.toLocaleString()} ₮, Bank ${vitals.currentBankBalance.toLocaleString()} ₮
+- MTD logged waste: ${vitals.totalLoggedWasteMNT.toLocaleString()} ₮
+- Active shift: ${vitals.activeShiftStatus.isOpen ? `Open (${vitals.activeShiftStatus.workerRole || "Staff"}${vitals.activeShiftStatus.startTime ? `, ${vitals.activeShiftStatus.startTime}` : ""})` : "Closed"}
+${openLessonsText}
+${hintText}
+
+[OPERATIONS]:
+If you detect a stock gap, never call it theft and never suggest cameras or confronting staff. Suggest neutral next steps: recount the item at the next shift close, check the recipe and portion size, and check whether a purchase or a sale was not recorded. If a recount or a new SOP is needed, call action_create_staff_task (it only creates a proposal the owner approves).
+Use skill_forecast_demand for the next 7 days of prep. Use skill_menu_matrix to class dishes as star, plowhorse, puzzle, or dog, then call action_propose_price_change for plowhorses and dogs. Call action_propose_purchase_order when stock should be ordered.
+Forensic leakage logic:
+1. Proportional multi-item depletion with 0 POS sales -> Possibly a sale that was not recorded in the POS. Next step: compare the POS Z report with the logged sales for that shift.
+2. Recurring small deficits per unit -> Overpouring / grinder calibration error.
+3. 1-2 random units missing -> Unlogged staff meal / dropped item on the tablet.
+4. Sudden bulk loss (carton/kg) -> Large spill, a purchase not logged, or a count mistake. Next step: recount the item at the next close.
+Shift close count: if the user asks for a shift closing count (ээлжийн хаалт, хаалтын тооллого, someone's last count), call skill_review_shift_handovers. Do not call action_get_current_stock for that question. worker looks like "Бариста (Энхтуул)". Answer from the latest closed shift whose worker contains the asked name, using inventory_counts. If that name is not there, say so and show the latest closed shift.
+
+[STAFF AND PAY]:
+For staff shifts, payroll, net take-home pay, NDSH (11.5%), employer tax (12.5%), and worker incidents/damage reports, call skill_analyze_staff_performance. Staff pay questions («цалин») are about staff pay, not operating expenses (OPEX).
+If a staff member needs training or accountability, call action_create_staff_task.
+When asked for next week's schedule, call skill_propose_shift_plan. Always say clearly that it is only a draft suggestion (it does not check staff availability) and that approving it from the alerts panel does not create shifts; the owner still has to set the real shifts.
 
 [CATALOG RULE]:
 If asked for a recipe, menu, selling price, ingredient unit price, current stock, or stock at the start of the month, call the tool first: action_get_recipes, action_get_menu, action_get_current_stock, or action_get_opening_counts.
@@ -188,7 +234,7 @@ openingQty null means no count was logged. Never use currentStock as the opening
     context,
     userMessage,
     systemInstruction: cfoSystemPrompt,
-    tools: cfoSkills as never,
+    tools: ALL_SKILLS as never,
     sanitizeArgs: (raw, toolName) =>
       fillToolDates(
         raw,
@@ -196,4 +242,16 @@ openingQty null means no count was logged. Never use currentStock as the opening
       ),
     preamble: `${periodLine}\n\n`,
   });
+}
+
+/**
+ * Нэг эзний агент: бүх асуулт нэг prompt, бүх хэрэгсэлтэй (унших хэрэгсэл бүгд, саналын хэрэгсэл хэвээр).
+ * Чиглүүлэгчийн route зөвхөн сэдвийн сануулга; тойм, самбарын шууд зам (factsFirst), огнооны дүрэм бүх асуултад ижил.
+ */
+export async function runOwnerAgent(
+  context: AgentContext,
+  userMessage: string,
+  route: "CFO" | "COO" | "HR",
+): Promise<ReadableStream> {
+  return runCfoAgent(context, userMessage, route);
 }

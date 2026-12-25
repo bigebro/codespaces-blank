@@ -1,4 +1,4 @@
-import { ubDayStartIso, ubDayEndIso } from "@/lib/ubDate";
+import { ubDayStartIso, ubDayEndIso, ubMonthStartIso } from "@/lib/ubDate";
 import { AgentContext } from "@/types/agent.types";
 import { getProfitabilityPackage, getCashflowPackage } from "@/core/packages/pkg_finance";
 import { getPricingStrategyPackage, getProcurementForecastPackage } from "@/core/packages/pkg_inventory";
@@ -12,7 +12,11 @@ import {
   getOpeningCounts,
   getPurchases,
 } from "@/core/packages/pkg_operations";
-import { searchBusinessMemory } from "@/ai/memory/memory.service";
+import { createEmbedding } from "@/ai/memory/memory.service";
+import { isLessonFresh } from "@/ai/memory/ledger.memory";
+import { TaskType } from "@/lib/ai/genai";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { AI_LOOKUP_FAILED } from "@/lib/aiReadAll";
 import { createAlert } from "@/lib/alerts";
 import { parseToolArgs } from "@/types/tool.schemas";
 import { getSalesLookup } from "@/lib/aiSalesLookup";
@@ -35,6 +39,39 @@ function dayEnd(value: unknown) {
   return typeof value === "string" && DAY_ONLY.test(value) ? ubDayEndIso(value) : (value as string | undefined);
 }
 
+
+// Хэрэгсэл бүрийн үр дүнд хамрах огноог (Улаанбаатарын өдрөөр) нэмнэ. Өгөгдөлгүй бол тэр огноог нэрлэсэн мессеж өгнө.
+function spanOf(startIso: string, endIso: string) {
+  const startDay = ubDay(startIso);
+  const endDay = ubDay(endIso);
+  return { startDay, endDay, coveredPeriod: startDay === endDay ? startDay : `${startDay} – ${endDay}` };
+}
+function monthRange(safe: Record<string, any>) {
+  const now = new Date();
+  return spanOf(dayStart(safe.startDate) || ubMonthStartIso(now), dayEnd(safe.endDate) || now.toISOString());
+}
+function rollingRange(days: number) {
+  const now = Date.now();
+  return spanOf(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
+}
+function withDates<T>(data: T, span: { startDay: string | null; endDay: string | null; coveredPeriod: string }, empty: boolean, emptyText: string) {
+  const body: Record<string, unknown> = Array.isArray(data) ? { items: data } : { ...(data as Record<string, unknown>) };
+  const base = typeof body.message === "string" ? body.message + " " : "";
+  return {
+    ...body,
+    ...span,
+    message: base + (empty ? `${span.coveredPeriod}: ${emptyText}` : `${span.coveredPeriod}-ны мэдээлэл.`),
+  };
+}
+const SNAPSHOT = () => {
+  const today = ubDay(new Date());
+  return { startDay: today, endDay: today, coveredPeriod: `одоогийн байдал (${today})` };
+};
+const ALL_TIME = () => {
+  const today = ubDay(new Date());
+  return { startDay: null, endDay: today, coveredPeriod: `бүх бүртгэл (${today}-ны байдлаар)` };
+};
+
 export async function executeAiTool(
   context: AgentContext,
   toolName: string,
@@ -50,17 +87,19 @@ export async function executeAiTool(
     switch (toolName) {
       case "skill_analyze_profitability": {
         const data = await getProfitabilityPackage(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate));
-        return { success: true, data };
+        const empty = !(data.menu_performance || []).length;
+        return { success: true, data: withDates(data, monthRange(safe), empty, "борлуулалт бүртгэгдээгүй.") };
       }
 
       case "skill_evaluate_pricing_strategy": {
         const data = await getPricingStrategyPackage(context.clientId);
-        return { success: true, data };
+        return { success: true, data: withDates(data, ALL_TIME(), !(data.menuPerformance || []).length, "цэс бүртгэгдээгүй.") };
       }
 
       case "skill_reconcile_cashflow": {
         const data = await getCashflowPackage(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate));
-        return { success: true, data };
+        const empty = !(Number(data.totalRevenue) || 0) && !(Number(data.purchasesCashPaid) || 0) && !(Number(data.purchasesBankPaid) || 0);
+        return { success: true, data: withDates(data, monthRange(safe), empty, "борлуулалт, худалдан авалт бүртгэгдээгүй.") };
       }
 
       case "action_propose_price_change": {
@@ -92,17 +131,18 @@ export async function executeAiTool(
 
       case "skill_detect_fraud_and_leakage": {
         const data = await getFraudAndLeakagePackage(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate));
-        return { success: true, data };
+        const empty = !(data.logged_spoilage_items || []).length && !(data.waste_act_items || []).length && !(Number(data.totalLoggedWaste) || 0);
+        return { success: true, data: withDates(data, monthRange(safe), empty, "бүртгэгдсэн хаягдал, зөрүү алга.") };
       }
 
       case "skill_forecast_procurement": {
         const data = await getProcurementForecastPackage(context.clientId);
-        return { success: true, data };
+        return { success: true, data: withDates(data, rollingRange(30), !(data.inventoryList || []).length, "орц бүртгэгдээгүй.") };
       }
 
       case "skill_review_shift_handovers": {
         const lookup = await getShiftLookup(context.clientId, safe, { today: ubDay(new Date()) });
-        if (!lookup.ok) return { success: false, error: lookup.error };
+        if (!lookup.ok) return { success: false, error: `${AI_LOOKUP_FAILED} (${lookup.error})` };
         // Огноогүй үед хаалтын тооллогын хуучин жагсаалтыг хамт өгнө (ээлж хүлээлцэлт шалгах асуулт).
         if (lookup.mode === "current") {
           const recentHandovers = await getShiftHandoversPackage(context.clientId, safe.limit || 5);
@@ -114,7 +154,7 @@ export async function executeAiTool(
       case "action_get_sales": {
         const today = ubDay(new Date());
         const data = await getSalesLookup(context.clientId, safe, { startDay: today, endDay: today });
-        if (!data.ok) return { success: false, error: data.error };
+        if (!data.ok) return { success: false, error: `${AI_LOOKUP_FAILED} (${data.error})` };
         return { success: true, data };
       }
 
@@ -146,12 +186,23 @@ export async function executeAiTool(
 
       case "skill_analyze_staff_performance": {
         const data = await getStaffPerformancePackage(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate));
-        return { success: true, data };
+        return { success: true, data: withDates(data, monthRange(safe), !(data.payroll || []).length, "ээлж, цалингийн мэдээлэл бүртгэгдээгүй.") };
       }
 
       case "skill_search_business_memory": {
-        const data = await searchBusinessMemory(context.clientId, safe.query, safe.matchCount || 5);
-        return { success: true, data };
+        // memory.service нь алдааг хоосон жагсаалт болгодог тул энд шууд уншиж алдааг шалгана.
+        const embedding = await createEmbedding(safe.query, TaskType.RETRIEVAL_QUERY);
+        const { data: rows, error } = await supabaseAdmin.rpc("match_ai_memory", {
+          p_client_id: context.clientId,
+          p_query_embedding: embedding,
+          p_match_count: safe.matchCount || 5,
+          p_match_threshold: 0.3,
+        });
+        if (error) throw new Error(`${AI_LOOKUP_FAILED} (${error.message})`);
+        const data = ((rows || []) as any[]).filter(
+          (row: any) => row.memory_type !== "experience" || isLessonFresh(row.created_at),
+        );
+        return { success: true, data: data as any };
       }
 
       case "action_save_business_rule": {
@@ -207,32 +258,40 @@ export async function executeAiTool(
 
       case "action_get_current_stock": {
         const data = await getIngredientStock(context.clientId);
-        return { success: true, data };
+        return { success: true, data: withDates(data, SNAPSHOT(), !data.length, "орц бүртгэгдээгүй.") };
       }
 
       case "action_get_recipes": {
         const data = await getRecipes(context.clientId);
-        return { success: true, data };
+        return { success: true, data: withDates(data, SNAPSHOT(), !data.length, "жор бүртгэгдээгүй.") };
       }
 
       case "action_get_menu": {
-        return { success: true, data: await getMenu(context.clientId) };
+        const data = await getMenu(context.clientId);
+        return { success: true, data: withDates(data, SNAPSHOT(), !data.length, "цэс бүртгэгдээгүй.") };
       }
 
       case "action_get_purchases": {
-        return { success: true, data: await getPurchases(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate)) };
+        const data = await getPurchases(context.clientId, dayStart(safe.startDate), dayEnd(safe.endDate));
+        const span = safe.startDate || safe.endDate ? monthRange(safe) : ALL_TIME();
+        return { success: true, data: withDates(data, span, !data.lines.length, "худалдан авалт бүртгэгдээгүй.") };
       }
 
       case "action_get_opening_counts": {
-        return { success: true, data: await getOpeningCounts(context.clientId, safe.asOfDate) };
+        const data = await getOpeningCounts(context.clientId, safe.asOfDate);
+        const day = typeof safe.asOfDate === "string" && DAY_ONLY.test(safe.asOfDate) ? safe.asOfDate : ubMonthStartIso(new Date()).slice(0, 10);
+        const span = { startDay: day, endDay: day, coveredPeriod: `${day}-ны эхэнд` };
+        return { success: true, data: withDates(data, span, !data.length, "орц бүртгэгдээгүй.") };
       }
 
       case "skill_forecast_demand": {
-        return { success: true, data: await forecastDemand(context.clientId) };
+        const data = await forecastDemand(context.clientId);
+        return { success: true, data: withDates(data, rollingRange(56), !(data.byProduct || []).length, "борлуулалт бүртгэгдээгүй тул таамаг гаргах боломжгүй.") };
       }
 
       case "skill_menu_matrix": {
-        return { success: true, data: await menuMatrix(context.clientId) };
+        const data = await menuMatrix(context.clientId);
+        return { success: true, data: withDates(data, rollingRange(30), !(data.matrix || []).length, "цэс бүртгэгдээгүй.") };
       }
 
       case "skill_propose_shift_plan": {
@@ -251,7 +310,7 @@ export async function executeAiTool(
             alertId: alertRow?.id || null,
             actionType: "SHIFT_PLAN",
             status: "pending_human_approval",
-            payload: plan,
+            payload: withDates(plan, rollingRange(28), !(Number(plan.weekRevenue) || 0), "борлуулалт бүртгэгдээгүй."),
           },
         };
       }
@@ -277,7 +336,7 @@ export async function executeAiTool(
             alertId: alertRow?.id || null,
             actionType: "PURCHASE_ORDER",
             status: "pending_human_approval",
-            payload: proposal,
+            payload: withDates(proposal, rollingRange(30), !proposal.lines.length, "захиалах саналтай орц алга."),
           },
         };
       }
@@ -287,6 +346,7 @@ export async function executeAiTool(
     }
   } catch (err: any) {
     console.error(`[EXECUTION SWITCHBOARD ERROR] Tool '${toolName}':`, err);
-    return { success: false, error: err.message || "Internal execution error" };
+    const msg = String(err?.message || "Internal execution error");
+    return { success: false, error: msg.includes(AI_LOOKUP_FAILED) ? msg : `${AI_LOOKUP_FAILED} (${msg})` };
   }
 }
