@@ -1,6 +1,8 @@
+import { missingHoursNote, ownerCanFillEnd } from "./lateShiftClose";
 import { supabaseAdmin } from './supabaseAdmin';
 import { baselineWindow, insideBaseline, isBaselineCount } from "./countBaseline";
 import { calculateMatchScore, transliterate } from './autoReconcile';
+import { findRecipeNameMatch } from './drinkSize';
 import { recipeUsageEvents } from './betweenCounts';
 import { analyticsPeriod, rangeCostMultiplier, ubDay } from './ubDate';
 import { buildDataTrust } from './honestDashboard';
@@ -698,10 +700,7 @@ for (const key in master) {
     else bankRevenue += revenue;
 
     // Жороо олох
-    let matchedRecipeKey = Object.keys(allRecipesMap).find(rName => 
-      rName.toLowerCase() === cleanPos || 
-      calculateMatchScore(rawPosName, rName) >= 0.80
-    );
+    const matchedRecipeKey = findRecipeNameMatch(rawPosName, Object.keys(allRecipesMap), calculateMatchScore);
 
     const finalKey = matchedRecipeKey ? matchedRecipeKey.toLowerCase() : cleanPos;
     productSales[finalKey] = (productSales[finalKey] || 0) + qty;
@@ -765,15 +764,13 @@ for (const key in master) {
     
     let qtySold = productSales[cleanP] || 0;
     if (qtySold === 0) {
-      const matchKey = Object.keys(productSales).find(k => calculateMatchScore(pName, k) >= 0.80);
+      const matchKey = findRecipeNameMatch(pName, Object.keys(productSales), calculateMatchScore);
       if (matchKey) qtySold = productSales[matchKey];
     }
 
     let recipeItems = rawRecipes.filter((r: any) => cleanString(r.product_name).toLowerCase() === cleanP);
     if (recipeItems.length === 0) {
-      const rMatch = Array.from(new Set(rawRecipes.map((r: any) => r.product_name))).find(rName => 
-        calculateMatchScore(pName, rName) >= 0.80
-      );
+      const rMatch = findRecipeNameMatch(pName, new Set<string>(rawRecipes.map((r: any) => r.product_name)), calculateMatchScore);
       if (rMatch) {
         recipeItems = rawRecipes.filter((r: any) => cleanString(r.product_name).toLowerCase() === cleanString(rMatch).toLowerCase());
       }
@@ -792,9 +789,10 @@ for (const key in master) {
       };
     });
 
-    const matchedProduct = rawProducts?.find(
-      (p: any) => cleanString(p.name).toLowerCase() === cleanP || calculateMatchScore(p.name, pName) >= 0.80
-    );
+    const matchedProductName = findRecipeNameMatch(pName, (rawProducts || []).map((p: any) => String(p.name ?? "")), calculateMatchScore);
+    const matchedProduct = matchedProductName === undefined
+      ? undefined
+      : rawProducts?.find((p: any) => String(p.name ?? "") === matchedProductName);
     const sellPrice = matchedProduct ? parseFloat(matchedProduct.selling_price) : 8000;
     const category = matchedProduct ? matchedProduct.category : 'General';
 
@@ -1285,9 +1283,19 @@ for (const key in master) {
   const cashEndBalance = cashInitial + cashRevenue - totalPurchasesCashPaid - cashOutOpexCash - Math.round(totalOwnerDraws * 0.3);
   const bankEndBalance = bankInitial + bankRevenue - totalPurchasesBankPaid - cashOutOpexBank - Math.round(totalOwnerDraws * 0.7) - fixedAssetsPurchasedThisMonthBank;
 
-  const staffHoursMap: Record<string, { role: string; totalMinutes: number; shiftCount: number }> = {};
+  const staffHoursMap: Record<string, { role: string; totalMinutes: number; shiftCount: number; missingEndCount?: number }> = {};
 
   (rawShifts || []).forEach((shift: any) => {
+    // Хожуу хаагдсан, дуусах цаг нь тодорхойгүй ээлж: хүнийг жагсаалтад үлдээж, 0 минут нэмнэ.
+    if (shift.start_time && !shift.end_time && shift.is_active === false) {
+      const workerKey = shift.character_role || "Ажилтан";
+      if (!staffHoursMap[workerKey]) staffHoursMap[workerKey] = { role: workerKey, totalMinutes: 0, shiftCount: 0 };
+      staffHoursMap[workerKey].shiftCount += 1;
+      // Цагийн хөлстэй хүний л цаг дутуу: эзэн дараа нь оруулна.
+      if (ownerCanFillEnd(shift, rawProfiles || [])) {
+        staffHoursMap[workerKey].missingEndCount = (staffHoursMap[workerKey].missingEndCount || 0) + 1;
+      }
+    }
     if (shift.start_time && shift.end_time) {
       const workerKey = shift.character_role || "Ажилтан";
       const durationMs = new Date(shift.end_time).getTime() - new Date(shift.start_time).getTime();
@@ -1333,7 +1341,9 @@ for (const key in master) {
       employer_ndsh: employerNdsh,
       hhoat_deduction: hhoatDeduction,
       advance_paid: 0,
-      net_take_home: netTakeHome
+      net_take_home: netTakeHome,
+      missing_end_count: data.missingEndCount || 0,
+      hours_note: isFixed ? null : missingHoursNote(data.missingEndCount || 0)
     };
   });
 
@@ -1370,7 +1380,7 @@ for (const key in master) {
   const formattedShifts = (rawShifts || []).map((s: any) => ({
     worker: s.character_role || "Ерөнхий ажилтан",
     start_time: s.start_time ? new Date(s.start_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : "-",
-    end_time: s.end_time ? new Date(s.end_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : "Хаагдаагүй (Идэвхтэй)",
+    end_time: s.end_time ? new Date(s.end_time).toLocaleString('mn-MN', { timeZone: 'Asia/Ulaanbaatar' }) : s.is_active === false ? "—" : "Хаагдаагүй (Идэвхтэй)",
     is_active: s.is_active,
     tasks_done: s.daily_tasks_checklist || [],
     pos_z_image_url: s.pos_z_image_url || null,
@@ -1425,9 +1435,7 @@ for (const key in master) {
   for (const sale of rawSales || []) {
     if (!((parseInt(sale.quantity_sold) || 0) > 0)) continue;
     const cleanPos = cleanString(sale.product_name).toLowerCase();
-    const hasRecipe = Object.keys(allRecipesMap).some(
-      (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(sale.product_name, rName) >= 0.80
-    );
+    const hasRecipe = findRecipeNameMatch(sale.product_name, Object.keys(allRecipesMap), calculateMatchScore) !== undefined;
     if (hasRecipe || !cleanPos) continue;
     if (!unmatchedByKey.has(cleanPos)) unmatchedByKey.set(cleanPos, cleanString(sale.product_name));
     unmatchedRevenueByKey.set(cleanPos, (unmatchedRevenueByKey.get(cleanPos) || 0) + (parseFloat(sale.total_revenue) || 0));
@@ -1443,12 +1451,7 @@ for (const key in master) {
   const unmatchedSalesRevenue = Math.round(
     (rawSales || [])
       .filter((s: any) => (parseInt(s.quantity_sold) || 0) > 0)
-      .filter((s: any) => {
-        const cleanPos = cleanString(s.product_name).toLowerCase();
-        return !Object.keys(allRecipesMap).some(
-          (rName) => rName.toLowerCase() === cleanPos || calculateMatchScore(s.product_name, rName) >= 0.80
-        );
-      })
+      .filter((s: any) => findRecipeNameMatch(s.product_name, Object.keys(allRecipesMap), calculateMatchScore) === undefined)
       .reduce((sum: number, s: any) => sum + (parseFloat(s.total_revenue) || 0), 0),
   );
   const missingRecipeRevenuePct = totalRevenue > 0 ? (unmatchedSalesRevenue / totalRevenue) * 100 : null;
@@ -1470,7 +1473,7 @@ for (const key in master) {
       let shiftLabel = log.date ? `Тоолсон цаг ${stamp(log.date)}` : "Ээлж алга";
       if (shift?.start_time) {
         const start = stamp(shift.start_time);
-        shiftLabel = shift.end_time ? `${start} – ${stamp(shift.end_time)}` : start;
+        shiftLabel = shift.end_time ? `${start} – ${stamp(shift.end_time)}` : shift.is_active === false ? `${start} – —` : start;
       }
       return {
         id: log.id,
@@ -1596,6 +1599,7 @@ for (const key in master) {
       net_total_balance: cashEndBalance + bankEndBalance
     },
     payroll_summary: payrollSummary,
+    payroll_hours_note: missingHoursNote(payrollSummary.reduce((n, p) => n + (p.missing_end_count || 0), 0)),
     fixed_assets: processedFixedAssets,
     waste_act_items: wasteAuditItems,
     top_wasters: fullInventory.filter(i => i.is_waste).sort((a,b) => b.impact - a.impact).slice(0, 3),
