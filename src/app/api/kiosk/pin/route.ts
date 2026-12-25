@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { rateLimit } from "@/lib/rateLimit";
 import { hashPin, isHashedPin, pinMatches } from "@/lib/pinHash";
 import { signWorkerToken } from "@/lib/kioskAuth";
+import { isOwnerRole, markSharedDevice } from "@/lib/ownerKiosk";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
 
        const [{ data: device }, { data: worker }] = await Promise.all([
       supabaseAdmin.from("kiosk_devices").select("id, client_id").eq("device_token", deviceToken).eq("is_active", true).maybeSingle(),
-      supabaseAdmin.from("profiles").select("id, client_id, pin_code").eq("id", workerId).maybeSingle(),
+      supabaseAdmin.from("profiles").select("id, client_id, pin_code, role").eq("id", workerId).maybeSingle(),
     ]);
     if (!device || !worker || device.client_id !== worker.client_id) {
       return NextResponse.json({ valid: false, message: "Төхөөрөмж таарахгүй байна." }, { status: 403 });
@@ -46,7 +47,10 @@ export async function POST(request: Request) {
       await supabaseAdmin.from("profiles").update({ pin_code: hashPin(pin) }).eq("id", worker.id);
     }
     const workerToken = signWorkerToken({ did: device.id, cid: device.client_id, wid: worker.id });
-    return NextResponse.json({ valid: true, workerToken });
+    const res = NextResponse.json({ valid: true, workerToken, sharedDevice: !isOwnerRole(worker.role) });
+    // Эзэн биш ажилтны PIN: энэ хөтчийг хуваалцсан гэж тэмдэглэж, эзний горимыг хааж, самбарыг түгжинэ.
+    if (!isOwnerRole(worker.role)) markSharedDevice(res);
+    return res;
   } catch {
     return NextResponse.json({ valid: false, message: "PIN шалгахад алдаа гарлаа." }, { status: 500 });
   }
