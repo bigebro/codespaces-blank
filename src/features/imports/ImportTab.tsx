@@ -1839,7 +1839,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         <p className="text-zinc-400 leading-relaxed">
           <span className="font-mono text-zinc-300 font-medium">{startDate} ~ {endDate}</span>
           <span> хооронд нийт </span>
-          <button type="button" onClick={() => toggleDetail("sales")} className="font-medium text-zinc-100 underline decoration-zinc-600 underline-offset-2 hover:decoration-zinc-300">{existingSales.length.toLocaleString()} ширхэг</button>
+          <button type="button" onClick={() => toggleDetail("sales")} className="font-medium text-zinc-100 underline decoration-zinc-600 underline-offset-2 hover:decoration-zinc-300">{existingSales.length.toLocaleString()} мөр</button>
           <span> борлуулалт </span>
           <span className="font-mono font-medium text-zinc-100">
             ({Math.round(existingSalesRevenue).toLocaleString()} ₮)
@@ -1952,7 +1952,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         <p className="text-zinc-400 leading-relaxed">
           <span className="font-mono text-zinc-300 font-medium">{startDate} ~ {endDate}</span>
           <span> хооронд нийт </span>
-          <button type="button" onClick={() => toggleDetail("purchases")} className="font-medium text-zinc-100 underline decoration-zinc-600 underline-offset-2 hover:decoration-zinc-300">{existingPurchases.length.toLocaleString()} ширхэг</button>
+          <button type="button" onClick={() => toggleDetail("purchases")} className="font-medium text-zinc-100 underline decoration-zinc-600 underline-offset-2 hover:decoration-zinc-300">{existingPurchases.length.toLocaleString()} мөр</button>
           <span> татан авалт </span>
           <span className="font-mono font-medium text-zinc-100">
             ({Math.round(existingPurchasesCost).toLocaleString()} ₮)
