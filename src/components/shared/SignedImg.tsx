@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { parseStoredObject } from "@/lib/storagePath";
+import { parseStoredObject, type StorageBucket } from "@/lib/storagePath";
 
-export async function signStored(stored: string, deviceToken?: string | null) {
-  const parsed = parseStoredObject(stored);
+export async function signStored(stored: string, deviceToken?: string | null, bucket?: StorageBucket) {
+  const parsed = parseStoredObject(stored, bucket);
   if (!parsed) return "";
   if ("external" in parsed) return stored;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -16,7 +16,7 @@ export async function signStored(stored: string, deviceToken?: string | null) {
   const res = await fetch("/api/storage/sign", {
     method: "POST",
     headers,
-    body: JSON.stringify({ stored, deviceToken: deviceToken || undefined }),
+    body: JSON.stringify({ stored, deviceToken: deviceToken || undefined, bucket }),
   });
   const json = await res.json().catch(() => ({}));
   return (json.url as string) || "";

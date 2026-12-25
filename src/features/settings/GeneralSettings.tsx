@@ -18,6 +18,7 @@ import {
   Clock,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { signStored } from "@/components/shared/SignedImg";
 import { ubDay } from "@/lib/ubDate";
 import Phase4Settings from "./Phase4Settings";
 import { ContactLinks } from "@/components/shared/ContactLinks";
@@ -241,10 +242,7 @@ export default function GeneralSettings({
       setInitialBank(settData.initial_bank?.toString() || "0");
       setTaxMode(settData.tax_mode || "auto");
       if (settData.logo_url && !String(settData.logo_url).startsWith("http")) {
-        const { data: signed } = await supabase.storage
-          .from("brand_assets")
-          .createSignedUrl(settData.logo_url, 60 * 60);
-        setKioskLogoUrl(signed?.signedUrl || null);
+        setKioskLogoUrl((await signStored(settData.logo_url, null, "brand_assets")) || null);
       } else {
         setKioskLogoUrl(settData.logo_url || null);
       }
@@ -463,23 +461,22 @@ export default function GeneralSettings({
                   onChange={async (e) => {
                     if (!e.target.files?.[0]) return;
                     const file = e.target.files[0];
-                    const fileExt = file.name.split(".").pop();
-                    const fileName = `${activeClient}/logos/${Date.now()}.${fileExt}`;
-
-                    const { error: upErr } = await supabase.storage
-                      .from("brand_assets")
-                      .upload(fileName, file, { upsert: true });
-
-                    if (upErr) {
-                      alert("Зураг оруулахад алдаа: " + upErr.message);
+                    const { data: sess } = await supabase.auth.getSession();
+                    const logoForm = new FormData();
+                    logoForm.append("file", file);
+                    const upRes = await fetch("/api/settings/logo", {
+                      method: "POST",
+                      headers: sess.session?.access_token ? { Authorization: `Bearer ${sess.session.access_token}` } : {},
+                      body: logoForm,
+                    });
+                    const upJson = await upRes.json().catch(() => ({}));
+                    if (!upRes.ok || !upJson.path) {
+                      alert("Зураг оруулахад алдаа: " + (upJson.error || "Дахин оролдоно уу."));
                       return;
                     }
+                    const fileName = String(upJson.path);
 
-                    const { data: signed } = await supabase.storage
-                      .from("brand_assets")
-                      .createSignedUrl(fileName, 60 * 60 * 24 * 7);
-
-                    const newLogoUrl = signed?.signedUrl || "";
+                    const newLogoUrl = await signStored(fileName, null, "brand_assets");
                     const { error: dbErr } = await supabase
                       .from("client_settings")
                       .update({

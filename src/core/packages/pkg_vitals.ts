@@ -1,5 +1,6 @@
 // src/core/packages/pkg_vitals.ts
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { formatUbDateTime } from "@/lib/formatUbTime";
 
 export interface BusinessVitals {
   monthToDateRevenue: number;
@@ -68,7 +69,7 @@ export async function getVitals(clientId: string): Promise<BusinessVitals> {
       ? {
           isOpen: true,
           workerRole: activeShift.character_role,
-          startTime: activeShift.start_time,
+          startTime: formatUbDateTime(activeShift.start_time),
         }
       : { isOpen: false },
   };
