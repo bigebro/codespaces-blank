@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "./supabaseAdmin";
 import { computeBetweenCounts, firstToLastCounts, lastTwoCounts, recipeUsageEvents, type BetweenCount } from "./betweenCounts";
-import { BASELINE_COUNT, baselineWindow, insideBaseline } from "./countBaseline";
+import { BASELINE_COUNT, baselineIgnoredReason, baselineWindow, insideBaseline } from "./countBaseline";
 import { ubDay, ubDayEndIso, ubDayStartIso } from "./ubDate";
 
 const LOOKBACK_DAYS = 180;
@@ -68,12 +68,10 @@ export async function loadBetweenCounts(clientId: string, now = new Date(), rang
     ),
   ]);
 
-  const counts: BetweenCount[] = insideBaseline(
-    countRows
+  const loadedCounts = countRows
       .filter((row) => row.ingredient_id && row.date)
-      .map((row) => ({ ingredient_id: row.ingredient_id, qty: Number(row.quantity) || 0, date: row.date, created_at: row.created_at })),
-    baseWin,
-  );
+      .map((row) => ({ ingredient_id: row.ingredient_id, qty: Number(row.quantity) || 0, date: row.date, created_at: row.created_at }));
+  const counts: BetweenCount[] = insideBaseline(loadedCounts, baseWin);
 
   const byIngredient = new Map<string, BetweenCount[]>();
   for (const row of counts) {
@@ -136,5 +134,13 @@ export async function loadBetweenCounts(clientId: string, now = new Date(), rang
     wasteLogs: logs.filter((row) => row.type !== "purchase" && row.date),
     span: range?.span === "first_to_last" ? "first_to_last" : null,
   });
+  // Тооллого нь огт байхгүй мэт харагдах мөр: өмнөх тооллого нь зөвхөн эхлэлийн тооллогоор хасагдсан бол шалтгааныг хэлнэ.
+  if (baseWin.cut) {
+    const cutMs = new Date(baseWin.cut).getTime();
+    const droppedBefore = new Set(loadedCounts.filter((row) => new Date(row.date).getTime() < cutMs).map((row) => row.ingredient_id));
+    for (const row of result.rows) {
+      if (row.countsAvailable === 0 && droppedBefore.has(row.ingredientId)) row.reasons = [baselineIgnoredReason(baseWin.cut)];
+    }
+  }
   return { ...result, generatedAt: nowIso, range: { from: fromDay, to: toDay }, baselineAt: baseWin.cut };
 }

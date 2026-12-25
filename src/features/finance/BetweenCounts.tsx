@@ -258,7 +258,7 @@ export default function BetweenCounts({
                   <p key={row.ingredientId} className="text-xs text-zinc-400">
                     <span className="text-zinc-200 font-bold">{row.name}</span>
                     {" · "}
-                    {row.toDate ? `Сүүлд тоолсон ${monthDay(row.toDate)}` : "Тооллого алга"}
+                    {row.toDate ? `Сүүлд тоолсон ${monthDay(row.toDate)}` : row.reasons[0]?.includes("шинээр эхэлсэн") ? row.reasons[0] : "Тооллого алга"}
                     {" · Зарцуулалт: —"}
                   </p>
                 ))}

@@ -35,3 +35,25 @@ export function insideBaseline<T extends { date: string }>(rows: T[], window: { 
     return Number.isFinite(at) && at >= from && at < to;
   });
 }
+/**
+ * «Эхлэлийн тооллого гэж тэмдэглэх» хайрцгийн шийдвэр.
+ * hasSavedCount: true / false, ачаалагдаагүй эсвэл уншиж чадаагүй бол null (аюулгүй талдаа: асууна).
+ * guide: «Тайлангаа гүйцээх»-ээс ирсэн бол тэмдэглэхгүй.
+ */
+export function baselineTickDecision(input: { checked: boolean; hasSavedCount: boolean | null; guide: boolean }): { mark: boolean; ask: boolean } {
+  if (!input.checked || input.guide) return { mark: false, ask: false };
+  if (input.hasSavedCount === false) return { mark: true, ask: false };
+  return { mark: false, ask: true };
+}
+
+/** Хадгалах үед тэмдэглэх эсэх: урсгалаас ирсэн эсвэл баталгаажуулалт хүлээгдэж байвал тэмдэглэхгүй. */
+export function baselineMarkToSave(mark: boolean, ask: boolean, guide: boolean) {
+  return Boolean(mark) && !ask && !guide;
+}
+
+/** Өмнөх тооллогыг зөвхөн эхлэлийн тооллого хассан бол харуулах шалтгаан. */
+export function baselineIgnoredReason(cut: string) {
+  return ubDay(cut).slice(5) + "-нд шинээр эхэлсэн тул өмнөх тооллоготой харьцуулаагүй";
+}
+
+export const BASELINE_IGNORED_RE = /\d{2}-\d{2}-нд шинээр эхэлсэн тул өмнөх тооллоготой харьцуулаагүй/;
