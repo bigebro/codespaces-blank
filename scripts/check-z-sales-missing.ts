@@ -109,3 +109,14 @@ out = missingZSales([morning], [{ date: "2026-12-23T04:00:00.000Z" }], { m: { st
 assert.equal(out.length, 0);
 
 console.log("check-z-sales-missing: ok");
+
+// Closed after the Z photo upload failed: listed with the closer; hidden once sales exist. Old shifts without a photo stay hidden.
+{
+  const noPhoto = shift("np", "2026-12-24", { pos_z_image_url: null, closing_checklist: [{ marker: "z_photo_missing", counted_at: "2026-12-24T12:00:00Z", by: "Бат" }] });
+  const got = missingZSales([noPhoto], [], {}, now);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].state, "no_photo");
+  assert.equal(got[0].closedBy, "Бат");
+  assert.equal(missingZSales([noPhoto], [{ date: "2026-12-24T04:00:00.000Z" }], {}, now).length, 0);
+  assert.equal(missingZSales([shift("old", "2026-12-24", { pos_z_image_url: null, closing_checklist: [] })], [], {}, now).length, 0);
+}

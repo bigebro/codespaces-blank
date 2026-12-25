@@ -6,6 +6,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { runToolAgent } from "@/ai/runtime/agentLoop";
 import { isCashflowQuestion, isOverviewQuestion, overviewDateLine, resolveOverviewPeriod } from "@/ai/agents/overview";
 import { isPeriodOnlyMessage } from "@/lib/overviewPeriod";
+import { fillToolDates } from "@/lib/aiToolDates";
+import { isShiftLookupQuestion } from "@/lib/aiQuestionKind";
 import { MN_BUSINESS_SPELLING_NOTE } from "@/ai/runtime/mnSpelling";
 import { getCachedAnalytics } from "@/lib/analyticsCache";
 import {
@@ -53,7 +55,13 @@ export async function runCfoAgent(context: AgentContext, userMessage: string): P
   const namedUp = pre.named;
   // Зөвхөн хугацаа залруулсан мессеж («үгүй, 11 сар»): тойм биш, өмнөх сэдвийг түүхээс үргэлжлүүлнэ.
   const periodOnly = isPeriodOnlyMessage(userMessage);
+  // Нэг өдрийн борлуулалт, ээлжийн асуулт: хэрэгсэлтэй хариулна (самбарын хураангуй хэрэгслээ унтраадаг).
+  const lowerQuestion = String(userMessage || "").toLowerCase();
+  const dayLookup =
+    isShiftLookupQuestion(userMessage) ||
+    (/борлуулалт|borluulalt|\bsales\b/.test(lowerQuestion) && overviewPeriod.source === "named" && overviewPeriod.startDay === overviewPeriod.endDay);
   const factsFirst =
+    !dayLookup &&
     !periodOnly &&
     !isCashflowQuestion(userMessage) &&
     (isOverviewQuestion(userMessage) || isGradeStatusQuestion(userMessage) || looksLikeItemFacts || Boolean(namedUp));
@@ -105,11 +113,11 @@ Rules:
 ${MN_BUSINESS_SPELLING_NOTE}
 [TEMPORAL CONTEXT]: TODAY: ${currentIsoDate}. PERIOD: ${overviewPeriod.label} (${overviewPeriod.startDay} – ${overviewPeriod.endDay}, Asia/Ulaanbaatar).
 `.trim(),
-      sanitizeArgs: (raw) => ({
-        ...raw,
-        startDate: ubDayStartIso(overviewPeriod.startDay),
-        endDate: ubDayEndIso(overviewPeriod.endDay),
-      }),
+      sanitizeArgs: (raw, toolName) =>
+        fillToolDates(
+          raw,
+          toolName === "skill_review_shift_handovers" && overviewPeriod.source !== "named" ? null : overviewPeriod,
+        ),
     });
   }
 
@@ -156,8 +164,9 @@ ${MN_BUSINESS_SPELLING_NOTE}
 - Unexplained gap: if no item has both a start count and an end count for the period, say the unexplained gap cannot be calculated and recommend a full count at the start and end of the period. Do not list per-item unexplained gaps in that case.
 - Net profit: state it only if a tool result gives it and the period's cost data (COGS) is real. Otherwise write «Цэвэр ашиг: —». Never estimate profit.
 - If the gap is 0 or there is no data, do not end with a check instruction such as «зөрүүг баримт болон гүйлгээтэй тулгаж нягтлаарай».
+- Sales and shift answers: always name the dates they cover (from the tool result), and if there is no data, name exactly which dates have none. If the tool says the lookup failed, say it failed; never say there is no data. For sales on a day or product call action_get_sales. For who is on shift now, the last shift, or shifts on a date call skill_review_shift_handovers; an open shift that started on an earlier day is still open.
 - OVERVIEW PERIOD: ${overviewPeriod.label} (${overviewPeriod.startDay} – ${overviewPeriod.endDay}, Asia/Ulaanbaatar)
-- Every tool runs for OVERVIEW PERIOD only. Any title, heading or month you write must name OVERVIEW PERIOD (e.g. «2026 оны 11-р сарын мөнгөн гүйлгээний тайлан» for 2026-11-01 – 2026-11-30), never TODAY's month.
+- Tools run for OVERVIEW PERIOD unless you pass other dates, for example to compare two periods. Any title, heading or month you write must name OVERVIEW PERIOD (e.g. «2026 оны 11-р сарын мөнгөн гүйлгээний тайлан» for 2026-11-01 – 2026-11-30), never TODAY's month.
 - If OVERVIEW PERIOD is not today, do not write a «Өнөөдөр (YYYY-MM-DD)» heading. The system already prepends the period.
 ${weeklyBriefPromptText}
 ${businessRulesText}
@@ -180,11 +189,11 @@ openingQty null means no count was logged. Never use currentStock as the opening
     userMessage,
     systemInstruction: cfoSystemPrompt,
     tools: cfoSkills as never,
-    sanitizeArgs: (raw) => ({
-      ...raw,
-      startDate: ubDayStartIso(overviewPeriod.startDay),
-      endDate: ubDayEndIso(overviewPeriod.endDay),
-    }),
+    sanitizeArgs: (raw, toolName) =>
+      fillToolDates(
+        raw,
+        toolName === "skill_review_shift_handovers" && overviewPeriod.source !== "named" ? null : overviewPeriod,
+      ),
     preamble: `${periodLine}\n\n`,
   });
 }
