@@ -1,8 +1,12 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { ubDay } from "@/lib/ubDate";
 import { Z_MSG, isExactNameReviewLine, normalizeAliasKey, pickRevenue, zLineUnitPrice, type ZSaveLine, type ZUncertainLine } from "@/lib/zReport";
-import { confirmPicks, dayHasSales, readSidecar, writeSidecar } from "@/lib/zReportServer";
+import { confirmPicks, dayHasSales, readSidecar, writeSidecar, Z_BUCKET } from "@/lib/zReportServer";
+import { readInBackground } from "@/app/api/kiosk/z-report/route";
+import { zReaderGate } from "@/lib/subscription";
+import { addDaysStr, ubDayStartIso } from "@/lib/ubDate";
+import { canRereadZ, missingZSales, Z_MISSING_WINDOW_DAYS, Z_READER_SINCE_DAY } from "@/lib/zSalesMissing";
 import { sanitizeName } from "@/lib/autoReconcile";
 import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
@@ -206,6 +210,59 @@ async function editAlias(clientId: string, shift: { start_time: string; pos_z_im
   return NextResponse.json({ ok: true, status: "updated", product: { name: product.name, price: Number(product.selling_price) || 0 } });
 }
 
+// Нэг хүсэлт хамгийн ихдээ 1000 мөр буцаадаг тул хуудаслан бүгдийг уншина. Дутуу уншвал борлуулалттай өдөр «ороогүй» гэж харагдана.
+async function saleDatesSince(clientId: string, fromIso: string) {
+  const rows: { date: string }[] = [];
+  for (let start = 0; ; start += 1000) {
+    const { data, error } = await supabaseAdmin.from("sales_logs").select("date").eq("client_id", clientId).gte("date", fromIso)
+      .order("date", { ascending: true }).order("id", { ascending: true }).range(start, start + 999);
+    if (error) throw new Error("sales dates query failed: " + error.message);
+    rows.push(...((data || []) as { date: string }[]));
+    if (!data || data.length < 1000) return rows;
+  }
+}
+
+// Эзний самбар: Z зурагтай хаагдсан ээлжүүдээс тухайн өдрийн борлуулалт нь ороогүйг олно (зөвхөн уншина).
+async function missingList(clientId: string) {
+  const today = ubDay(new Date());
+  const windowFrom = addDaysStr(today, -Z_MISSING_WINDOW_DAYS);
+  const from = windowFrom > Z_READER_SINCE_DAY ? windowFrom : Z_READER_SINCE_DAY;
+  const [{ data: shiftRows }, saleRows] = await Promise.all([
+    supabaseAdmin.from("shifts").select("id, start_time, end_time, is_active, pos_z_image_url").eq("client_id", clientId).eq("is_active", false)
+      .gte("start_time", ubDayStartIso(from)).not("pos_z_image_url", "is", null).order("start_time", { ascending: false }).limit(200),
+    saleDatesSince(clientId, ubDayStartIso(addDaysStr(from, -1))),
+  ]);
+  const shifts = (shiftRows || []) as { id: string; start_time: string; pos_z_image_url: string | null; is_active: boolean }[];
+  const salesRowsTyped = (saleRows || []) as { date: string }[];
+  const sidecars: Record<string, Record<string, any> | null> = {};
+  await Promise.all(shifts.map(async (s) => {
+    sidecars[s.id] = await readSidecar(s.pos_z_image_url, clientId);
+  }));
+  return missingZSales(shifts, salesRowsTyped, sidecars);
+}
+
+// Эзэн хадгалсан Z зургийг дахин уншуулна. Тухайн өдөр борлуулалт байвал уншихгүй (давхардахгүй).
+async function reread(clientId: string, shift: { id: string; start_time: string; pos_z_image_url: string | null }) {
+  const shiftImage = shift.pos_z_image_url || null;
+  if (!shiftImage || !shiftImage.startsWith(clientId + "/")) return NextResponse.json({ ok: false, message: "Z зураг олдсонгүй." }, { status: 404 });
+  const gate = await zReaderGate(clientId);
+  if (!gate.ok) return NextResponse.json({ ok: false, message: gate.message || "Энэ багцад Z тайлан автоматаар уншигдахгүй. Борлуулалтыг гараар оруулна уу." }, { status: 400 });
+  const day = ubDay(shift.start_time);
+  const side = await readSidecar(shiftImage, clientId);
+  const allowed = canRereadZ(side, (await dayHasSales(clientId, day)).length > 0);
+  if (!allowed.ok) return NextResponse.json({ ok: false, message: allowed.message }, { status: 409 });
+  const imagePath = typeof side?.image_path === "string" && side.image_path.startsWith(clientId + "/") ? side.image_path : shiftImage;
+  const { data: file } = await supabaseAdmin.storage.from(Z_BUCKET).download(imagePath);
+  if (!file) return NextResponse.json({ ok: false, message: "Z зургийг авч чадсангүй. Борлуулалтыг гараар оруулна уу." }, { status: 404 });
+  const imageBase64 = Buffer.from(await file.arrayBuffer()).toString("base64");
+  const mimeType = file.type || "image/jpeg";
+  await writeSidecar(shiftImage, clientId, { status: "pending", image_path: imagePath, business_date: day });
+  after(() => readInBackground({ clientId, day, shiftImage, usedImage: imagePath, imageBase64, mimeType, workerName: "Эзэн (дахин уншсан)", shiftId: String(shift.id) }));
+  return NextResponse.json({ ok: true, status: "pending" });
+}
+
+// Дахин унших after() ажил энэ хугацааны дотор дуусах ёстой (Vercel).
+export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
 async function ownerClient(request: Request) {
@@ -229,6 +286,7 @@ export async function POST(request: Request) {
     if (!actor) return NextResponse.json({ ok: false, message: "Энэ үйлдлийг зөвхөн эзэн хийнэ." }, { status: 403 });
     const body = await request.json().catch(() => ({}));
     const clientId = actor.client_id as string;
+    if (String(body.action || "") === "missing") return NextResponse.json({ ok: true, items: await missingList(clientId) });
     const { data: shift } = await supabaseAdmin
       .from("shifts")
       .select("id, start_time, pos_z_image_url")
@@ -236,6 +294,7 @@ export async function POST(request: Request) {
       .eq("client_id", clientId)
       .maybeSingle();
     if (!shift) return NextResponse.json({ ok: false, message: "Ээлж олдсонгүй." }, { status: 404 });
+    if (String(body.action || "") === "reread") return await reread(clientId, shift as any);
     const shiftImage = (shift.pos_z_image_url as string | null) || null;
     const sidecar = await readSidecar(shiftImage, clientId);
     const action = String(body.action || "");
