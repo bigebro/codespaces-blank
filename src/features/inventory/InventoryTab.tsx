@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { Database, Save, AlertTriangle, Edit2 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "@/lib/countDraft";
-import { BASELINE_COUNT, BASELINE_LABEL } from "@/lib/countBaseline";
+import { BASELINE_COUNT, BASELINE_LABEL, baselineMarkToSave, baselineTickDecision } from "@/lib/countBaseline";
+import { markCatchupCountLeft, useCatchupCountGuide } from "@/features/finance/catchupReturn";
 import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchema";
 import { resolveCountValue, sizesFromIngredient } from "@/lib/bottleCount";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
@@ -30,6 +31,8 @@ interface InventoryTabProps {
     React.SetStateAction<{ original: string; text: string } | null>
   >;
   onAddIngredients?: () => void;
+  /** Тооллогын таб одоо нээлттэй эсэх. */
+  active?: boolean;
 }
 
 export default function InventoryTab({
@@ -44,6 +47,7 @@ export default function InventoryTab({
   editingTranslation,
   setEditingTranslation,
   onAddIngredients,
+  active = true,
 }: InventoryTabProps) {
   // Дотоод төлөвүүд:
   const [invSearch, setInvSearch] = useState("");
@@ -51,10 +55,14 @@ export default function InventoryTab({
   const [invFilter, setInvFilter] = useState<"all" | "low" | "critical">("all");
   const [bulkStock, setBulkStock] = useState<Record<string, string>>({});
   const [isSavingBulk, setIsSavingBulk] = useState(false);
-  const [hasSavedCount, setHasSavedCount] = useState(false);
+  // null: ачаалагдаагүй эсвэл уншиж чадаагүй.
+  const [hasSavedCount, setHasSavedCount] = useState<boolean | null>(null);
   const [draftNote, setDraftNote] = useState(false);
   const [showFinish, setShowFinish] = useState(false);
   const [markBaseline, setMarkBaseline] = useState(false);
+  const [baselineAsk, setBaselineAsk] = useState(false);
+  // «Тайлангаа гүйцээх»-ээс ирсэн («Тайлан руу буцах» мөр харагдаж байгаа) бол эхлэлийн тэмдэглэгээ харуулахгүй.
+  const fromGuide = useCatchupCountGuide();
   const [bottleSizes, setBottleSizes] = useState<Record<string, any[]>>({});
   const [lastPurchaseQty, setLastPurchaseQty] = useState<Record<string, number>>({});
   const draftReadyRef = useRef("");
@@ -68,7 +76,22 @@ export default function InventoryTab({
     setBulkStock(draft || {});
     setDraftNote(Boolean(draft));
     setShowFinish(false);
+    setMarkBaseline(false);
+    setBaselineAsk(false);
   }, [draftKey]);
+
+  useEffect(() => {
+    if (!fromGuide) return;
+    setMarkBaseline(false);
+    setBaselineAsk(false);
+  }, [fromGuide]);
+
+  // Тооллогын табаас гарвал урсгалаас ирсэн удаа дуусна.
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    if (wasActiveRef.current && !active) markCatchupCountLeft();
+    wasActiveRef.current = active;
+  }, [active]);
 
   // Бараа бүрийн тоог оруулах бүрд ноорогт хадгална
   useEffect(() => {
@@ -82,6 +105,8 @@ export default function InventoryTab({
     setBulkStock({});
     setDraftNote(false);
     setShowFinish(false);
+    setMarkBaseline(false);
+    setBaselineAsk(false);
   };
 
   useEffect(() => {
@@ -93,12 +118,16 @@ export default function InventoryTab({
         .select("id", { count: "exact", head: true })
         .eq("client_id", activeClient)
         .eq("type", "count");
-      if (!cancelled && !error) setHasSavedCount((count || 0) > 0);
+      if (!cancelled) setHasSavedCount(error ? null : (count || 0) > 0);
     })();
     return () => {
       cancelled = true;
     };
   }, [activeClient, ingredients]);
+
+  useEffect(() => {
+    setHasSavedCount(null);
+  }, [activeClient]);
 
   useEffect(() => {
     if (!activeClient) return;
@@ -225,6 +254,7 @@ export default function InventoryTab({
     try {
       const logsToInsert: any[] = [];
       const currentDate = new Date().toISOString();
+      const saveBaseline = baselineMarkToSave(markBaseline, baselineAsk, fromGuide);
 
       Object.keys(resolvedCounts).forEach((id) => {
         const resolved = resolvedCounts[id];
@@ -235,8 +265,8 @@ export default function InventoryTab({
             type: "count",
             count_method: resolved.method,
             count_detail: resolved.detail ?? {},
-            notes: `${markBaseline ? `${BASELINE_LABEL} (Менежер Grid)` : "Гараар Тоолсон Үлдэгдэл (Менежер Grid)"}${resolved.method === "bottle" ? `: ${resolved.quantity} мл` : ""}`,
-            ...(markBaseline ? { incident_type: BASELINE_COUNT } : {}),
+            notes: `${saveBaseline ? `${BASELINE_LABEL} (Менежер Grid)` : "Гараар Тоолсон Үлдэгдэл (Менежер Grid)"}${resolved.method === "bottle" ? `: ${resolved.quantity} мл` : ""}`,
+            ...(saveBaseline ? { incident_type: BASELINE_COUNT } : {}),
             date: currentDate,
             worker_name: "Менежер",
           });
@@ -270,6 +300,7 @@ export default function InventoryTab({
       setDraftNote(false);
       setShowFinish(false);
       setMarkBaseline(false);
+      setBaselineAsk(false);
       setBulkStock({});
       await fetchDatabaseData(activeClient);
     } catch (e: any) {
@@ -328,22 +359,56 @@ export default function InventoryTab({
                   <p>{summary.uncounted.map((ing: any) => ing.name).join(", ")}</p>
                 </div>
               )}
-              <label className="flex items-start gap-2 text-sm text-zinc-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={markBaseline}
-                  onChange={(e) => setMarkBaseline(e.target.checked)}
-                  className="mt-1 h-4 w-4 accent-white"
-                />
-                <span>
-                  {BASELINE_LABEL} гэж тэмдэглэх
-                  <span className="block text-xs text-zinc-400">
-                    Шинээр эхлэх үед сонгоно. Энэ тооллогоос өмнөх тооллоготой зөрүү тооцохгүй.
+              {!fromGuide && (
+                <label className="flex items-start gap-2 text-sm text-zinc-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={markBaseline}
+                    onChange={(e) => {
+                      const next = baselineTickDecision({ checked: e.target.checked, hasSavedCount, guide: fromGuide });
+                      setMarkBaseline(next.mark);
+                      setBaselineAsk(next.ask);
+                    }}
+                    className="mt-1 h-4 w-4 accent-white"
+                  />
+                  <span>
+                    {BASELINE_LABEL} гэж тэмдэглэх
+                    <span className="block text-xs text-zinc-400">
+                      Шинээр эхлэх үед сонгоно. Энэ тооллогоос өмнөх тооллоготой зөрүү тооцохгүй.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+              )}
+              {!fromGuide && baselineAsk && (
+                <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-3 space-y-2">
+                  <p className="text-sm text-zinc-200">Өмнөх тооллоготой харьцуулахгүй. Шинээр эхлэх үү?</p>
+                  <div className="flex gap-2 justify-end">
+                    <button type="button" onClick={() => setBaselineAsk(false)} className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-bold">
+                      Үгүй
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMarkBaseline(true);
+                        setBaselineAsk(false);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-white text-zinc-950 text-sm font-black"
+                    >
+                      Тийм, шинээр эхлэх
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="flex gap-2 justify-end">
-                <button type="button" onClick={() => setShowFinish(false)} className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFinish(false);
+                    setMarkBaseline(false);
+                    setBaselineAsk(false);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-zinc-700 text-zinc-200 text-sm font-bold"
+                >
                   Тооллого руу буцах
                 </button>
                 <button

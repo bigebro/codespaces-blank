@@ -3292,6 +3292,7 @@ salesLogs
                   {/* 5. SPREADSHEET BULK STOCK TAKE TAB */}
                   <KeepAliveTab key={activeClient} active={activeTab === "inventory"}>
                     <InventoryTab
+                      active={activeTab === "inventory"}
                       onAddIngredients={() => {
                         setCatalogTab("ingredients");
                         setOpenAddNonce((n) => n + 1);
