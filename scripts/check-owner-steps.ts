@@ -174,20 +174,20 @@ for (const key of ["analyticsState", "shiftsState", "zState"] as const) {
   zt.zItems = [{ shiftId: "zold", day: "2026-12-23", image: "", state: "not_saved" }];
   assert.equal(ownerNextSteps(zt).blocking, true, "test café starts 2026-12-01");
 
-  // yesterday only open shift, today 2026-12-26
-  const y: any = live({ today: "2026-12-26", endDay: "2026-12-26" });
-  y.shifts = [{ start_time: "2026-12-25T01:00:00Z", is_active: true, end_time: null, character_role: "Батаа" }];
+  // yesterday only open shift, today 2026-12-27 (yesterday = start day 26)
+  const y: any = live({ today: "2026-12-27", endDay: "2026-12-27" });
+  y.shifts = [{ start_time: "2026-12-26T01:00:00Z", is_active: true, end_time: null, character_role: "Батаа" }];
   const ry = ownerNextSteps(y);
   assert.equal(ry.blocking, false);
   assert.equal(ry.profitText, "12,000 ₮");
   assert.equal(ry.yesterdayLine, true);
   assert.ok(ry.steps.some((s) => s.kind === "open_shift"));
 
-  // yesterday plus day before, today 2026-12-27
-  const b: any = live({ today: "2026-12-27", endDay: "2026-12-27" });
+  // yesterday plus day before, today 2026-12-28
+  const b: any = live({ today: "2026-12-28", endDay: "2026-12-28" });
   b.zItems = [
-    { shiftId: "a", day: "2026-12-25", image: "", state: "not_saved" },
-    { shiftId: "b", day: "2026-12-26", image: "", state: "not_saved" },
+    { shiftId: "a", day: "2026-12-26", image: "", state: "not_saved" },
+    { shiftId: "b", day: "2026-12-27", image: "", state: "not_saved" },
   ];
   const rb = ownerNextSteps(b);
   assert.equal(rb.blocking, true);

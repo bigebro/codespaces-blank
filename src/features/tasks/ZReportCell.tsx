@@ -141,6 +141,7 @@ export default function ZReportCell({
   stored,
   title,
   onOpen,
+  primaryReview,
 }: {
   shiftId: string;
   clientId?: string;
@@ -148,6 +149,8 @@ export default function ZReportCell({
   stored: string;
   title: string;
   onOpen: (modal: { url: string; title: string; subtitle?: string }) => void;
+  /** «Тайлангаа гүйцээх»: хянах мөр байвал нээх товчийг үндсэн том товч болгоно. */
+  primaryReview?: boolean;
 }) {
   const [data, setData] = useState<Sidecar | null>(null);
   const [open, setOpen] = useState(false);
@@ -348,7 +351,7 @@ export default function ZReportCell({
   };
 
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className={"flex flex-col gap-1 " + (primaryReview ? "items-stretch" : "items-end")}>
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -359,7 +362,15 @@ export default function ZReportCell({
           <SignedImg stored={image} alt="Z" className="h-full w-full object-cover" />
         </button>
         {data && (
-          <button type="button" onClick={() => setOpen((v) => !v)} className={"text-left text-xs underline underline-offset-2 cursor-pointer " + (uncertain.length ? "text-amber-300" : "text-zinc-300")}>
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className={
+              primaryReview && uncertain.length
+                ? "w-full bg-white text-zinc-950 font-bold text-sm px-4 py-3 rounded-xl cursor-pointer"
+                : "text-left text-xs underline underline-offset-2 cursor-pointer " + (uncertain.length ? "text-amber-300" : "text-zinc-300")
+            }
+          >
             {label}
             {uncertain.length ? " · " + uncertain.length + " мөр" : lines.length ? " · " + lines.length + " мөр, " + fmt(total) : ""}
           </button>

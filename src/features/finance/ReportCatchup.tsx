@@ -346,7 +346,11 @@ function SalesStep({
   const who = (s: CatchupShift) => String(s.character_role || "").trim() || "—";
   // Z мөрүүд хадгалагдаж дуусмагц дараагийн алхам руу өөрөө шилжинэ.
   useSyncExternalStore(subscribeZQueue, zQueueVersion, zQueueVersion);
-  const pending = step.zShifts.reduce((n, s) => n + zShiftQueue(s.id).pending, 0);
+  // Хадгалалт дуусаад Z төлөв серверээс дахин уншигдсаны дараа л (hidden цэвэрлэгдэхэд) шинэчилнэ.
+  const pending = step.zShifts.reduce((n, s) => {
+    const q = zShiftQueue(s.id);
+    return n + q.pending + (q.stale ? 0 : q.hidden.length);
+  }, 0);
   const wasPending = useRef(0);
   const reloadRef = useRef(onReload);
   reloadRef.current = onReload;
@@ -354,6 +358,8 @@ function SalesStep({
     if (wasPending.current > 0 && pending === 0) reloadRef.current();
     wasPending.current = pending;
   }, [pending]);
+  // Z зураг аль хэдийн орсон, хянах мөр хүлээж байгаа: мөр нээж батлах нь үндсэн үйлдэл.
+  const reviewReady = step.pendingReview && step.zShifts.length > 0;
   const title = !step.hasSales
     ? `${zDayLabel(step.day)}-ний борлуулалт оруулах`
     : step.pendingReview
@@ -380,6 +386,7 @@ function SalesStep({
             stored={String(s.pos_z_image_url)}
             title={"ПОС Z-Тайлан: " + who(s)}
             onOpen={(m) => onImage(m.url)}
+            primaryReview={reviewReady}
           />
         </div>
       ))}
@@ -387,7 +394,7 @@ function SalesStep({
         <p className="text-xs text-zinc-400">Z зураг уншигдахгүй байвал л борлуулалтыг файлаар оруулна.</p>
       )}
       <div className="flex flex-col sm:flex-row gap-2">
-        {!step.hasSales && (
+        {!step.hasSales && !reviewReady && (
           <button type="button" onClick={() => onGo("import", step.day)} className={step.zShifts.length ? SECOND : PRIMARY}>
             Борлуулалт оруулах
           </button>
@@ -397,13 +404,18 @@ function SalesStep({
             Борлуулалт байгаагүй
           </button>
         )}
-        {(step.openShifts.length > 0 || step.zShifts.length > 0) && (
+        {!reviewReady && (step.openShifts.length > 0 || step.zShifts.length > 0) && (
           <button type="button" onClick={onReload} className={SECOND}>
             Дахин шалгах
           </button>
         )}
         {later}
       </div>
+      {!step.hasSales && reviewReady && (
+        <button type="button" onClick={() => onGo("import", step.day)} className="text-left text-xs text-zinc-400 underline underline-offset-2">
+          Зураг уншигдахгүй бол: Борлуулалт оруулах
+        </button>
+      )}
     </div>
   );
 }
