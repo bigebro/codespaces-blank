@@ -390,7 +390,7 @@ function SalesStep({
           />
         </div>
       ))}
-      {!step.hasSales && step.zShifts.length > 0 && (
+    {!step.hasSales && !reviewReady && step.zShifts.length > 0 && (
         <p className="text-xs text-zinc-400">Z зураг уншигдахгүй байвал л борлуулалтыг файлаар оруулна.</p>
       )}
       <div className="flex flex-col sm:flex-row gap-2">
