@@ -115,6 +115,27 @@ interface ImportTabProps {
 
 const IMPORT_DETAIL_PAGE = 10;
 
+function salesImportDay(raw: string | undefined): string | null {
+  const value = String(raw ?? "").replace(/[\u00a0\uFEFF]/g, " ").replace(/["']/g, "").trim();
+  const iso = value.match(/^(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})(?:$|[T\s].*$)/);
+  const other = value.match(/^(\d{1,2})([.\/-])(\d{1,2})\2(\d{4}|\d{2})(?:$|[T\s].*$)/);
+  if (!iso && !other) return null;
+  let year: number, month: number, day: number;
+  if (iso) {
+    [year, month, day] = iso.slice(1, 4).map(Number);
+  } else {
+    const first = Number(other![1]);
+    const second = Number(other![3]);
+    year = Number(other![4]) + (other![4].length === 2 ? 2000 : 0);
+    const monthFirst = other![2] === "/" ? first <= 12 : first <= 12 && second > 12;
+    month = monthFirst ? first : second;
+    day = monthFirst ? second : first;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return [String(year).padStart(4, "0"), String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
+}
+
 function ImportDetailTable({ headers, rows }: { headers: string[]; rows: (string | number)[][] }) {
   const pager = usePagination(rows, IMPORT_DETAIL_PAGE);
   return (
@@ -166,8 +187,7 @@ export default function ImportTab({
   onFocusConsumed,
 }: ImportTabProps) {
   const [salesPasteText, setSalesPasteText] = useState("");
-  const [salesMissingDates, setSalesMissingDates] = useState(0);
-  const [salesDateConfirmed, setSalesDateConfirmed] = useState(false);
+  const [salesDatePrompt, setSalesDatePrompt] = useState<{ count: number; key: string; confirmed: boolean } | null>(null);
   const [salesFileNote, setSalesFileNote] = useState("");
   const [purchasePasteText, setPurchasePasteText] = useState("");
   const [inventoryPasteText, setInventoryPasteText] = useState("");
@@ -615,8 +635,9 @@ export default function ImportTab({
 
       const splitRow = (line: string) => {
         const trimmed = line.trim();
-        if (trimmed.includes("\t"))
-          return trimmed.split("\t").map((c) => c.trim());
+        // Keep empty cells at either end of tab-separated rows.
+        if (rows[0].includes("\t") || trimmed.includes("\t"))
+          return line.split("\t").map((c) => c.trim());
         if (/\s{2,}/.test(trimmed))
           return trimmed.split(/\s{2,}/).map((c) => c.trim());
         if (trimmed.includes(",") || trimmed.includes(";")) return splitCsvLine(trimmed);
@@ -664,7 +685,7 @@ export default function ImportTab({
       for (let i = 1; i < rows.length; i++) {
         const row = rows[i].trim();
         if (!row) continue;
-        const cols = splitRow(row);
+        const cols = splitRow(rows[i]);
         if (cols.length < 2) {
           alert(
             `Алдаа: Багануудын хооронд заавал TAB эсвэл 2-оос дээш зай (Space) авна уу!\nБуруу мөр: "${row}"`,
@@ -679,14 +700,11 @@ export default function ImportTab({
           parseFloat(
             (cols[revIdx >= 0 ? revIdx : 2] || "0").replace(/[^0-9.-]/g, ""),
           ) || 0;
-        const rawSalesDate = dateIdx >= 0 ? String(cols[dateIdx] || "").trim() : "";
-        if (!/\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}|\d{1,2}[.\-/]\d{1,2}[.\-/]\d{4}/.test(rawSalesDate)) missingDateCount++;
-        const dateVal = parseSafeDate(
-          dateIdx >= 0 ? cols[dateIdx] : undefined,
-          activeMonthFallback,
-        );
+        const salesDay = salesImportDay(dateIdx >= 0 ? cols[dateIdx] : undefined);
+        const dateVal = parseSafeDate(salesDay ?? undefined, activeMonthFallback);
 
         if (pName && qty > 0) {
+          if (!salesDay) missingDateCount++;
           salesToInsert.push({
             client_id: activeClient,
             product_name: pName,
@@ -699,6 +717,14 @@ export default function ImportTab({
 
       if (salesToInsert.length === 0) {
         alert("Оруулах борлуулалт олдсонгүй.");
+        setLoading(false);
+        return;
+      }
+
+      // Stop before any writes when a date needs confirmation.
+      const salesDateKey = JSON.stringify([activeClient, salesPasteText, activeMonthFallback]);
+      if (missingDateCount > 0 && (!salesDatePrompt?.confirmed || salesDatePrompt.key !== salesDateKey)) {
+        setSalesDatePrompt({ count: missingDateCount, key: salesDateKey, confirmed: false });
         setLoading(false);
         return;
       }
@@ -960,13 +986,12 @@ export default function ImportTab({
       // =========================================================================
       // ДАРАА НЬ БОРЛУУЛАЛТАА ХАДГАЛЖ, САНАХ ОЙД ХАДГАЛНА
       // =========================================================================
-      if (missingDateCount > 0 && !salesDateConfirmed) {
-        setSalesMissingDates(missingDateCount);
+      if (missingDateCount > 0 && (!salesDatePrompt?.confirmed || salesDatePrompt.key !== salesDateKey)) {
+        setSalesDatePrompt({ count: missingDateCount, key: salesDateKey, confirmed: false });
         setLoading(false);
         return;
       }
-      setSalesMissingDates(0);
-      setSalesDateConfirmed(false);
+      setSalesDatePrompt(null);
 
       await commitFinalSales(
         salesToInsert,
@@ -2015,12 +2040,34 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                   if (!file) return;
                   try {
                     const buf = await file.arrayBuffer();
-                    const wb = XLSX.read(buf, { type: "array", cellDates: true });
+                    let csvText: string | null = null;
+                    if (/\.csv$/i.test(file.name) || (!/\.xlsx?$/i.test(file.name) && file.type === "text/csv")) {
+                      try {
+                        csvText = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+                      } catch {
+                        // Fall back to the spreadsheet reader for other encodings.
+                      }
+                    }
+                    const wb = csvText !== null
+                      ? XLSX.read(csvText, { type: "string", raw: true })
+                      : XLSX.read(buf, { type: "array", cellNF: true, cellDates: false });
                     const sheet = wb.Sheets[wb.SheetNames[0]];
+                    const date1904 = Boolean(wb.Workbook?.WBProps?.date1904);
+                    for (const [address, value] of Object.entries(sheet)) {
+                      if (address.startsWith("!")) continue;
+                      const cell = value as XLSX.CellObject;
+                      if (cell.t !== "n" || typeof cell.v !== "number" || cell.z == null) continue;
+                      const format = typeof cell.z === "number" ? String(XLSX.SSF._table?.[cell.z] || "") : String(cell.z);
+                      if (!format || !XLSX.SSF.is_date(format)) continue;
+                      if (!/[yd]/i.test(format.replace(/"[^"]*"|\[[^\]]*\]/g, ""))) continue;
+                      const parsed = XLSX.SSF.parse_date_code(cell.v, { date1904 });
+                      if (!parsed) continue;
+                      const day = [String(parsed.y).padStart(4, "0"), String(parsed.m).padStart(2, "0"), String(parsed.d).padStart(2, "0")].join("-");
+                      sheet[address] = { t: "s", v: day, w: day };
+                    }
                     const tsv = XLSX.utils.sheet_to_csv(sheet, { FS: "\t", dateNF: "yyyy-mm-dd" });
                     setSalesPasteText(tsv);
-                    setSalesDateConfirmed(false);
-                    setSalesMissingDates(0);
+                    setSalesDatePrompt(null);
                     setSalesFileNote(`Файл уншлаа: ${file.name}. Доорх хүснэгтийг шалгаад оруулна уу.`);
                   } catch {
                     setSalesFileNote("Файлыг уншиж чадсангүй. Excel эсвэл CSV файл сонгоно уу.");
@@ -2029,14 +2076,14 @@ if (cols.length === 2 && costIdx > qtyIdx) {
               />
             </label>
             {salesFileNote && <p className="text-xs text-zinc-300">{salesFileNote}</p>}
-            {salesMissingDates > 0 && !salesDateConfirmed && (
+            {salesDatePrompt && !salesDatePrompt.confirmed && salesDatePrompt.key === JSON.stringify([activeClient, salesPasteText, importFallbackIso(startDate, endDate, ubDay(new Date()))]) && (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
                 <p className="text-sm text-amber-100">
-                  {salesMissingDates} мөрөнд огноо алга. Эдгээр мөр {ubDay(importFallbackIso(startDate, endDate, ubDay(new Date())))} өдрөөр хадгалагдана.
+                  Аль өдрийн борлуулалт вэ? {salesDatePrompt.count} мөрөнд огноо алга эсвэл огноо буруу байна. Эдгээр мөр {ubDay(importFallbackIso(startDate, endDate, ubDay(new Date())))} өдрөөр хадгалагдана.
                 </p>
                 <button
                   type="button"
-                  onClick={() => setSalesDateConfirmed(true)}
+                  onClick={() => setSalesDatePrompt({ ...salesDatePrompt, confirmed: true })}
                   className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-zinc-950"
                 >
                   Энэ огноогоор оруулахыг зөвшөөрөх
@@ -2047,7 +2094,11 @@ if (cols.length === 2 && costIdx > qtyIdx) {
             <textarea
               rows={8}
               value={salesPasteText}
-              onChange={(e) => setSalesPasteText(e.target.value)}
+              onChange={(e) => {
+                setSalesPasteText(e.target.value);
+                setSalesDatePrompt(null);
+                setSalesFileNote("");
+              }}
               placeholder="Жишээ:&#10;Кафе латте&#9;34&#10;Тирамису&#9;62"
               className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-4 text-sm text-zinc-300 font-mono focus:border-zinc-700"
             />
@@ -2950,9 +3001,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                       өөрөө танина.
                     </p>
                     <p>
-                      • Хэрэв Огноо баганыг бичилгүй орхивол систем сонгогдсон
-                      сарын ({startDate.substring(0, 7)}) огноог өөрөө
-                      автоматаар өгнө.
+                      • Огноо байхгүй бол хадгалахаас өмнө аль өдрийн борлуулалт болохыг асууна.
                     </p>
                   </div>
 
