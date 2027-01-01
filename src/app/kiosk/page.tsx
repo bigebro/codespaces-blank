@@ -9,6 +9,7 @@ import CupCheck from "../../features/finance/CupCheck";
 import TeamGoalBar from "../../features/finance/TeamGoalBar";
 import { canPostponeCount } from "@/lib/lateShiftClose";
 import CycleCount, { type CycleResult } from "../../features/kiosk/CycleCount";
+import StartingCount from "../../features/kiosk/StartingCount";
 import CountEntryFields from "../../features/kiosk/CountEntryFields";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
@@ -1169,6 +1170,7 @@ function KioskPage() {
     | "shift_closing"
     | "opening_recount"
     | "pending_count"
+    | "starting_count"
   >("initializing");
   const [zRetake, setZRetake] = useState(false);
   // Z зураг хоёр удаа хадгалагдаагүй: тооллогоо алдахгүйгээр дэлгэц дээр үлдээж, дахин оролдох эсвэл зураггүй хаахыг асууна.
@@ -1190,6 +1192,26 @@ function KioskPage() {
   const [closeDrinksItems, setCloseDrinksItems] = useState<CycleItem[]>([]);
   const [closeDrinksDue, setCloseDrinksDue] = useState(false);
   const [closeDrinksOldestDays, setCloseDrinksOldestDays] = useState<number | null>(null);
+  const [closePlanLabel, setClosePlanLabel] = useState("");
+  const [skipScheduledCount, setSkipScheduledCount] = useState(false);
+  const [missedReminder, setMissedReminder] = useState<string | null>(null);
+  const [closePrecheck, setClosePrecheck] = useState<{ missingDays: string[]; lastPurchaseDay: string | null } | null>(null);
+  const [startingDue, setStartingDue] = useState(false);
+  const [startingItems, setStartingItems] = useState<CycleItem[]>([]);
+  // Алдсан тооллогын сануулга: цэс рүү орох бүрд шалгана.
+  useEffect(() => {
+    if (step !== "menu") return;
+    let cancelled = false;
+    kioskOps("cycle.plan", { activeShiftId: null })
+      .then((plan) => {
+        if (!cancelled) setMissedReminder(typeof plan.missedReminder === "string" ? plan.missedReminder : null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [step]);
+  const closedTokensRef = useRef<KioskTokens | null>(null);
   const [openingItems, setOpeningItems] = useState<CycleItem[]>([]);
   const [cycleResult, setCycleResult] = useState<CycleResult | null>(null);
   const [noteText, setNoteText] = useState<string | null>(null);
@@ -2541,6 +2563,8 @@ const initKioskContext = async () => {
     setCloseDrinksDue(plan.drinksDue === true);
     setCloseDrinksOldestDays(typeof plan.drinksOldestDays === "number" ? plan.drinksOldestDays : null);
     setCloseCountMode(items.length === 0 ? "drinks" : "daily");
+    setClosePlanLabel(typeof plan.planLabel === "string" ? plan.planLabel : "");
+    setMissedReminder(typeof plan.missedReminder === "string" ? plan.missedReminder : null);
     return true;
   };
 
@@ -2550,10 +2574,26 @@ const initKioskContext = async () => {
     setIsAiLoading(true);
     try {
       const plan = await kioskOps("cycle.plan", { activeShiftId: activeShift?.id || null });
+      setSkipScheduledCount(false);
+      setClosePrecheck(null);
+      if (plan.skipCount === true) {
+        // Хуваарийн дагуу өнөөдөр тооллого хийхгүй: тооллогогүй, хойшлуулсан гэж тэмдэглэхгүйгээр хаана.
+        setCloseItems([]);
+        setCloseAllItems([]);
+        setCloseDrinksItems([]);
+        setClosePlanLabel(typeof plan.planLabel === "string" ? plan.planLabel : "");
+        setSkipScheduledCount(true);
+        setCycleResult(null);
+        setActualCashDrawer("");
+        setPosZFile(null); setZUploadFailed(false);
+        setStep("close_shift");
+        return;
+      }
       if (!applyClosePlan(plan)) {
         setMsg("Тоолох бараа алга.");
         return;
       }
+      if (plan.precheck === true && plan.precheckInfo) setClosePrecheck(plan.precheckInfo);
       setCycleResult(null);
       setCountStreak(Number(plan.streak) || 0);
       setCounts({});
@@ -2787,6 +2827,13 @@ const initKioskContext = async () => {
           setZResultNote(Z_NOT_ADDED);
         })();
       }
+      closedTokensRef.current = snap.tokens || null;
+      setStartingDue(false);
+      if (snap.tokens) {
+        kioskOps("cycle.plan", { activeShiftId: null }, snap.tokens)
+          .then((plan) => setStartingDue(plan.startingDue === true))
+          .catch(() => undefined);
+      }
       setStep("shift_closed");
       setSelectedWorker(null);
       localStorage.removeItem("kiosk_worker_token");
@@ -2876,7 +2923,7 @@ const initKioskContext = async () => {
   }, [tenantClientId]);
 
   const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
-    if (!postponeClose && (!cycleResult || cycleResult.counts.length === 0)) {
+    if (!postponeClose && !skipScheduledCount && (!cycleResult || cycleResult.counts.length === 0)) {
       setMsg("Эхлээд тооллогоо дуусгана уу.");
       return;
     }
@@ -3262,6 +3309,28 @@ const initKioskContext = async () => {
             {zBgNote && <p className="text-sm text-emerald-300 max-w-xs">Z тайланг автоматаар уншиж байна.</p>}
             {zResultNote && <p className="text-sm text-zinc-200 max-w-xs">{zResultNote}</p>}
             <p className="text-sm text-zinc-400 max-w-xs">Дараагийн ээлжийг эхлүүлэхийн тулд доорх товчийг дарна уу</p>
+            {startingDue && closedTokensRef.current ? (
+              <div className="w-full max-w-xs bg-zinc-950 border border-zinc-700 rounded-2xl p-3 space-y-2">
+                <p className="text-sm font-black text-white">Эхний тооллого</p>
+                <p className="text-xs text-zinc-400">Бүх барааг нэг нэгээр тоолно. Хамгийн үнэтэй 10 барааг дахин тоолж шалгана. Зөвхөн эхний удаа.</p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const plan = await kioskOps("cycle.plan", { activeShiftId: null }, closedTokensRef.current || undefined);
+                      setStartingItems(Array.isArray(plan.allItems) ? plan.allItems : []);
+                      setStep("starting_count");
+                    } catch (err: any) {
+                      setMsgTone("error");
+                      setMsg(err?.message || "Тооллогын жагсаалт гарсангүй.");
+                    }
+                  }}
+                  className="w-full bg-white text-zinc-950 font-black py-3 rounded-xl text-sm cursor-pointer"
+                >
+                  Эхний тооллого эхлүүлэх
+                </button>
+              </div>
+            ) : null}
             <button
               type="button"
               onClick={() => setStep("select_worker")}
@@ -3280,6 +3349,17 @@ const initKioskContext = async () => {
               Өнөөдөр дахин нээхгүй
             </button>
           </div>
+        )}
+
+        {step === "starting_count" && closedTokensRef.current && (
+          <StartingCount
+            items={startingItems}
+            tokens={closedTokensRef.current}
+            onClose={() => {
+              setStartingDue(false);
+              setStep("shift_closed");
+            }}
+          />
         )}
 
         {/* 2. PIN PAD */}
@@ -3483,6 +3563,11 @@ const initKioskContext = async () => {
             {/* СҮҮЛИЙН ҮЙЛДЭЛ (ХЭЗЭЭ Ч АЛГА БОЛОХГҮЙ, ХҮССЭН ЦАГТАА БУЦААХ БОЛОМЖТОЙ) */}
 
 
+            {missedReminder ? (
+              <div className="shrink-0 mb-2 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                <p className="text-sm font-bold text-amber-200">{missedReminder}</p>
+              </div>
+            ) : null}
             {lateClose?.prompt && (() => {
               // Хуучин ээлж (2+ хоногийн өмнөх) эсвэл өнөөдрийн борлуулалт эхэлсэн: «Тоолохгүй хаах» үндсэн.
               const preferUncounted = Boolean(lateClose.preferUncounted) && isOwner;
@@ -5836,7 +5921,22 @@ queueKioskLogs({
         {/* 8. CLOSE SHIFT & POS Z-REPORT */}
         {step === "close_shift" && (
           <div className="w-full h-full bg-zinc-900 p-3 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
-            {!cycleResult && !postponeClose ? (
+            {closePrecheck && !cycleResult && !postponeClose ? (
+              <div className="flex-1 min-h-0 flex flex-col gap-3">
+                <h2 className="text-lg font-black text-white">Тоолохын өмнөх шалгалт</h2>
+                {closePrecheck.missingDays.length > 0 ? (
+                  <p className="text-sm text-zinc-200">
+                    Борлуулалт ороогүй өдрүүд: {closePrecheck.missingDays.map((d) => d.slice(5)).join(", ")}. Z тайлангаа нэмэх эсвэл «Борлуулалт байгаагүй» гэж тэмдэглэх хэрэгтэй.
+                  </p>
+                ) : (
+                  <p className="text-sm text-zinc-300">Борлуулалт ороогүй өдөр алга.</p>
+                )}
+                <p className="text-sm text-zinc-200">Оруулаагүй худалдан авалт бий юу? Сүүлийн орлого: {closePrecheck.lastPurchaseDay ? closePrecheck.lastPurchaseDay.slice(5) : "—"}</p>
+                <p className="text-xs text-zinc-400">Байвал эхлээд оруулаарай. Тооллогыг зогсоохгүй.</p>
+                <button type="button" onClick={() => setClosePrecheck(null)} className="h-14 rounded-2xl bg-white text-zinc-950 font-black">Тооллого руу</button>
+                <button type="button" onClick={() => { setClosePrecheck(null); setStep("menu"); }} className="text-sm text-zinc-300">Буцах</button>
+              </div>
+            ) : !cycleResult && !postponeClose && !skipScheduledCount ? (
               <>
                 {isOwner && (
                   <button type="button" onClick={() => setPostponeClose(true)} className="shrink-0 self-end mb-2 bg-zinc-800 border border-zinc-600 text-zinc-100 font-black px-3 py-2 rounded-lg text-xs cursor-pointer">
@@ -5846,6 +5946,7 @@ queueKioskLogs({
                 <CycleCount
                   {...countListProps}
                   title="Ээлж хаах тооллого"
+                  planLabel={closePlanLabel}
                   onCancel={() => setStep("menu")}
                   onDone={(result) => setCycleResult(result)}
                 />
@@ -5854,7 +5955,7 @@ queueKioskLogs({
               <>
                 <div className="shrink-0 mb-2">
                   <h2 className="text-lg font-black text-zinc-200">Z-тайлан ба касс</h2>
-                  <p className="text-xs text-zinc-400">{postponeClose ? "Тооллогыг дараа хийнэ. Зураг ба бэлэн мөнгийг оруулна уу." : "Тооллого дууссан. Зураг ба бэлэн мөнгийг оруулна уу."}</p>
+                  <p className="text-xs text-zinc-400">{postponeClose ? "Тооллогыг дараа хийнэ. Зураг ба бэлэн мөнгийг оруулна уу." : skipScheduledCount ? (closePlanLabel || "Өнөөдөр тооллого хийхгүй") + ". Зураг ба бэлэн мөнгийг оруулна уу." : "Тооллого дууссан. Зураг ба бэлэн мөнгийг оруулна уу."}</p>
                 </div>
                 <div className="space-y-2 py-1 flex-1 min-h-0 overflow-y-auto touch-pan-y pr-1">
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">

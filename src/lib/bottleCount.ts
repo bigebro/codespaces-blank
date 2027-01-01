@@ -1,4 +1,6 @@
 import { parseRoughDraft } from "@/lib/roughCount";
+import { computePackTotal, isGramUnit, parsePackDraft } from "@/lib/packCount";
+import type { GramPack } from "@/lib/countingSettings";
 export const DEFAULT_SYRUP_DENSITY = 1.3;
 export const WEIGHT_TOLERANCE_G = 5;
 export const FULL_WEIGHT_TOLERANCE = 0.05;
@@ -218,8 +220,18 @@ export function resolveCountValue(
     parLevel?: number | null;
     last_purchase_qty?: number | null;
     lastPurchaseQty?: number | null;
+    gramPack?: GramPack | null;
+    gram_pack?: GramPack | null;
+    unit?: string | null;
   },
 ): { ok: true; quantity: number; method: "bottle" | "exact" | "rough"; detail?: Record<string, unknown> } | { ok: false; error: string } {
+  const gramPack = item.gramPack ?? item.gram_pack ?? null;
+  if (gramPack && isGramUnit(item.unit) && parsePackDraft(raw)) {
+    const packed = computePackTotal(parsePackDraft(raw)!, gramPack, item.unit);
+    if (!packed.ok) return { ok: false, error: packed.error };
+    // count_method нь exact: баглааны задаргаа count_detail дотор.
+    return { ok: true, quantity: packed.quantity, method: "exact", detail: packed.detail };
+  }
   const sizes = sizesFromIngredient(item);
   if (showBottleCount(item, sizes)) {
     const computed = computeBottleTotal(mergeBottleDraft(raw, sizes), sizes, item.densityGPerMl ?? item.density_g_per_ml);

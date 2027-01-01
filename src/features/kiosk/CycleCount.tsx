@@ -7,6 +7,8 @@ import BottleCountFields from "@/features/kiosk/BottleCountFields";
 import RoughCountTaps from "@/features/kiosk/RoughCountTaps";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount } from "@/lib/bottleCount";
 import { showRoughCount } from "@/lib/roughCount";
+import PackCountFields from "@/features/kiosk/PackCountFields";
+import { isGramUnit } from "@/lib/packCount";
 import ErrorActions from "../../components/ErrorActions";
 import {
   displayUnit,
@@ -53,6 +55,7 @@ export default function CycleCount({
   drinksItems = [],
   drinksDue = false,
   drinksOldestDays = null,
+  planLabel = "",
 }: {
   items: CycleItem[];
   title: string;
@@ -67,6 +70,8 @@ export default function CycleCount({
   drinksItems?: CycleItem[];
   drinksDue?: boolean;
   drinksOldestDays?: number | null;
+  /** Эзний тооллогын сонголтоор гарсан нэр. */
+  planLabel?: string;
   openerName?: string;
   showNight?: boolean;
   allowCancel?: boolean;
@@ -185,6 +190,8 @@ export default function CycleCount({
       bottleCountEnabled: item.bottleCountEnabled,
       bottleSizes: item.bottleSizes,
       densityGPerMl: item.densityGPerMl,
+      gramPack: item.gramPack,
+      unit: item.unit,
     });
     if (!resolved.ok) {
       setError(resolved.error);
@@ -270,7 +277,7 @@ export default function CycleCount({
             >
               <span>
                 {mode === "daily"
-                  ? `Өнөөдрийн 20% (${dailyCount ?? 0} бараа)`
+                  ? planLabel && countMode === "daily" ? planLabel : `Өнөөдрийн 20% (${dailyCount ?? 0} бараа)`
                   : mode === "drinks"
                     ? `Ундаа (${drinksItems.length} бараа)`
                     : `Бүх бараа (${totalCount ?? 0} бараа)`}
@@ -314,7 +321,12 @@ export default function CycleCount({
       {phase === "count" && (
         <>
           <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y">
-            {showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
+            {item.gramPack && isGramUnit(item.unit) ? (
+              <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+                <p className="text-lg font-black text-white">{item.name}</p>
+                <PackCountFields pack={item.gramPack} unit={item.unit} value={value} onChange={setValue} />
+              </div>
+            ) : showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
                 <BottleCountFields

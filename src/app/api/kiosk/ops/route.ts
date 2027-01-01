@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskWorker } from "@/lib/kioskAuth";
 import { buildCyclePlan } from "@/lib/cyclePlan";
+import { countPrecheck, loadCountingSettings, saveCountingFeatures } from "@/lib/countingSettingsLoad";
+import { mergeCountingSettings } from "@/lib/countingSettings";
 import { loadKioskPhase4 } from "@/lib/phase4Load";
 import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/shiftCycle";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
@@ -762,9 +764,54 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "count.starting") {
+      const rows = Array.isArray(body.counts) ? body.counts : [];
+      const list = rows
+        .map((c: any) => ({ id: String(c?.ingredient_id || ""), qty: Number(c?.quantity) }))
+        .filter((c: { id: string; qty: number }) => c.id && Number.isFinite(c.qty) && c.qty >= 0);
+      if (!list.length) return fail("Тооллого алга.");
+      const ids = [...new Set(list.map((c: { id: string }) => c.id))];
+      if (ids.length !== list.length) return fail("Нэг бараа хоёр удаа орсон байна.");
+      const { data: own } = await supabaseAdmin.from("ingredients").select("id").eq("client_id", worker.clientId).in("id", ids);
+      if ((own || []).length !== ids.length) return fail("Бараа олдсонгүй.", 403);
+      const { data: open } = await supabaseAdmin.from("shifts").select("id").eq("client_id", worker.clientId).eq("is_active", true).limit(1);
+      if ((open || []).length > 0) return fail("Ээлж нээлттэй байна. Эхний тооллогыг ээлж хаасны дараа хийнэ.", 409);
+      const { count } = await supabaseAdmin.from("inventory_logs").select("id", { count: "exact", head: true }).eq("client_id", worker.clientId).eq("type", "count");
+      const baseline = (count || 0) === 0;
+      const logs = list.map((c: { id: string; qty: number }) => ({
+        client_id: worker.clientId,
+        ingredient_id: c.id,
+        quantity: c.qty,
+        type: "count",
+        notes: "Эхний тооллого",
+        worker_name: worker.workerName,
+        created_by: worker.workerId,
+        staff_id: worker.workerId,
+        date: nowIso,
+        ...(baseline ? { incident_type: "baseline_count" } : {}),
+      }));
+      const { error } = await supabaseAdmin.from("inventory_logs").insert(logs);
+      if (error) return fail(error.message, 500);
+      const loaded = await loadCountingSettings(worker.clientId);
+      if (loaded.ok) {
+        const next = { ...loaded.settings, startingDone: ubDay(nowIso) };
+        await saveCountingFeatures(worker.clientId, mergeCountingSettings(loaded.features, next));
+      }
+      clearAnalyticsCache(worker.clientId);
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "cycle.plan") {
       const plan = await buildCyclePlan(worker.clientId, body.activeShiftId || shiftId);
-      return NextResponse.json({ ok: true, ...plan });
+      let precheckInfo = null;
+      if (plan.precheck) {
+        try {
+          precheckInfo = await countPrecheck(worker.clientId);
+        } catch {
+          precheckInfo = null;
+        }
+      }
+      return NextResponse.json({ ok: true, ...plan, precheckInfo });
     }
 
     if (action === "phase4.home") {
