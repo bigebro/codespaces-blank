@@ -70,6 +70,17 @@ function getLocalDateStr(d: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+
+/** Нэг аяганд хэт их орц: нэгж андуурсан байж болзошгүй. Зөвхөн анхааруулна, хадгалахыг зогсоохгүй. */
+function recipeAmountWarning(amount: unknown, unit: unknown): string | null {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const u = String(unit || "гр").trim().toLowerCase();
+  const limit = u === "гр" || u === "г" || u === "g" ? 500 : u === "мл" || u === "ml" ? 1000 : u === "кг" || u === "kg" || u === "л" || u === "l" ? 2 : u === "ш" ? 20 : null;
+  if (limit == null || n <= limit) return null;
+  return `Нэг аяганд ${n} ${u} их байна. Нэгж, тоогоо шалгана уу.`;
+}
+
 export default function RecipeEditor({
   recipes,
   setRecipes,
@@ -982,6 +993,9 @@ export default function RecipeEditor({
                       <span className="text-xs text-zinc-400 font-normal">
                         {ing?.unit || "гр"}
                       </span>
+                      {recipeAmountWarning(item.amount, ing?.unit) && (
+                        <span className="text-[11px] text-amber-300">{recipeAmountWarning(item.amount, ing?.unit)}</span>
+                      )}
                     </div>
 
                     <button
@@ -1200,6 +1214,9 @@ export default function RecipeEditor({
                           <span className="text-xs text-zinc-400 font-semibold">
                             {ing?.unit || "гр"}
                           </span>
+                          {recipeAmountWarning(draftVal !== undefined ? draftVal : r.amount, ing?.unit) && (
+                            <span className="text-[11px] text-amber-300">{recipeAmountWarning(draftVal !== undefined ? draftVal : r.amount, ing?.unit)}</span>
+                          )}
                         </div>
 
                         {/* БУЦААЖ НЭМСЭН [✓ БАТЛАХ] & [✕ БОЛИУЛАХ] ТОВЧНУУД */}
@@ -1618,6 +1635,11 @@ export default function RecipeEditor({
                     placeholder="Тоо..."
                     className="w-20 bg-zinc-900 border border-zinc-800 rounded-lg p-2 text-center text-sm text-white font-mono outline-none"
                   />
+                   {(() => {
+                     const ing = ingredients.find((x: any) => x.id === item.ingredient_id);
+                     const warn = recipeAmountWarning(item.amount, ing?.unit);
+                     return warn ? <span className="text-[11px] text-amber-300">{warn}</span> : null;
+                   })()}
 
                   {recipeBuilder.items.length > 1 && (
                     <button

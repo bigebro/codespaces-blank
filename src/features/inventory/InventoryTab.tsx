@@ -67,6 +67,7 @@ export default function InventoryTab({
       cancelled = true;
     };
   }, [activeClient]);
+  const [orderCopyNote, setOrderCopyNote] = useState("");
   const [invSearch, setInvSearch] = useState("");
   const [invPageState, setInvPageState] = useState<{ page: number; key: string }>({ page: 1, key: "" });
   const [invFilter, setInvFilter] = useState<"all" | "low" | "critical">("all");
@@ -622,6 +623,36 @@ export default function InventoryTab({
         <p className="text-xs text-zinc-400 px-1 pb-2">
           Барааны нэрний өмнөх одыг дарвал «Гол бараа» болно. Гол бараа таблетын ээлж хаах тооллогод бүгд заавал орно.
         </p>
+        <div className="flex items-center gap-2 px-1 pb-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const lines = ingredients
+                .filter((ing: any) => ing.client_id === activeClient)
+                .map((ing: any) => {
+                  const suggested = Number(liveAnalytics?.all_inventory_data?.find((i: any) => i.id === ing.id || i.name === ing.name)?.suggested_order) || 0;
+                  return { name: ing.name, unit: ing.unit, suggested };
+                })
+                .filter((row: { suggested: number }) => row.suggested > 0)
+                .map((row: { name: string; unit: string; suggested: number }) => `${row.name}: ${row.suggested} ${row.unit}`);
+              if (!lines.length) {
+                setOrderCopyNote("Захиалах бараа алга.");
+                return;
+              }
+              const text = ["Захиалга", ...lines].join("\n");
+              try {
+                await navigator.clipboard.writeText(text);
+                setOrderCopyNote(`Хууллаа: ${lines.length} бараа. Нийлүүлэгч рүү буулгаж болно.`);
+              } catch {
+                setOrderCopyNote("Хуулж чадсангүй. Дахин оролдоно уу.");
+              }
+            }}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-100"
+          >
+            Захиалга хуулах
+          </button>
+          {orderCopyNote && <span className="text-xs text-zinc-400">{orderCopyNote}</span>}
+        </div>
         {!loading && ingredients.length === 0 ? (
           <div className="py-12 text-center">
             <p className="text-sm font-bold text-zinc-200">Тоолох түүхий эд алга.</p>

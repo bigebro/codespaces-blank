@@ -52,3 +52,24 @@ export function clientAddress(request: Request): string {
     "unknown"
   );
 }
+
+// AI/OCR дуудлагын хязгаар: зөвхөн серверийн санах ойд. Шинэ хүснэгт хэрэглэхгүй.
+const aiBuckets = new Map<string, number[]>();
+const AI_WINDOW_MS = 10 * 60 * 1000;
+
+export function aiRateLimit(key: string, max = 40): { limited: boolean } {
+  const now = Date.now();
+  const prev = (aiBuckets.get(key) || []).filter((t) => now - t < AI_WINDOW_MS);
+  if (prev.length >= max) {
+    aiBuckets.set(key, prev);
+    return { limited: true };
+  }
+  prev.push(now);
+  aiBuckets.set(key, prev);
+  if (aiBuckets.size > 5000) {
+    for (const [k, times] of aiBuckets) if (!times.some((t) => now - t < AI_WINDOW_MS)) aiBuckets.delete(k);
+  }
+  return { limited: false };
+}
+
+export const AI_LIMIT_MESSAGE = "Хэт олон хүсэлт илгээлээ. 10 минут хүлээгээд дахин оролдоно уу.";

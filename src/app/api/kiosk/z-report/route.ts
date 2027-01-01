@@ -1,3 +1,4 @@
+import { aiRateLimit, AI_LIMIT_MESSAGE } from "@/lib/rateLimit";
 import { NextResponse, after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskWorker } from "@/lib/kioskAuth";
@@ -160,6 +161,8 @@ export async function POST(request: Request) {
     if (!gate.ok) return reply({ ok: true, status: gate.status, message: gate.message });
 
     const action = String(body.action || "read");
+    // Төлөв шалгах давталт хязгаарт орохгүй: зөвхөн зураг унших хүсэлтийг тоолно.
+    if (action !== "status" && aiRateLimit(`z-report:${worker.clientId}`).limited) return reply({ ok: false, message: AI_LIMIT_MESSAGE }, 429);
     const imageBase64 = String(body.imageBase64 || "");
     const mimeType = zImageMime(body.mimeType);
 
