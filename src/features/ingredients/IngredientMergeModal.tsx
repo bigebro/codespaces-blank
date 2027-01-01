@@ -16,6 +16,8 @@ type MergePreview = {
   source: IngredientLite;
   target: IngredientLite;
   unitMismatch: boolean;
+  countOverlap?: number;
+  countUnitConflict?: boolean;
   counts: {
     recipes: number;
     recipeConflicts: number;
@@ -42,13 +44,17 @@ export default function IngredientMergeModal({
   ingredients,
   onClose,
   onMerged,
+  initialSourceId = "",
+  initialTargetId = "",
 }: {
   ingredients: IngredientLite[];
+  initialSourceId?: string;
+  initialTargetId?: string;
   onClose: () => void;
   onMerged: (removedId: string, summaryText: string) => void;
 }) {
-  const [sourceId, setSourceId] = useState("");
-  const [targetId, setTargetId] = useState("");
+  const [sourceId, setSourceId] = useState(initialSourceId);
+  const [targetId, setTargetId] = useState(initialTargetId);
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [merging, setMerging] = useState(false);
@@ -92,8 +98,16 @@ export default function IngredientMergeModal({
     return () => { cancelled = true; };
   }, [sourceId, targetId]);
 
+  function handleSwap() {
+    if (merging || !sourceId || !targetId || sourceId === targetId) return;
+    setPreview(null);
+    setLoadingPreview(true);
+    setSourceId(targetId);
+    setTargetId(sourceId);
+  }
+
   async function handleConfirmMerge() {
-    if (!preview || merging) return;
+    if (!preview || merging || preview.source.id !== sourceId || preview.target.id !== targetId) return;
     setMerging(true);
     setError("");
     try {
@@ -144,6 +158,17 @@ export default function IngredientMergeModal({
         </div>
       </div>
 
+      {sourceId && targetId && sourceId !== targetId && (
+        <button
+          type="button"
+          disabled={merging}
+          onClick={handleSwap}
+          className="min-h-[40px] rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-xs font-bold text-zinc-100 hover:text-white disabled:opacity-50"
+        >
+          Солих
+        </button>
+      )}
+
       {loadingPreview && <p className="text-xs text-zinc-400">Шилжих бүртгэлүүдийг шалгаж байна...</p>}
 
       {error && (
@@ -160,6 +185,18 @@ export default function IngredientMergeModal({
             <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
               Анхаар: хоёр барааны хэмжих нэгж өөр байна ({preview.source.unit || "—"} ба {preview.target.unit || "—"}). Тоо хэмжээ өөрчлөгдөхгүй шилжих тул нэгж нь ижил эсэхийг шалгана уу.
             </div>
+          )}
+
+          {(preview.countOverlap ?? 0) > 0 && (
+            preview.countUnitConflict ? (
+              <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                Анхаар: {preview.countOverlap} өдөр (ээлжид) хоёулаа тоологдсон боловч хэмжих нэгж өөр тул тэдгээр тооллогыг автоматаар нийлүүлэхгүй.
+              </p>
+            ) : (
+              <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+                {preview.countOverlap} өдөр хоёулаа тоологдсон, нийлүүлнэ. Нэг өдөр эсвэл ээлжийн тусдаа тоолсон хэмжээг нэмж үндсэн бараа дээр нэг тооллого болгоно.
+              </p>
+            )
           )}
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -194,11 +231,14 @@ export default function IngredientMergeModal({
           )}
 
           <p className="text-xs text-zinc-400">
-            Үндсэн барааны үлдэгдэл болон 1 нэгжийн үнэ хэвээр үлдэнэ (үндсэн бараа үнэгүй бол давхардсан барааны үнийг авна). «{preview.source.name}» бүрмөсөн устгагдана.
+            {(preview.countOverlap ?? 0) > 0 && !preview.countUnitConflict
+              ? "Үндсэн барааны үлдэгдэл сүүлийн тооллого болон түүнээс хойшхи хөдөлгөөнөөр тооцогдоно."
+              : "Үндсэн барааны үлдэгдэл тооллого, хөдөлгөөний бүртгэлээр шинэчлэгдэж болно."}{" "}
+            Үндсэн барааны 1 нэгжийн үнэ хэвээр үлдэнэ (үндсэн бараа үнэгүй бол давхардсан барааны үнийг авна). «{preview.source.name}» устгагдана.
           </p>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button type="button" disabled={merging} onClick={handleConfirmMerge} className="rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 px-4 py-2 text-xs font-black text-white transition">
+            <button type="button" disabled={merging || loadingPreview || preview.source.id !== sourceId || preview.target.id !== targetId} onClick={handleConfirmMerge} className="rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 px-4 py-2 text-xs font-black text-white transition">
               {merging ? "Нэгтгэж байна..." : "Нэгтгэж устгах"}
             </button>
             <button type="button" disabled={merging} onClick={onClose} className="rounded-xl border border-zinc-700 px-4 py-2 text-xs font-bold text-zinc-300 hover:text-white transition">

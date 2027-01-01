@@ -6,6 +6,7 @@ import { useIngredients } from "./useIngredients";
 import { Edit2, Trash2 } from "lucide-react";
 import BottleSetupForm from "./BottleSetupForm";
 import IngredientMergeModal from "./IngredientMergeModal";
+import IngredientDuplicateLists from "./IngredientDuplicateLists";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { Pagination, usePagination } from "@/components/shared/ListSearch";
 
@@ -55,6 +56,8 @@ export default function IngredientsPanel({
   const ingPager = usePagination(filteredIngredients, ING_PAGE, ingQ);
   const [showAddIngModal, setShowAddIngModal] = useState(false);
   const [showMergePanel, setShowMergePanel] = useState(false);
+  const [mergePair, setMergePair] = useState<{ sourceId: string; targetId: string } | null>(null);
+  const [duplicateRefresh, setDuplicateRefresh] = useState(0);
   const [mergeNotice, setMergeNotice] = useState("");
   const [packPrice, setPackPrice] = useState("");
   const [packSize, setPackSize] = useState("");
@@ -182,6 +185,7 @@ export default function IngredientsPanel({
               type="button"
               onClick={() => {
                 setMergeNotice("");
+                setMergePair(null);
                 setShowMergePanel((v) => !v);
               }}
               className={`${
@@ -225,14 +229,41 @@ export default function IngredientsPanel({
         </div>
       )}
 
+      {isOwner && (
+        <IngredientDuplicateLists
+          key={activeClient}
+          activeClient={activeClient}
+          ingredients={ingredients}
+          refresh={duplicateRefresh}
+          onMerge={(sourceId, targetId) => {
+            setMergeNotice("");
+            setMergePair({ sourceId, targetId });
+            setShowMergePanel(true);
+          }}
+          onUndone={async (message) => {
+            setShowMergePanel(false);
+            setMergePair(null);
+            setMergeNotice(message);
+            const { data } = await supabase.from("ingredients").select("*").eq("client_id", activeClient).order("name", { ascending: true });
+            if (data) setIngredients(data);
+            onMerged?.();
+          }}
+        />
+      )}
+
       {isOwner && showMergePanel && (
         <IngredientMergeModal
+          key={mergePair ? mergePair.sourceId + ":" + mergePair.targetId : "manual"}
           ingredients={ingredients}
-          onClose={() => setShowMergePanel(false)}
+          initialSourceId={mergePair?.sourceId}
+          initialTargetId={mergePair?.targetId}
+          onClose={() => { setShowMergePanel(false); setMergePair(null); }}
           onMerged={(removedId, summaryText) => {
             setIngredients((prev) => prev.filter((i) => i.id !== removedId));
             setSelectedIngIds((prev) => prev.filter((id) => id !== removedId));
             setShowMergePanel(false);
+            setMergePair(null);
+            setDuplicateRefresh((v) => v + 1);
             setMergeNotice(summaryText);
             fetchIngredients();
             onMerged?.();
