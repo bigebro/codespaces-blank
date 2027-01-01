@@ -22,6 +22,7 @@ import GeneralSettings from "./GeneralSettings";
 import StaffInvitePanel from "./StaffInvitePanel";
 import IngredientsPanel from "../ingredients/IngredientsPanel";
 import ProductsPanel from "../products/ProductsPanel";
+import StarterTemplateModal from "../onboarding/StarterTemplateModal";
 import { useIngredients } from "../ingredients/useIngredients";
 import { useProducts } from "../products/useProducts";
 import { useRecipes } from "../recipes/useRecipes";
@@ -83,6 +84,7 @@ interface SettingsTabProps {
   focusTablet?: boolean;
   onTabletFocused?: () => void;
   visible?: boolean;
+  isOwner?: boolean;
 }
 
 // Хоосон каталогийг «(0)» биш «хоосон» гэж харуулна.
@@ -129,6 +131,7 @@ export default function SettingsTab({
   focusTablet = false,
   onTabletFocused,
   visible = true,
+  isOwner = false,
 }: SettingsTabProps) {
   const [localCatalogTab, setLocalCatalogTab] = useState<
     "ingredients" | "products" | "recipes"
@@ -145,6 +148,8 @@ export default function SettingsTab({
   if (!visitedCatalog.includes(catalogTab)) setVisitedCatalog([...visitedCatalog, catalogTab]);
   // Sidebar таб бүр дата татахдаа loading-ийг асаадаг. Нэг удаа ачаалсны дараа каталогийг spinner-ээр сольж устгахгүй.
   const [catalogLoaded, setCatalogLoaded] = useState(!loading);
+  const [showStarterTemplate, setShowStarterTemplate] = useState(false);
+  const [starterNotice, setStarterNotice] = useState("");
   if (!loading && !catalogLoaded) setCatalogLoaded(true);
 
   useEffect(() => {
@@ -371,6 +376,11 @@ export default function SettingsTab({
                   ingredients={ingredients}
                   setIngredients={setIngredients}
                   openAddNonce={ingredientNonce}
+                  isOwner={isOwner}
+                  onMerged={() => {
+                    fetchRecipes();
+                    void fetchDatabaseData(activeClient, startDate, endDate, true);
+                  }}
                 />
                 </div>
               )}
@@ -379,7 +389,44 @@ export default function SettingsTab({
               {/* 2.  МЕНЮ & ЗАРАХ ҮНЭ (ХҮСНЭГТ ДОТРОО ШУУД НЭМЭХ & ШУУД ЗАСАХ)            */}
               {/* ========================================================================= */}
               {visitedCatalog.includes("products") && (
-                <div className={catalogTab === "products" ? undefined : "hidden"}>
+                <div className={catalogTab === "products" ? "space-y-3" : "hidden"}>
+                {isOwner && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-white">Стандарт кафе цэс (S / M / L)</p>
+                      <p className="text-xs text-zinc-400">Түгээмэл кофе, цайны цэс, жор болон түүхий эдийг бэлэн загвараас ачаалаад өөрөө засаж болно.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStarterNotice("");
+                        setShowStarterTemplate((v) => !v);
+                      }}
+                      className="rounded-xl border border-emerald-500/50 bg-emerald-500/15 hover:bg-emerald-500/25 px-3.5 py-2 text-xs font-black text-emerald-200 transition shrink-0"
+                    >
+                      {showStarterTemplate ? "Хаах" : "Стандарт кафе цэс ачаалах"}
+                    </button>
+                  </div>
+                )}
+                {starterNotice && (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-bold text-emerald-200 flex items-center justify-between gap-2">
+                    <span>{starterNotice}</span>
+                    <button type="button" onClick={() => setStarterNotice("")} className="text-emerald-300 hover:text-white shrink-0">Хаах</button>
+                  </div>
+                )}
+                {isOwner && showStarterTemplate && (
+                  <StarterTemplateModal
+                    onClose={() => setShowStarterTemplate(false)}
+                    onLoaded={(summary) => {
+                      setShowStarterTemplate(false);
+                      setStarterNotice(summary);
+                      fetchIngredients();
+                      fetchProducts();
+                      fetchRecipes();
+                      void fetchDatabaseData(activeClient, startDate, endDate, true);
+                    }}
+                  />
+                )}
                 <ProductsPanel
                   activeClient={activeClient}
                   recipes={recipes}

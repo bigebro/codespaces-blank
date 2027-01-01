@@ -6,6 +6,8 @@ import { markPastDueTenants, getTenantBilling } from "@/lib/subscription";
 import { runWeeklyBrief } from "@/core/packages/pkg_weekly_brief";
 import { ubDayStartIso, ubDay } from "@/lib/ubDate";
 import { ubClock } from "@/lib/lateShiftClose";
+import { loadCountingSettings } from "@/lib/countingSettingsLoad";
+import { noCountTwoDaysStatus } from "@/lib/countingSettings";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -67,6 +69,62 @@ async function checkUnclosedShifts(clientId: string) {
   }
 }
 
+/** 02:00: 2 хоног дараалан тооллого хийгдээгүй бол эзэнд мэдэгдэл (in-app + web push) илгээнэ. Өдөрт дээд тал нь 1 удаа. */
+async function checkNoStockCount(clientId: string) {
+  const today = ubDay(new Date());
+  const since = new Date(Date.now() - 120 * 86_400_000).toISOString();
+  const [loaded, countsRes, shiftsRes, ingRes] = await Promise.all([
+    loadCountingSettings(clientId),
+    supabaseAdmin
+      .from("inventory_logs")
+      .select("ingredient_id, date")
+      .eq("client_id", clientId)
+      .eq("type", "count")
+      .gte("date", since)
+      .limit(5000),
+    supabaseAdmin
+      .from("shifts")
+      .select("start_time, end_time")
+      .eq("client_id", clientId)
+      .eq("is_active", false)
+      .gte("start_time", since)
+      .limit(1000),
+    supabaseAdmin
+      .from("ingredients")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", clientId),
+  ]);
+  const ingCount = ingRes.count || 0;
+  const perDay = new Map<string, Set<string>>();
+  for (const row of countsRes.data || []) {
+    if (!row.ingredient_id || !row.date) continue;
+    const d = ubDay(row.date);
+    (perDay.get(d) || perDay.set(d, new Set()).get(d)!).add(row.ingredient_id);
+  }
+  const fullNeed = Math.max(1, Math.ceil(ingCount * 0.8));
+  const scheduleCounts = [...perDay.entries()].map(([day, ids]) => ({ day, full: ids.size >= fullNeed }));
+  const closedShiftDays = (shiftsRes.data || []).map((s) => ubDay(s.end_time || s.start_time));
+  const status = noCountTwoDaysStatus(loaded.settings, today, scheduleCounts, closedShiftDays, ingCount > 0);
+  if (!status.overdue) return;
+
+  const { data: existing } = await supabaseAdmin
+    .from("agent_alerts")
+    .select("id")
+    .eq("client_id", clientId)
+    .eq("kind", "no_stock_count")
+    .contains("payload", { day: today })
+    .limit(1);
+  if (existing && existing.length) return;
+
+  await createAlert({
+    clientId,
+    kind: "no_stock_count",
+    title: status.title,
+    body: status.body,
+    payload: { day: today, days: status.days, lastCountDay: status.lastCountDay },
+  });
+}
+
 export async function GET(request: Request) {
   if (!authorized(request)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -101,6 +159,11 @@ export async function GET(request: Request) {
         await checkUnclosedShifts(tenant.client_id);
       } catch (shiftErr) {
         console.error("[unclosed shift]", tenant.client_id, shiftErr);
+      }
+      try {
+        await checkNoStockCount(tenant.client_id);
+      } catch (countErr) {
+        console.error("[no stock count]", tenant.client_id, countErr);
       }
       const stats = await runNightlyAuditForTenant(tenant.client_id);
       for (const finding of stats.findings) {

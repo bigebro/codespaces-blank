@@ -102,6 +102,7 @@ import { AutoPilotChange } from "@/types/dashboard";
 import ImportTab from "@/features/imports/ImportTab";
 import TasksTab from "@/features/tasks/TasksTab";
 import MissingZSalesNotice from "@/components/MissingZSalesNotice";
+import NoCountAlertBanner from "@/components/NoCountAlertBanner";
 import SettingsTab from "@/features/settings/SettingsTab";
 import OwnerKioskDialog, { type OwnerKioskNotice } from "@/features/kiosk/OwnerKioskDialog";
 import { isLeftoverWorker } from "@/lib/leftoverWorker";
@@ -3121,6 +3122,10 @@ salesLogs
                         clientId={activeClient}
                         onEnterSales={() => setActiveTab("import")}
                       />
+                      <NoCountAlertBanner
+                        clientId={activeClient}
+                        onGoToCount={() => setActiveTab("inventory")}
+                      />
                       {tenantInfo && tenantInfo.daysLeft <= 3 && (
                         <div className="mb-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
                           {tenantInfo.daysLeft < 0
@@ -3139,6 +3144,9 @@ salesLogs
                       onOpenIngredientImport={() => {
                         setImportFocus("ingredients");
                         setActiveTab("import");
+                      }}
+                      onTemplateLoaded={() => {
+                        void fetchDatabaseData(activeClient, startDate, endDate, true);
                       }}
                       onOpenStep={(step) => {
                         if (step === "count") {
@@ -3804,6 +3812,7 @@ salesLogs
                         updatePendingReview={updatePendingReview}
                         commitFinalSales={commitFinalSales}
                         visible={activeTab === "settings"}
+                        isOwner={userRole === "owner"}
                       />
                     </div>
                   </KeepAliveTab>
