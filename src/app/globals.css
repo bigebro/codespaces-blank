@@ -81,3 +81,279 @@ input:disabled,
 [aria-disabled="true"] {
   cursor: not-allowed;
 }
+
+/* Утасны киоск: мэдэгдлийг богиносгож, барааны жагсаалтыг хуудастай хамт гүйлгэнэ. */
+.kiosk-missed-mobile,
+.kiosk-missed-close,
+.kiosk-late-mobile {
+  display: none;
+}
+
+@media (width < 40rem) {
+  .kiosk-phone-root {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    padding: 4px;
+  }
+
+  .kiosk-phone-root > .kiosk-phone-main {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
+
+  .kiosk-phone-root > .kiosk-phone-header {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding-bottom: 4px;
+    margin-bottom: 4px;
+  }
+
+  .kiosk-phone-root > .kiosk-phone-header > div:first-child {
+    flex: 1 1 0;
+  }
+
+  .kiosk-phone-root > .kiosk-phone-header > div:last-child {
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .kiosk-phone-menu {
+    height: auto;
+    flex: 1 0 auto;
+    overflow: visible;
+    justify-content: flex-start;
+    padding: 8px;
+    padding-bottom: calc(var(--kiosk-bottom-height, calc(76px + env(safe-area-inset-bottom, 0px))) + 12px);
+    border-radius: 16px;
+  }
+
+  .kiosk-phone-menu > * {
+    flex: 0 0 auto;
+  }
+
+  .kiosk-phone-section,
+  .kiosk-phone-flow {
+    flex: 0 0 auto;
+    height: auto;
+    max-height: none;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .kiosk-phone-section > * {
+    flex-shrink: 0;
+  }
+
+  .kiosk-phone-bottom {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    background-color: var(--color-zinc-900);
+    box-shadow: 0 -4px 12px rgb(0 0 0 / 0.25);
+  }
+
+  .kiosk-missed {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 2px 2px 8px;
+    margin-bottom: 4px;
+  }
+
+  .kiosk-missed-dismissed,
+  .kiosk-desktop-notice {
+    display: none;
+  }
+
+  .kiosk-missed-mobile {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 28px;
+    text-align: left;
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 700;
+    padding: 5px 0;
+    cursor: pointer;
+  }
+
+  .kiosk-missed-mobile > span {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .kiosk-missed-mobile.is-expanded > span {
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+
+  .kiosk-missed-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    color: var(--color-amber-200);
+    border-radius: 8px;
+    cursor: pointer;
+  }
+
+  .kiosk-late {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 4px 6px;
+    margin-bottom: 4px;
+    gap: 4px;
+  }
+
+  .kiosk-late > .kiosk-late-text {
+    display: contents;
+  }
+
+  .kiosk-late-mobile,
+  .kiosk-late-explanation {
+    grid-column: 1 / -1;
+  }
+
+  .kiosk-late-text {
+    display: contents;
+  }
+
+  .kiosk-late-mobile {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 0 100%;
+    order: 0;
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 700;
+    color: var(--color-zinc-200);
+  }
+
+  .kiosk-late-help {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+    border: 1px solid var(--color-zinc-600);
+    border-radius: 9999px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .kiosk-late > button {
+    order: 1;
+    flex: 1 1 0;
+    padding: 4px 6px;
+    font-size: 12px;
+    line-height: 18px;
+    min-height: 28px;
+    white-space: nowrap;
+  }
+
+  .kiosk-late-explanation {
+    display: none;
+  }
+
+  .kiosk-late-explanation.is-open {
+    display: block;
+    order: 2;
+    flex: 0 0 100%;
+  }
+
+  .kiosk-phone-worker {
+    padding-bottom: 4px;
+    margin-bottom: 0;
+  }
+
+  .kiosk-phone-worker button {
+    padding-top: 3px;
+    padding-bottom: 3px;
+  }
+
+  .kiosk-phone-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 0;
+  }
+
+  .kiosk-phone-controls > * {
+    margin-top: 0;
+  }
+
+  .kiosk-phone-worker,
+  .kiosk-phone-controls > .kiosk-phone-worker {
+    margin-bottom: 0;
+  }
+
+  .kiosk-phone-trust {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    border-radius: 12px;
+  }
+
+  .kiosk-phone-trust > summary {
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .kiosk-phone-tabs {
+    padding: 3px;
+  }
+
+  .kiosk-phone-tabs > button {
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+}
+
+
+@media (width >= 28.75rem) and (width < 40rem) {
+  .kiosk-late {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .kiosk-late-mobile {
+    grid-column: auto;
+  }
+
+  .kiosk-late > button {
+    padding-left: 4px;
+    padding-right: 4px;
+    font-size: 11px;
+  }
+}
+
+@media (width < 22.5rem) {
+  .kiosk-phone-root > .kiosk-phone-header {
+    flex-wrap: wrap;
+  }
+
+  .kiosk-phone-root > .kiosk-phone-header > div:first-child {
+    flex: 1 0 100%;
+  }
+}
+
+@media (width < 28.75rem) {
+  .kiosk-late > div + button:last-child {
+    grid-column: 1 / -1;
+  }
+}
