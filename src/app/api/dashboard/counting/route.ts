@@ -141,7 +141,7 @@ export async function GET(request: Request) {
       trainingReference: (loaded.features as any)?.training?.showReferenceStock === true,
     };
     if (want === "count") {
-      if (Object.keys(loaded.settings.gramPacks || {}).length) body.packPrefills = await loadPackPrefills(session.clientId);
+      body.packPrefills = await loadPackPrefills(session.clientId);
       body.precheck = await countPrecheck(session.clientId);
       body.starting = await startingInfo(session.clientId);
     }

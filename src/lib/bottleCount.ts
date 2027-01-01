@@ -4,7 +4,7 @@ import type { GramPack } from "@/lib/countingSettings";
 export const DEFAULT_SYRUP_DENSITY = 1.3;
 export const WEIGHT_TOLERANCE_G = 5;
 export const FULL_WEIGHT_TOLERANCE = 0.05;
-export const OPEN_BOTTLE_GUIDE = "Онгорхой савыг жинлээд грамм оруулна уу";
+export const OPEN_BOTTLE_GUIDE = "Онгорхой савыг жинлээд грамм оруулна уу (мл руу хөрвүүлнэ)";
 export const BOTTLE_SETUP_FALLBACK = "Лаазны тохиргоо дутуу. Мл-ээр тоолно уу.";
 
 export type BottleSize = {
@@ -18,6 +18,8 @@ export type BottleDraftSize = {
   sizeId: string;
   sealed: string;
   openWeights: string[];
+  sealedConfirmed?: boolean;
+  sealedPending?: boolean;
 };
 
 export type BottleDraft = {
@@ -76,6 +78,8 @@ export function parseBottleDraft(raw: string): BottleDraft | null {
       sizeId: String(row.sizeId || ""),
       sealed: String(row.sealed ?? ""),
       openWeights: Array.isArray(row.openWeights) ? row.openWeights.map((w: unknown) => String(w ?? "")) : [""],
+      ...(row.sealedConfirmed === true ? { sealedConfirmed: true } : {}),
+      ...(row.sealedPending === true ? { sealedPending: true } : {}),
     }));
     return { kind: "bottle", sizes };
   } catch {
@@ -98,6 +102,8 @@ export function mergeBottleDraft(raw: string, sizes: BottleSize[]): BottleDraft 
         sizeId: size.id,
         sealed: existing?.sealed ?? "",
         openWeights: existing?.openWeights?.length ? existing.openWeights : [""],
+        ...(existing?.sealedConfirmed ? { sealedConfirmed: true } : {}),
+        ...(existing?.sealedPending ? { sealedPending: true } : {}),
       };
     }),
   };
@@ -132,6 +138,7 @@ export function openBottleMl(weightG: number, emptyWeightG: number, density: num
 
 export type BottleCountDetail = {
   method: "bottle";
+  sealed_confirmed?: boolean;
   density: number;
   sizes: {
     size_id: string;
@@ -157,6 +164,7 @@ export function computeBottleTotal(draft: BottleDraft, sizes: BottleSize[], dens
   for (const row of draft.sizes) {
     const size = sizeById.get(row.sizeId);
     if (!size) continue;
+    if (row.sealedPending) return { ok: false, error: "Битүү лааз/савны тоог баталгаажуулна уу.", ml: null };
     const sealedRaw = row.sealed.trim();
     const sealed = sealedRaw === "" ? 0 : parseLocaleNumber(row.sealed);
     if (sealed == null || sealed < 0 || !Number.isInteger(sealed)) {
@@ -188,7 +196,12 @@ export function computeBottleTotal(draft: BottleDraft, sizes: BottleSize[], dens
   return {
     ok: true,
     ml: Math.round(total * 100) / 100,
-    detail: { method: "bottle", density: dens, sizes: detailSizes },
+    detail: {
+      method: "bottle",
+      density: dens,
+      sizes: detailSizes,
+      ...(draft.sizes.some((row) => row.sealedConfirmed) ? { sealed_confirmed: true } : {}),
+    },
   };
 }
 
