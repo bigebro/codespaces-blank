@@ -69,18 +69,12 @@ const isScrolledUpRef = useRef(false);
   const [showScrollButton, setShowScrollButton] = useState(false); 
 
 
+  // Чат нь тусдаа хайрцаггүй: самбарын үндсэн хуудастай хамт гүйнэ.
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     isScrolledUpRef.current = false;
     setShowScrollButton(false);
-    messagesEndRef.current?.scrollIntoView({ behavior });
-  };
-
-  const handleScroll = () => {
-    if (!chatContainerRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } = chatContainerRef.current;
-    // Хамгийн доод цэгээс 150px дээшээ явсан бол сумыг харуулна
-    const isScrolledUp = scrollHeight - scrollTop - clientHeight > 150;
-    setShowScrollButton(isScrolledUp);
+    const page = chatContainerRef.current?.closest("main");
+    if (page) page.scrollTo({ top: page.scrollHeight, behavior });
   };
 const fetchChatHistory = useCallback(async () => {
     if (!activeClient) return;
@@ -118,20 +112,32 @@ const fetchChatHistory = useCallback(async () => {
 
    useEffect(() => {
     const container = chatContainerRef.current;
-    if (!container) return;
+    const page = container?.closest("main");
+    if (!container || !page) return;
+
+    const handleScroll = () => {
+      if (container.clientHeight === 0) return;
+      // Хамгийн доод цэгээс 150px дээшээ явсан бол сумыг харуулна
+      setShowScrollButton(page.scrollHeight - page.scrollTop - page.clientHeight > 150);
+    };
 
     const observer = new ResizeObserver(() => {
       // 1. Чат дэлгэцэнд бодитоор ил гарсан үед л ажиллана (height > 0)
       if (container.clientHeight > 0) {
         // 2. Хэрэв хэрэглэгч өөрөө дээшээ гараараа гүйлгээгүй бол ҮРГЭЛЖ хамгийн доор нь байлгана
         if (!isScrolledUpRef.current) {
-          container.scrollTop = container.scrollHeight;
+          page.scrollTop = page.scrollHeight;
         }
       }
     });
 
     observer.observe(container);
-    return () => observer.disconnect();
+    observer.observe(page);
+    page.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      page.removeEventListener("scroll", handleScroll);
+    };
   }, [cfoChatHistory.length, isHistoryLoading]);
 
 
@@ -411,18 +417,18 @@ const fetchChatHistory = useCallback(async () => {
   };
 
   return (
-    <div className="w-full max-w-full min-w-0 mx-auto bg-zinc-950 rounded-2xl border border-zinc-800/80 flex flex-col h-[87vh] shadow-2xl relative overflow-hidden overflow-x-hidden font-sans">
+    <div className="w-full max-w-full min-w-0 mx-auto bg-zinc-950 rounded-2xl border border-zinc-800/80 flex flex-col min-h-[60dvh] shadow-2xl relative overflow-x-clip font-sans">
         {showScrollButton && (
         <button
           onClick={() => scrollToBottom("smooth")}
-          className="absolute bottom-24 right-1/2 translate-x-1/2 sm:translate-x-0 sm:right-8 z-50 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 p-2 rounded-full border border-zinc-700 shadow-2xl transition-all active:scale-95 animate-in fade-in zoom-in-95 cursor-pointer"
+          className="fixed bottom-28 right-1/2 translate-x-1/2 sm:translate-x-0 sm:right-8 z-50 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 p-2 rounded-full border border-zinc-700 shadow-2xl transition-all active:scale-95 animate-in fade-in zoom-in-95 cursor-pointer"
           title="Хамгийн сүүлийн мессеж рүү очих"
         >
           <ArrowDown className="h-3 w-3" />
         </button>
       )}
       {/* CHAT HISTORY (Auto-scrolls) */}
-      <div ref={chatContainerRef} onScroll={handleScroll} className="flex-1 min-w-0 max-w-full p-4 space-y-6 sm:p-6 overflow-y-auto overflow-x-hidden space-y-6 no-scrollbar [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={chatContainerRef} className="flex-1 min-w-0 max-w-full p-4 space-y-6 sm:p-6 overflow-x-clip">
         
         {/* ========================================================= */}
         {/* THE EMPTY STATE GUIDANCE (Only shows at the start) */}
@@ -546,7 +552,7 @@ const fetchChatHistory = useCallback(async () => {
       </div>
 
       {/* GROK-STYLE INPUT STICKY AT BOTTOM */}
-      <div className="p-4 bg-zinc-950 border-t border-zinc-800/50 shrink-0">
+      <div className="sticky bottom-0 z-10 p-4 bg-zinc-950 border-t border-zinc-800/50 rounded-b-2xl shrink-0">
         <form 
           onSubmit={(e) => handleChatSubmit(e)} 
           className="flex gap-2 items-end bg-zinc-900 border border-zinc-800 rounded-2xl p-1.5 focus-within:border-zinc-600 transition-colors shadow-inner"

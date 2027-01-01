@@ -2681,7 +2681,7 @@ salesLogs
   // }
 
   return (
-    <div className="flex h-screen bg-zinc-950 overflow-hidden text-zinc-100 font-sans antialiased selection:bg-zinc-800">
+    <div className="flex h-screen max-sm:h-dvh bg-zinc-950 overflow-hidden max-sm:overflow-clip text-zinc-100 font-sans antialiased selection:bg-zinc-800">
       {/* ========================================== */}
       {/* 1. LEFT SIDEBAR (БОСОО ЦЭС) */}
       {/* ========================================== */}
@@ -2935,10 +2935,10 @@ salesLogs
       {/* ========================================== */}
       {/* 2. MAIN CONTENT WRAPPER */}
       {/* ========================================== */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden max-sm:overflow-clip relative">
         {/* TOP HEADER BAR */}
         {/* TOP HEADER BAR */}
-        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex flex-col gap-2 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 shrink-0 z-10">
+        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex flex-col gap-2 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 shrink-0 z-10 max-sm:sticky max-sm:top-0 max-sm:z-20 max-sm:bg-zinc-950 max-sm:backdrop-blur-none max-sm:[&>*]:shrink-0">
           <div className="flex items-center gap-2 sm:gap-4 min-w-0 max-w-full w-full sm:w-auto">
             {/* HAMBURGER MENU (Зөвхөн цэс хураагдсан үед л гарч ирнэ) */}
             {/* Утсан дээр үргэлж харагдана: гарч ирэхэд бусад товч шилжихгүй. */}
@@ -3001,7 +3001,7 @@ salesLogs
         </header>
         {showHelp && <HelpPanel items={DASHBOARD_HELP} onClose={() => setShowHelp(false)} />}
         {/* SCROLLABLE BODY (Tab Contents go here) */}
-      <main className={`flex-1 p-4  relative w-full ${activeTab === "ai_cfo" ? "overflow-hidden md:p-2" : "overflow-y-auto overflow-x-hidden md:p-8 "}`}>
+      <main className={`flex-1 p-4  relative w-full ${activeTab === "ai_cfo" ? "min-h-0 overflow-y-auto overflow-x-hidden md:p-2" : "overflow-y-auto overflow-x-hidden md:p-8 "}`}>
           <div className="max-w-7xl mx-auto w-full max-w-full relative">
             <CatchupReturnBar
               activeTab={activeTab}
