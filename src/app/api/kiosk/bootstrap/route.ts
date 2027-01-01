@@ -7,6 +7,7 @@ import { sortLogsNewestFirst } from "@/lib/logSort";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import { loadCountingSettings } from "@/lib/countingSettingsLoad";
+import { parseClosingHour } from "@/lib/shiftAccountability";
 import { computeShiftStatus } from "@/lib/shiftStatus";
 
 export const dynamic = "force-dynamic";
@@ -148,6 +149,15 @@ export async function POST(request: Request) {
           (row: { is_active?: boolean; character_role?: string }) =>
             row.is_active && row.character_role === worker.workerName,
         ) || null,
+      // Өөр ажилтны хаагдаагүй ээлж: дараагийн ажилтан тоолоод хааж болно.
+      unfinishedShift:
+        (shift.data || [])
+          .filter(
+            (row: { is_active?: boolean; character_role?: string; start_time?: string }) =>
+              row.is_active && row.character_role !== worker.workerName,
+          )
+          .sort((a: { start_time?: string }, b: { start_time?: string }) => String(a.start_time || "").localeCompare(String(b.start_time || "")))[0] || null,
+      closingHour: parseClosingHour((await loadCountingSettings(worker.clientId)).features),
       todayLogs: sortLogsNewestFirst(todayLogs.data || []),
     });
     if (shared) markSharedDevice(res);

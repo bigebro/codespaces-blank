@@ -12,6 +12,7 @@ import CycleCount, { type CycleResult } from "../../features/kiosk/CycleCount";
 import StartingCount from "../../features/kiosk/StartingCount";
 import CountEntryFields from "../../features/kiosk/CountEntryFields";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
+import { closingReminderDue } from "../../lib/shiftAccountability";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
 import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "../../lib/countGroups";
@@ -1250,6 +1251,9 @@ function KioskPage() {
   const [selectedWorker, setSelectedWorker] = useState<any>(null);
   const [pin, setPin] = useState("");
   const [activeShift, setActiveShift] = useState<any>(null);
+  const [unfinishedShift, setUnfinishedShift] = useState<any>(null);
+  const [closingHour, setClosingHour] = useState<string | null>(null);
+  const [closingPrevious, setClosingPrevious] = useState(false);
   // Өмнөх өдрийн нээлттэй ээлж: энгийн асуулт, цагийн ажилтны дууссан цаг.
   const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null }; preferUncounted?: boolean } | null>(null);
   const [endTimeAnswer, setEndTimeAnswer] = useState("");
@@ -2188,6 +2192,9 @@ const initKioskContext = async () => {
       if (session.sharedDevice === true) setOwnerKiosk(false);
       const liveTasks = await loadLiveTodayTasks(tenantClientId, selectedWorker, session);
       setTasks(liveTasks);
+      setUnfinishedShift(session.unfinishedShift || null);
+      setClosingHour(typeof session.closingHour === "string" ? session.closingHour : null);
+      setClosingPrevious(false);
       if (!session.activeShift) {
         // Бүх ээлж хаалттай, өмнөх тооллого хойшилсон бол нээхийн өмнө асууна.
         let pendingAsk = false;
@@ -2778,6 +2785,7 @@ const initKioskContext = async () => {
       // Сервер баталгаажуулсны дараа л «Ээлж хаагдлаа».
       await deleteCloseSnapshot(snap.cafeId);
       closeSnapRef.current = null;
+      if (snap.shiftId) clearCountDraft(countDraftKey(snap.cafeId || tenantClientId || "cafe", "shift-close:" + snap.shiftId));
       setMsg("");
       setHideNoShiftBanner(false);
       const readQueued = zReadable && !!posZUrl && !!zBase64;
@@ -3479,6 +3487,25 @@ const initKioskContext = async () => {
               </p>
             </div>
 
+            {unfinishedShift?.id && (
+              <div className="shrink-0 mb-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+                <p className="text-sm font-bold text-amber-100">
+                  Өмнөх ээлж хаагдаагүй: {String(unfinishedShift.character_role || "—")}
+                </p>
+                <p className="text-xs text-amber-100/80">Тоолоод хаавал хэн хаасныг хадгална. Дараа нь өөрийн ээлжээ эхлүүлж болно.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClosingPrevious(true);
+                    setActiveShift(unfinishedShift);
+                    void openCloseShift();
+                  }}
+                  className="w-full bg-white text-zinc-950 font-black py-3 rounded-xl text-sm cursor-pointer"
+                >
+                  Өмнөх ээлжийг тоолоод хаах
+                </button>
+              </div>
+            )}
             <form
               onSubmit={handleStartShiftSubmit}
               className="space-y-4 my-auto"
@@ -3560,6 +3587,16 @@ const initKioskContext = async () => {
         {/* 4. MAIN ACTION MENU & DIGITAL KITCHEN */}
         {step === "menu" && (
           <div className="w-full h-full bg-zinc-900 p-3 sm:p-4 rounded-3xl border border-zinc-800 shadow-xl flex flex-col justify-between overflow-hidden relative">
+            {activeShift?.id && closingReminderDue(closingHour, new Date().toISOString()) && (
+              <p className="shrink-0 mb-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-bold text-amber-100">
+                Ээлж хаах цаг боллоо ({closingHour}). Тоолоод хаана уу.
+              </p>
+            )}
+            {closingPrevious && unfinishedShift && (
+              <p className="shrink-0 mb-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-bold text-amber-100">
+                Өмнөх ээлжийг хааж байна: {String(unfinishedShift.character_role || "—")}
+              </p>
+            )}
             {/* СҮҮЛИЙН ҮЙЛДЭЛ (ХЭЗЭЭ Ч АЛГА БОЛОХГҮЙ, ХҮССЭН ЦАГТАА БУЦААХ БОЛОМЖТОЙ) */}
 
 
@@ -5945,6 +5982,7 @@ queueKioskLogs({
                 )}
                 <CycleCount
                   {...countListProps}
+                  draftKey={activeShift?.id ? countDraftKey(tenantClientId || "cafe", "shift-close:" + activeShift.id) : undefined}
                   title="Ээлж хаах тооллого"
                   planLabel={closePlanLabel}
                   onCancel={() => setStep("menu")}

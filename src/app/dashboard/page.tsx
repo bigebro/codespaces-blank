@@ -57,6 +57,7 @@ import { useRouter } from "next/navigation";
 import GettingStarted from "@/features/onboarding/GettingStarted";
 import HelpPanel, { type HelpItem } from "../../components/HelpPanel";
 import ShiftStatusCard from "../../components/ShiftStatusCard";
+import ShiftAccountabilityCard from "../../components/ShiftAccountabilityCard";
 
 // Таб нэг удаа нээгдсэний дараа DOM-д үлдэж, нуугдаж харагдана: өөр таб руу ороод буцахад бичсэн зүйл хэвээр байна.
 // key={activeClient}-ээр кафе солиход шинээр үүснэ, тиймээс бичсэн зүйл өөр кафе руу дамжихгүй.
@@ -3104,6 +3105,7 @@ salesLogs
                         </div>
                       )}
                     <ShiftStatusCard clientId={activeClient} />
+                    <ShiftAccountabilityCard />
                     <GettingStarted
                       clientId={activeClient}
                       pos={{
