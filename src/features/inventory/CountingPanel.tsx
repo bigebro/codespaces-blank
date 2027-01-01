@@ -216,28 +216,39 @@ export default function CountingPanel({ activeClient, active }: { activeClient: 
             {gramPages.pageItems.map((it) => (
               <div key={it.id} className="flex flex-wrap items-center gap-2 text-sm text-zinc-200">
                 <span className="min-w-[8rem] flex-1">{it.name} ({it.unit})</span>
+                <label className="flex flex-col gap-0.5 text-[11px] text-zinc-500">
+                1 битүү баглааны жин (г)
                 <input
                   inputMode="decimal"
-                  placeholder="Баглаа, г"
+                  placeholder="1000"
+                  aria-label="1 битүү баглааны жин (г)"
+                  title="1 битүү баглааны жин (г)"
                   disabled={!canEdit}
                   value={gramDraft[it.id]?.packG ?? ""}
                   onChange={(e) => setGramDraft({ ...gramDraft, [it.id]: { packG: e.target.value, emptyBagG: gramDraft[it.id]?.emptyBagG ?? "" } })}
-                  className="w-24 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-right text-white"
+                  className="w-32 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-right text-sm text-white"
                 />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[11px] text-zinc-500">
+                Хоосон сав/уутны жин (г)
                 <input
                   inputMode="decimal"
-                  placeholder="Хоосон уут, г"
+                  placeholder="20"
+                  aria-label="Хоосон сав/уутны жин (г)"
+                  title="Хоосон сав/уутны жин (г)"
                   disabled={!canEdit}
                   value={gramDraft[it.id]?.emptyBagG ?? ""}
                   onChange={(e) => setGramDraft({ ...gramDraft, [it.id]: { packG: gramDraft[it.id]?.packG ?? "", emptyBagG: e.target.value } })}
-                  className="w-28 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-right text-white"
+                  className="w-32 bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-right text-sm text-white"
                 />
+                </label>
                 {canEdit ? (
                   <button type="button" onClick={() => void saveGram(it.id)} className="px-3 py-1 rounded-lg bg-zinc-800 text-zinc-100 text-xs font-bold">Хадгалах</button>
                 ) : null}
               </div>
             ))}
             {gramItems.length === 0 ? <p className="text-xs text-zinc-500">Граммаар хэмждэг бараа алга.</p> : null}
+            <p className="text-xs text-zinc-500">Битүү баглааны цэвэр жин болон хоосон савны жинг грамаар оруулна.</p>
             <Pagination page={gramPages.page} totalPages={gramPages.totalPages} total={gramPages.total} onPage={gramPages.setPage} unit="бараа" />
           </div>
         ) : null}

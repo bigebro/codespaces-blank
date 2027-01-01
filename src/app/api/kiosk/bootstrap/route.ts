@@ -7,6 +7,7 @@ import { sortLogsNewestFirst } from "@/lib/logSort";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import { loadCountingSettings } from "@/lib/countingSettingsLoad";
+import { loadPackPrefills } from "@/lib/packPrefillLoad";
 import { parseClosingHour } from "@/lib/shiftAccountability";
 import { bottledDrinkIdsByCategory } from "@/lib/countGroups";
 import { computeShiftStatus } from "@/lib/shiftStatus";
@@ -63,12 +64,14 @@ async function loadKioskIngredients(clientId: string) {
     .limit(3000);
   const lastPurchase = lastPurchaseQtyByIngredient(purchases.error ? [] : (purchases.data || []));
   const { settings: counting } = await loadCountingSettings(clientId);
+  const packPrefills = Object.keys(counting.gramPacks || {}).length ? await loadPackPrefills(clientId) : {};
   return {
     data: (result.data || []).map((row) => ({
       ...row,
       bottle_sizes: byIngredient.get(row.id) || [],
       last_purchase_qty: lastPurchase.get(row.id) ?? null,
       gram_pack: counting.gramPacks[row.id] || null,
+      pack_prefill: counting.gramPacks[row.id] ? packPrefills[row.id] || null : null,
     })),
     error: result.error,
   };

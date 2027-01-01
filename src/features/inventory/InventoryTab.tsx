@@ -84,6 +84,7 @@ export default function InventoryTab({
   const [bottleSizes, setBottleSizes] = useState<Record<string, any[]>>({});
   const [lastPurchaseQty, setLastPurchaseQty] = useState<Record<string, number>>({});
   const [gramPacks, setGramPacks] = useState<Record<string, GramPack>>({});
+  const [packPrefills, setPackPrefills] = useState<Record<string, any>>({});
   // B3: бүтэн тооллогын өмнөх борлуулалт, орлогын шалгалт.
   const [precheck, setPrecheck] = useState<{ missingDays: string[]; lastPurchaseDay: string | null } | null>(null);
   const [precheckDone, setPrecheckDone] = useState(false);
@@ -238,6 +239,7 @@ export default function InventoryTab({
       .then((out) => {
         if (cancelled) return;
         setGramPacks(out.settings?.gramPacks || {});
+        setPackPrefills(out.packPrefills || {});
         setPrecheck(out.precheck || null);
       })
       .catch(() => undefined);
@@ -963,6 +965,7 @@ export default function InventoryTab({
                               item={{
                               ...ing,
                               gram_pack: gramPacks[ing.id] || null,
+                              pack_prefill: packPrefills[ing.id] || null,
                               bottle_sizes: bottleSizes[ing.id] || [],
                               last_purchase_qty: lastPurchaseQty[ing.id] ?? ing.last_purchase_qty,
                             }}

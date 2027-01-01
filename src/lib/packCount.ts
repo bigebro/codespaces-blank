@@ -2,7 +2,15 @@
 import { parseLocaleNumber } from "@/lib/bottleCount";
 import type { GramPack } from "@/lib/countingSettings";
 
-export type PackDraft = { kind: "pack"; sealed: string; open: string[] };
+export type PackDraft = {
+  kind: "pack";
+  sealed: string;
+  open: string[];
+  /** Битүүг урьдчилан бөглөсөн тоогоор баталгаажуулсан (гараар тоолоогүй). */
+  sealedConfirmed?: boolean;
+  /** Битүүг хараахан баталгаажуулаагүй/оруулаагүй. */
+  sealedPending?: boolean;
+};
 
 export function isGramUnit(unit: string | null | undefined) {
   const u = String(unit || "").trim().toLowerCase();
@@ -28,6 +36,8 @@ export function parsePackDraft(raw: string): PackDraft | null {
       kind: "pack",
       sealed: String(p.sealed ?? ""),
       open: Array.isArray(p.open) && p.open.length ? p.open.map((w: unknown) => String(w ?? "")) : [""],
+      ...(p.sealedConfirmed === true ? { sealedConfirmed: true } : {}),
+      ...(p.sealedPending === true ? { sealedPending: true } : {}),
     };
   } catch {
     return null;
@@ -49,6 +59,7 @@ export type PackResult =
 /** битүү баглаа x баглааны хэмжээ + (онгорхой жин − хоосон уут). Үр дүн барааны нэгжээр. */
 export function computePackTotal(draft: PackDraft, pack: GramPack, unit: string | null | undefined): PackResult {
   if (!(pack.packG > 0)) return { ok: false, error: "Баглааны хэмжээ тохируулаагүй байна." };
+  if (draft.sealedPending) return { ok: false, error: "Битүү баглааны тоог баталгаажуулна уу." };
   const sealedRaw = draft.sealed.trim();
   const sealed = sealedRaw === "" ? 0 : parseLocaleNumber(sealedRaw);
   if (sealed == null || sealed < 0 || !Number.isInteger(sealed)) return { ok: false, error: "Битүү баглааны тоо бүхэл тоо байна." };
@@ -68,6 +79,14 @@ export function computePackTotal(draft: PackDraft, pack: GramPack, unit: string 
   return {
     ok: true,
     quantity,
-    detail: { method: "pack", pack_g: pack.packG, empty_bag_g: pack.emptyBagG, sealed, open_weights_g: openWeights, grams: Math.round(grams * 100) / 100 },
+    detail: {
+      method: "pack",
+      pack_g: pack.packG,
+      empty_bag_g: pack.emptyBagG,
+      sealed,
+      open_weights_g: openWeights,
+      grams: Math.round(grams * 100) / 100,
+      ...(draft.sealedConfirmed ? { sealed_confirmed: true } : {}),
+    },
   };
 }
