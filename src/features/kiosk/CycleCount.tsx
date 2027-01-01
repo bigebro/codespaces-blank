@@ -9,6 +9,7 @@ import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount } from "@/lib
 import { showRoughCount } from "@/lib/roughCount";
 import PackCountFields from "@/features/kiosk/PackCountFields";
 import { isGramUnit } from "@/lib/packCount";
+import { loadCountDraft, saveCountDraft } from "@/lib/countDraft";
 import ErrorActions from "../../components/ErrorActions";
 import {
   displayUnit,
@@ -56,6 +57,7 @@ export default function CycleCount({
   drinksDue = false,
   drinksOldestDays = null,
   planLabel = "",
+  draftKey,
 }: {
   items: CycleItem[];
   title: string;
@@ -72,6 +74,8 @@ export default function CycleCount({
   drinksOldestDays?: number | null;
   /** Эзний тооллогын сонголтоор гарсан нэр. */
   planLabel?: string;
+  /** Өгвөл оруулсан тоог энэ төхөөрөмжид хадгалж, дахин ачаалахад буцаана. */
+  draftKey?: string;
   openerName?: string;
   showNight?: boolean;
   allowCancel?: boolean;
@@ -90,6 +94,44 @@ export default function CycleCount({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const draftReady = useRef(false);
+  const [draftNote, setDraftNote] = useState("");
+
+  useEffect(() => {
+    if (!draftKey || draftReady.current) return;
+    draftReady.current = true;
+    const draft = loadCountDraft(draftKey);
+    if (!draft) return;
+    const restored: Record<string, number> = {};
+    for (const [id, val] of Object.entries(draft)) {
+      if (id.startsWith("__")) continue;
+      const n = Number(val);
+      if (Number.isFinite(n)) restored[id] = n;
+    }
+    if (!Object.keys(restored).length) return;
+    setCounts(restored);
+    try {
+      if (draft.__waste) setWaste(JSON.parse(draft.__waste));
+      if (draft.__unexplained) setUnexplained(JSON.parse(draft.__unexplained));
+      if (draft.__methods) setMethods(JSON.parse(draft.__methods));
+    } catch {
+      // Ноорог эвдэрсэн бол тоог л буцаана.
+    }
+    const next = items.findIndex((row) => restored[row.id] == null);
+    if (next >= 0) setIndex(next);
+    setDraftNote("Өмнө оруулсан тоо хэвээр байна.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftKey || !draftReady.current) return;
+    const values: Record<string, string> = {};
+    for (const [id, qty] of Object.entries(counts)) values[id] = String(qty);
+    if (waste.length) values.__waste = JSON.stringify(waste);
+    if (unexplained.length) values.__unexplained = JSON.stringify(unexplained);
+    if (Object.keys(methods).length) values.__methods = JSON.stringify(methods);
+    if (Object.keys(values).length) saveCountDraft(draftKey, values);
+  }, [draftKey, counts, waste, unexplained, methods]);
 
   // Хадгалах хүрээ: бүх таб дээр оруулсан утга (зөвхөн оруулсан нь). Тоолоогүй бараа орохгүй.
   const scopeItems = (() => {
@@ -306,6 +348,7 @@ export default function CycleCount({
       <div className="flex items-center justify-between gap-3 shrink-0">
         <div>
           <h2 className="text-lg font-black text-white">{title}</h2>
+          {draftNote && <p className="text-xs text-emerald-300">{draftNote}</p>}
           <p className="text-xs text-zinc-400">
             {phase === "night" ? "Хаалт ба нээлт" : `${index + 1} / ${items.length}`}
             {phase !== "night" && item.isKey ? <span className="ml-2 bg-white text-zinc-950 font-black px-2 py-0.5 rounded-lg">Гол бараа</span> : null}

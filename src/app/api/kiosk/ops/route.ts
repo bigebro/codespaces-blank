@@ -12,6 +12,7 @@ import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
 import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, preferUncountedClose, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+import { shiftCloserMarker } from "@/lib/shiftAccountability";
 import { ubDay } from "@/lib/ubDate";
 
 function closeRowId(shiftId: string, index: number) {
@@ -596,6 +597,8 @@ export async function POST(request: Request) {
               : Array.isArray(body.closing_checklist) ? body.closing_checklist : []),
             // Зураггүй хаасан бол хэн хаасныг тэмдэглэнэ: эзний «Борлуулалт ороогүй ээлж» жагсаалтад гарна.
             ...(body.pos_z_image_url ? [] : [zPhotoMissingMarker(nowIso, worker.workerName)]),
+            // Хэн хаасныг үргэлж тэмдэглэнэ. counted_at нь хаасан агшин тул хаасан цагийг хойшлуулахгүй.
+            shiftCloserMarker(nowIso, worker.workerName, String(openShift.character_role || "")),
           ],
         })
         .eq("id", id)
