@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { ubDay } from "@/lib/ubDate";
 import { COMPLETE_PERIOD, INCOMPLETE_PERIOD, STATUS_LABEL, SURPLUS_NOTE, topFixActions, unlockLine, dashboardTrust, trustConfirmedLine } from "@/lib/honestDashboard";
 import { gradeGuide } from "@/lib/gradeGuide";
+import { nextMonthStartCount, NEXT_MONTH_START_TEXT } from "@/lib/ownerSteps";
 import { itemPurchaseLine, itemReasonsLine } from "@/lib/dashboardFactsBlock";
 import StretchGaps from "./StretchGaps";
 import ErrorActions from "../../components/ErrorActions";
@@ -54,6 +55,8 @@ type Grade = {
   unexplained_event_qty?: number | null;
   unexplained_event_money?: number | null;
   owner_confirmed?: boolean;
+  unused?: boolean;
+  prior_counts?: number;
 };
 
 type LogRow = { id: string; qty: number; cost: number; date: string; notes?: string };
@@ -201,7 +204,7 @@ export default function DataGradePanel({
   const theo = Number(liveAnalytics?.financial_ladder?.theo_cogs || 0);
   // Эзэн баталсан бараа fix_list-ээс гарсан тул «Буцаах» товч харагдахын тулд grades-ээс нэмнэ.
   const confirmedRows: Grade[] = (Array.isArray(liveAnalytics?.grades) ? liveAnalytics.grades : []).filter((row: Grade) => row?.owner_confirmed);
-  const allRows: Grade[] = [...(liveAnalytics?.fix_list || []), ...confirmedRows];
+  const allRows: Grade[] = [...(liveAnalytics?.fix_list || []), ...confirmedRows].filter((row) => !row.unused);
   const rows = allRows.filter((row) => row.fixable !== false || row.owner_confirmed);
   const lockedRows = allRows.filter((row) => row.fixable === false && !row.owner_confirmed);
   const lockedPager = usePagination(lockedRows, GRADE_CAP);
@@ -381,13 +384,16 @@ export default function DataGradePanel({
 
   const guideBlock = (row: Grade) => {
     const guide = gradeGuide(row);
+    const periodEnd = String(endDate || liveAnalytics?.period_end || "").slice(0, 10);
+    const startForNext = row.action === "count" && nextMonthStartCount(row, periodEnd, ubDay(new Date()));
     return (
       <div className="mt-2 space-y-1">
         {guide.facts.map((fact, index) => (
           <p key={`${row.ingredient_id}-fact-${index}`} className="text-xs text-zinc-300">{fact}</p>
         ))}
+        {startForNext && <p className="text-xs font-bold text-amber-200">{NEXT_MONTH_START_TEXT}</p>}
         <ol className="list-decimal pl-4 text-xs text-zinc-200 space-y-1">
-          {guide.steps.map((step, index) => (
+          {(startForNext ? guide.steps.filter((step) => !step.startsWith("Таблет дээр энэ барааг одоо тоол")) : guide.steps).map((step, index) => (
             <li key={`${row.ingredient_id}-step-${index}`}>{step}</li>
           ))}
         </ol>
