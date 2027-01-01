@@ -21,6 +21,8 @@ export type CountingSettings = {
 };
 
 export const COUNTING_KEY = "counting";
+/** Энэ өдрөөс (Улаанбаатарын цагаар) өмнөх тооллогыг алдсанд тооцохгүй. */
+export const COUNT_REMINDER_START = "2027-01-01";
 
 export const FREQUENCY_LABEL: Record<CountFrequency, string> = {
   daily: "Өдөр бүр",
@@ -123,6 +125,7 @@ export function planForToday(settings: CountingSettings, today: string, counts: 
     const due = lastWeekdayOnOrBefore(today, settings.weekday);
     const doneThisWeek = countedOnOrAfter(due, false);
     if (monthEnd) return { kind: "month_full", missedSince: null };
+    if (due < COUNT_REMINDER_START) return { kind: "none", missedSince: null };
     if (weekdayOf(today) === settings.weekday || !doneThisWeek) {
       // Тухайн гарагт, эсвэл өмнөх 7 хоногийн тооллого хийгдээгүй бол (алдсан) өнөөдөр тоолно.
       const prevDue = weekdayOf(today) === settings.weekday ? due : due;
@@ -134,6 +137,7 @@ export function planForToday(settings: CountingSettings, today: string, counts: 
   // month_end
   if (monthEnd) return { kind: "month_full", missedSince: null };
   const prevEnd = lastMonthEndOnOrBefore(today);
+  if (prevEnd < COUNT_REMINDER_START) return { kind: "none", missedSince: null };
   if (!countedOnOrAfter(prevEnd, true)) return { kind: "month_full", missedSince: prevEnd };
   return { kind: "none", missedSince: null };
 }
@@ -151,7 +155,7 @@ export function missedCountReminder(settings: CountingSettings, today: string, c
     const yesterday = addDaysStr(today, -1);
     const recent = closedShiftDays.filter((d) => d < today && d >= addDaysStr(today, -7));
     const last = recent.sort().pop();
-    if (!last) return none;
+    if (!last || last < COUNT_REMINDER_START) return none;
     const counted = counts.some((c) => c.day >= last);
     if (counted) return none;
     return { missed: true, text: `${last === yesterday ? "Өчигдрийн" : last.slice(5) + "-ний"} ээлж тооллогогүй хаагдсан.` + note };
@@ -159,11 +163,13 @@ export function missedCountReminder(settings: CountingSettings, today: string, c
   if (freq === "weekly") {
     // Өчигдөр хүртэлх хамгийн сүүлийн тоолох гараг.
     const due = lastWeekdayOnOrBefore(addDaysStr(today, -1), settings.weekday);
+    if (due < COUNT_REMINDER_START) return none;
     if (counts.some((c) => c.day >= due)) return none;
     if (closedShiftDays.length === 0) return none;
     return { missed: true, text: `${due.slice(5)}-ний 7 хоногийн тооллого хийгдээгүй байна.` + note };
   }
   const prevEnd = isMonthEnd(today) ? addDaysStr(`${today.slice(0, 8)}01`, -1) : lastMonthEndOnOrBefore(today);
+  if (prevEnd < COUNT_REMINDER_START) return none;
   if (counts.some((c) => c.day >= prevEnd && c.full)) return none;
   if (closedShiftDays.length === 0) return none;
   return { missed: true, text: `${prevEnd.slice(5)}-ний сарын эцсийн тооллого хийгдээгүй байна.` + note };
