@@ -159,6 +159,7 @@ export default function CountingPanel({ activeClient, active }: { activeClient: 
               </button>
             ))}
           </div>
+          {current === "weekly" ? (
           <label className="flex flex-wrap items-center gap-2 text-xs text-zinc-300">
             7 хоногийн тооллого хийх гараг
             <select value={weekday} onChange={(e) => setWeekday(Number(e.target.value))} className="bg-zinc-950 border border-zinc-700 rounded-lg px-2 py-1 text-white">
@@ -170,6 +171,7 @@ export default function CountingPanel({ activeClient, active }: { activeClient: 
               <button type="button" onClick={() => void saveFrequency("weekly")} className="px-3 py-1 rounded-lg bg-white text-zinc-950 font-bold">Хадгалах</button>
             ) : null}
           </label>
+          ) : null}
         </>
       ) : null}
       {canEdit ? (
