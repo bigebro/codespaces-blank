@@ -125,6 +125,12 @@ export async function GET(request: Request) {
   const want = url.searchParams.get("want") || "settings";
   try {
     const loaded = await loadCountingSettings(session.clientId);
+    if (want === "prefill") {
+      return NextResponse.json(
+        { ok: true, gramPacks: loaded.settings.gramPacks || {}, packPrefills: await loadPackPrefills(session.clientId) },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     const today = ubDay(new Date());
     const info = await scheduleInfo(session.clientId);
     const reminder = missedCountReminder(loaded.settings, today, info.scheduleCounts, info.closedShiftDays);

@@ -109,6 +109,7 @@ export default function CountingPanel({ activeClient, active }: { activeClient: 
       const pack = d && d.packG.trim() !== "" ? { packG: Number(d.packG.replace(",", ".")), emptyBagG: Number((d.emptyBagG || "0").replace(",", ".")) } : null;
       const out = await countingPost({ action: "gramPack", ingredientId: id, pack });
       setSettings(out.settings);
+      window.dispatchEvent(new Event("operlink:counting-settings"));
       setNotice("Хадгаллаа.");
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "Хадгалж чадсангүй.");
