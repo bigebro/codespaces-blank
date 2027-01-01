@@ -3102,7 +3102,7 @@ const initKioskContext = async () => {
   const isOwner = canPostponeCount(selectedWorker?.role);
 
   return (
-    <div className={"h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden" + (step === "menu" ? " kiosk-phone-root" : "")}>
+    <div className={"h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden kiosk-count-root" + (step === "menu" ? " kiosk-phone-root" : "")}>
       {/* HEADER */}
       <header className="kiosk-phone-header w-full max-w-2xl lg:max-w-3xl flex justify-between items-center max-sm:flex-col max-sm:items-stretch max-sm:gap-2 border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
         <div className="flex items-center gap-2.5 max-sm:min-w-0">
