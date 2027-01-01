@@ -350,7 +350,7 @@ function getSimilarity(s1: string, s2: string): number {
 }
 
 export async function getAnalyticsData(
-  clientId: string = 'SF Coffee',
+  clientId: string,
   startDate?: string,
   endDate?: string
 ) {

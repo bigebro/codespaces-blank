@@ -13,6 +13,7 @@ import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
 import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, preferUncountedClose, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
 import { shiftCloserMarker } from "@/lib/shiftAccountability";
+import { bestIngredientMatch } from "@/lib/importNameMatch";
 import { ubDay } from "@/lib/ubDate";
 
 function closeRowId(shiftId: string, index: number) {
@@ -613,14 +614,18 @@ export async function POST(request: Request) {
       const qty = Number(body.qty);
       const cost = Number(body.cost) || 0;
       if (!name || !Number.isFinite(qty) || qty <= 0) return fail("Шинэ барааны нэр, тоо буруу.");
-      const { data: existing } = await supabaseAdmin
+      if (!(cost > 0)) return fail("Шинэ барааны үнийг оруулна уу. Үнэгүй бараа бүртгэхгүй.", 400);
+      const { data: catalog } = await supabaseAdmin
         .from("ingredients")
         .select("id, name")
         .eq("client_id", worker.clientId)
-        .ilike("name", name)
-        .maybeSingle();
-      if (existing) return fail(`"${existing.name}" аль хэдийн бүртгэлтэй.`, 409);
-      const unitPrice = cost > 0 ? Math.round((cost / qty) * 100) / 100 : 0;
+        .limit(5000);
+      const near = bestIngredientMatch(name, (catalog || []) as { id: string; name: string }[]);
+      if (near && near.exact) return fail(`"${near.name}" аль хэдийн бүртгэлтэй. Тэр барааг сонгоно уу.`, 409);
+      if (near && body.confirm_similar !== true) {
+        return fail(`Ойролцоо нэртэй "${near.name}" бүртгэлтэй. Тэр бараа мөн бол буцаад сонгоно уу. Өөр бараа бол дахин батална уу.`, 409, { code: "similar_name", similar: near.name });
+      }
+      const unitPrice = Math.round((cost / qty) * 100) / 100;
       const { data: created, error } = await supabaseAdmin
         .from("ingredients")
         .insert([{ client_id: worker.clientId, name, unit, unit_price: unitPrice, current_stock: 0 }])

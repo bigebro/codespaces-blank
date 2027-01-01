@@ -1,3 +1,5 @@
+import { aiRateLimit, AI_LIMIT_MESSAGE } from "@/lib/rateLimit";
+import { scrubInternalNames } from "@/ai/runtime/scrubToolNames";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "../../../lib/supabaseAdmin";
 import { parseOperationalText, parseReceiptImage } from "../../../lib/gemini";
@@ -137,6 +139,9 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
+    if (aiRateLimit(`kiosk-ai:${clientId}:${userId || "anon"}`).limited) {
+      return NextResponse.json({ success: false, message: AI_LIMIT_MESSAGE }, { status: 429 });
+    }
     const blocked = await subscriptionBlockMessage(clientId);
 
     const text = (body.text || body.payloadText || body.input || "").trim();
@@ -253,7 +258,7 @@ export async function POST(request: Request) {
       if (cached) {
         return NextResponse.json({
           success: true,
-          translation: cached.translated_text,
+          translation: scrubInternalNames(String(cached.translated_text || "")),
         });
       }
 
@@ -330,7 +335,7 @@ Text to translate: "${original}"`;
           { onConflict: "client_id,original_text" },
         );
 
-        return NextResponse.json({ success: true, translation: translated });
+        return NextResponse.json({ success: true, translation: scrubInternalNames(translated) });
       }
 
       return NextResponse.json({ success: false, translation: original });
@@ -806,7 +811,7 @@ ${JSON.stringify(unmatched)}`;
           console.error("CFO Agent Execution Error:", agentErr);
           return NextResponse.json({
             success: false,
-            message: getFriendlyErrorMessage(agentErr.message || String(agentErr)),
+            message: scrubInternalNames(getFriendlyErrorMessage(agentErr.message || String(agentErr))),
           });
         }
       }
@@ -822,7 +827,7 @@ ${JSON.stringify(unmatched)}`;
     console.error("Kiosk AI Global Error:", error);
     return NextResponse.json({
       success: false,
-      message: getFriendlyErrorMessage(error.message || String(error)),
+      message: scrubInternalNames(getFriendlyErrorMessage(error.message || String(error))),
     });
   }
 }

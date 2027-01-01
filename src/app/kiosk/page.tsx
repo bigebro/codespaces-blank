@@ -4789,6 +4789,7 @@ const initKioskContext = async () => {
                               ? "10,000₮-өөс дээш бол зураг хавсаргана уу"
                               : "Зураг хавсаргах нь сайн дурынх"}
                         </p>
+                        <p className="text-[11px] text-zinc-500 text-center">Баримтыг бүтнээр нь, тэгш, гэрэлтэй газар авна уу. Бичиг нь тод уншигдах ёстой.</p>
                       </div>
                     </div>
                   )}
@@ -5474,13 +5475,22 @@ queueKioskLogs({
                             );
                           }
 
-                          const saved = await kioskOps("ingredient.create", {
+                          const createPayload = {
                             name: nameToSave,
                             unit: unitToSave,
                             qty,
                             cost,
                             image_url: uploadedUrl,
-                          });
+                          };
+                          let saved: any;
+                          try {
+                            saved = await kioskOps("ingredient.create", createPayload);
+                          } catch (createErr: any) {
+                            if (createErr?.data?.code !== "similar_name") throw createErr;
+                            const ok = await kioskConfirm(`${createErr.message}\n\nШинэ бараа болгон үүсгэх үү?`);
+                            if (!ok) throw new Error(`"${createErr.data.similar || ""}" барааг сонгоно уу.`);
+                            saved = await kioskOps("ingredient.create", { ...createPayload, confirm_similar: true });
+                          }
                           if (saved.logId) {
                             setRecentToast({
                               id: saved.logId,

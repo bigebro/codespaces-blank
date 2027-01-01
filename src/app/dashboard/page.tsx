@@ -1729,11 +1729,17 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         setUserPhone(session.user.user_metadata.phone);
       }
 
-      const realBranch = (
+      // Кафе тодорхойгүй бол өөр кафейн (SF Coffee) өгөгдлийг харуулахгүй.
+      const realBranch = String(
         profile?.client_id ||
         session.user.user_metadata?.client_id ||
-        "SF Coffee"
+        ""
       ).trim();
+      if (!realBranch) {
+        setIsAuthChecking(false);
+        setTabFromUrlReady(true);
+        return;
+      }
 
       if (realBranch) {
         setUserClient(realBranch);
