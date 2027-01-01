@@ -6,6 +6,7 @@ import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import { bottledDrinkIdsByCategory, partitionBottledDrinks } from "@/lib/countGroups";
 import { loadCountingSettings } from "@/lib/countingSettingsLoad";
+import { loadPackPrefills } from "@/lib/packPrefillLoad";
 import { isCoffeeOrMilk, missedCountReminder, planForToday, rankByValue, type PlanKind } from "@/lib/countingSettings";
 import { ubDay } from "@/lib/ubDate";
 
@@ -251,15 +252,26 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   const dailySize = Math.min(dailyOrder.length, Math.min(5, Math.max(3, Math.ceil(dailyOrder.length * 0.2))));
   // Өдрийн тооллогыг 3–5 бараагаар хязгаарлана (Гол бараа эхэндээ орно).
   const keyRows = dailyOrder.filter((row) => row.is_critical);
-  const dailyRows = [
-    ...keyRows,
-    ...dailyOrder.filter((row) => !row.is_critical),
-  ].slice(0, dailySize);
-  const dailyIds = new Set(dailyRows.map((row) => row.id));
-  let pickedIds = dailyOrder.filter((row) => dailyIds.has(row.id)).map((row) => row.id);
+  // Кофе, сүү үргэлж орно. Дараа нь «Гол» бараа, дараа нь хамгийн удаан тоологдоогүй нь. Дээд тал нь 5,
+  // гэхдээ кофе, сүү дангаараа 5-аас олон бол бүгдийг нь оруулна.
+  const coffeeMilkRows = dailyOrder.filter((row) => isCoffeeOrMilk(row.name));
+  const dailyLimit = Math.max(dailySize, coffeeMilkRows.length);
+  const dailyPick: typeof dailyOrder = [];
+  const dailyPickIds = new Set<string>();
+  const addDaily = (row: (typeof dailyOrder)[number]) => {
+    if (dailyPick.length >= dailyLimit || dailyPickIds.has(row.id)) return;
+    dailyPick.push(row);
+    dailyPickIds.add(row.id);
+  };
+  coffeeMilkRows.forEach(addDaily);
+  keyRows.forEach(addDaily);
+  dailyOrder.forEach(addDaily);
+  const dailyRows = dailyOrder.filter((row) => dailyPickIds.has(row.id));
+  let pickedIds = dailyRows.map((row) => row.id);
 
   // Эзний тооллогын сонголт (features.counting). Сонгоогүй бол хуучин 3–5 бараа хэвээр.
   const { settings, features: countingFeatures } = await loadCountingSettings(clientId);
+  const packPrefills = Object.keys(settings.gramPacks || {}).length ? await loadPackPrefills(clientId, now) : {};
   const trainingReference = (countingFeatures as any)?.training?.showReferenceStock === true;
   const today = ubDay(now);
   const perDay = new Map<string, Set<string>>();
@@ -279,13 +291,9 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   const planKind: PlanKind = schedule.kind;
   let planLabel = "";
   if (planKind === "daily") {
-    // Өдөр тутмын тооллого: Гол бараа + кофе/сүү түрүүлж орно, нийт 3–5 бараагаар хязгаарлана.
-    const prioritized = [
-      ...dailyOrder.filter((row) => row.is_critical),
-      ...dailyOrder.filter((row) => !row.is_critical && isCoffeeOrMilk(row.name)),
-      ...dailyOrder.filter((row) => !row.is_critical && !isCoffeeOrMilk(row.name)),
-    ];
-    pickedIds = prioritized.slice(0, dailySize).map((row) => row.id);
+    // Өдөр тутмын тооллого: кофе, сүү үргэлж орно, дараа нь Гол бараа, нийт 3–5 бараа (кофе/сүү олон бол илүү).
+    // Дээрх dailyRows: кофе/сүү эхэнд, дараа нь «Гол», дараа нь удаан тоологдоогүй нь.
+    pickedIds = dailyRows.map((row) => row.id);
     planLabel = "Өнөөдрийн тооллого (" + pickedIds.length + " бараа)";
   } else if (planKind === "weekly") {
     const ranked = rankByValue(regularRows.map((row) => ({
@@ -465,6 +473,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       lastPurchaseQty: lastPurchaseQty.get(id) ?? null,
       isKey: Boolean(ing.is_critical),
       gramPack: settings.gramPacks[id] || null,
+      packPrefill: settings.gramPacks[id] ? packPrefills[id] || null : null,
       referenceStock: trainingReference && ing.current_stock != null ? Number(ing.current_stock) : null,
     };
   }

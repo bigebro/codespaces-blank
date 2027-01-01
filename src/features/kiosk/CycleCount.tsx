@@ -368,7 +368,7 @@ export default function CycleCount({
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
                 {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
-                <PackCountFields pack={item.gramPack} unit={item.unit} value={value} onChange={setValue} />
+                <PackCountFields key={item.id} pack={item.gramPack} unit={item.unit} value={value} onChange={setValue} prefill={item.packPrefill ?? null} forceReal={recounting} />
               </div>
             ) : showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">

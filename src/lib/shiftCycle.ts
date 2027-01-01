@@ -502,6 +502,8 @@ export type CycleItem = {
   isKey?: boolean;
   /** Грамм барааны баглааны тооллого. */
   gramPack?: { packG: number; emptyBagG: number } | null;
+  /** Битүү баглааны урьдчилсан тоо. */
+  packPrefill?: import("@/lib/packPrefill").PackPrefill | null;
   /** Сургалтын горимд харуулах системийн үлдэгдэл. */
   referenceStock?: number | null;
 };

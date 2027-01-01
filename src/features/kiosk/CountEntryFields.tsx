@@ -7,6 +7,7 @@ import { showRoughCount } from "@/lib/roughCount";
 import PackCountFields from "@/features/kiosk/PackCountFields";
 import { isGramUnit } from "@/lib/packCount";
 import type { GramPack } from "@/lib/countingSettings";
+import type { PackPrefill } from "@/lib/packPrefill";
 
 type Item = {
   bottle_count_enabled?: boolean | null;
@@ -24,6 +25,8 @@ type Item = {
   unit?: string;
   gramPack?: GramPack | null;
   gram_pack?: GramPack | null;
+  pack_prefill?: PackPrefill | null;
+  packPrefill?: PackPrefill | null;
 };
 
 export default function CountEntryFields({
@@ -62,7 +65,17 @@ export default function CountEntryFields({
   }
   const gramPack = item.gramPack ?? item.gram_pack ?? null;
   if (gramPack && isGramUnit(item.unit)) {
-    return <PackCountFields compact={compact} disabled={disabled} pack={gramPack} unit={item.unit} value={raw} onChange={onChange} />;
+    return (
+      <PackCountFields
+        compact={compact}
+        disabled={disabled}
+        pack={gramPack}
+        unit={item.unit}
+        value={raw}
+        onChange={onChange}
+        prefill={item.packPrefill ?? item.pack_prefill ?? null}
+      />
+    );
   }
   if (showRoughCount(item, false)) {
     return (
