@@ -175,6 +175,78 @@ export function missedCountReminder(settings: CountingSettings, today: string, c
   return { missed: true, text: `${prevEnd.slice(5)}-ний сарын эцсийн тооллого хийгдээгүй байна.` + note };
 }
 
+/** Хоёр YYYY-MM-DD өдрийн зөрүү (хоногоор). */
+export function daysBetween(fromDay: string, toDay: string): number {
+  const a = Date.parse(`${fromDay}T00:00:00Z`);
+  const b = Date.parse(`${toDay}T00:00:00Z`);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.round((b - a) / 86_400_000);
+}
+
+export type NoCountAlertStatus = {
+  overdue: boolean;
+  days: number;
+  lastCountDay: string | null;
+  title: string;
+  body: string;
+};
+
+/** 2 хоног дараалан тооллого хийгдээгүй үед эзэнд анхааруулах шалгалт. */
+export function noCountTwoDaysStatus(
+  settings: CountingSettings,
+  today: string,
+  counts: ScheduleCount[],
+  closedShiftDays: string[],
+  hasIngredients: boolean,
+): NoCountAlertStatus {
+  const ok: NoCountAlertStatus = { overdue: false, days: 0, lastCountDay: null, title: "", body: "" };
+  if (!hasIngredients || today < COUNT_REMINDER_START) return ok;
+  if (settings.frequency === "month_end") return ok;
+
+  const validCountDays = counts.map((c) => c.day).filter((d) => Boolean(d) && d <= today).sort();
+  const lastCountDay = validCountDays.length ? validCountDays[validCountDays.length - 1] : null;
+
+  if (settings.frequency === "weekly") {
+    const due = lastWeekdayOnOrBefore(addDaysStr(today, -1), settings.weekday);
+    if (due < COUNT_REMINDER_START) return ok;
+    if (closedShiftDays.length === 0) return ok;
+    if (lastCountDay && lastCountDay >= due) return ok;
+    const daysLate = daysBetween(due, today);
+    if (daysLate < 2) return ok;
+    return {
+      overdue: true,
+      days: daysLate,
+      lastCountDay,
+      title: "2 хоног тооллого хийгдсэнгүй",
+      body: `${due.slice(5)}-ний 7 хоногийн тооллого хийгдээгүй ${daysLate} хоног өнгөрлөө. Өнөөдөр таблет эсвэл Агуулах хэсгээс тооллогоо хийнэ үү.`,
+    };
+  }
+
+  // daily эсвэл тохиргоо сонгоогүй (хуучин өдөр тутмын горим)
+  if (lastCountDay) {
+    const gapDays = daysBetween(lastCountDay, today);
+    if (gapDays < 2) return ok;
+    return {
+      overdue: true,
+      days: gapDays,
+      lastCountDay,
+      title: "2 хоног тооллого хийгдсэнгүй",
+      body: `Сүүлийн тооллого ${lastCountDay}-нд хийгдсэнээс хойш ${gapDays} хоног өнгөрлөө. Өнөөдөр таблет эсвэл Агуулах хэсгээс тооллогоо хийнэ үү.`,
+    };
+  }
+
+  // Хэзээ ч тооллого хийгдээгүй: ядаж 1 хаагдсан ээлж байгаа бөгөөд COUNT_REMINDER_START-аас хойш 2+ өдөр болсон бол анхааруулна.
+  if (closedShiftDays.length === 0) return ok;
+  if (daysBetween(COUNT_REMINDER_START, today) < 1) return ok;
+  return {
+    overdue: true,
+    days: 2,
+    lastCountDay: null,
+    title: "2 хоног тооллого хийгдсэнгүй",
+    body: "Сүүлийн 2 хоногт агуулахын тооллого хийгдсэнгүй. Таблет эсвэл Агуулах хэсгээс анхны тооллогоо хийнэ үү.",
+  };
+}
+
 export function isCoffeeOrMilk(name: string) {
   const n = String(name || "").toLowerCase();
   return /кофе|coffee|эспрессо|espresso|сүү|milk/.test(n);

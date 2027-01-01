@@ -5,6 +5,7 @@ import { countPrecheck, loadCountingSettings, saveCountingFeatures } from "@/lib
 import {
   mergeCountingSettings,
   missedCountReminder,
+  noCountTwoDaysStatus,
   type CountFrequency,
   type GramPack,
 } from "@/lib/countingSettings";
@@ -47,6 +48,7 @@ async function scheduleInfo(clientId: string) {
   return {
     scheduleCounts: [...perDay.entries()].map(([day, ids]) => ({ day, full: ids.size >= fullNeed })),
     closedShiftDays: shifts.map((s) => ubDay(s.end_time || s.start_time)),
+    hasIngredients: (ingredients.count || 0) > 0,
   };
 }
 
@@ -125,11 +127,15 @@ export async function GET(request: Request) {
     const today = ubDay(new Date());
     const info = await scheduleInfo(session.clientId);
     const reminder = missedCountReminder(loaded.settings, today, info.scheduleCounts, info.closedShiftDays);
+    const noCount = noCountTwoDaysStatus(loaded.settings, today, info.scheduleCounts, info.closedShiftDays, info.hasIngredients);
     const body: Record<string, unknown> = {
       ok: true,
       settings: loaded.settings,
       storageOk: loaded.ok,
       reminder: reminder.missed ? reminder.text : null,
+      noCountAlert: noCount.overdue
+        ? { days: noCount.days, lastCountDay: noCount.lastCountDay, title: noCount.title, body: noCount.body }
+        : null,
       canEdit: session.role === "owner",
       trainingReference: (loaded.features as any)?.training?.showReferenceStock === true,
     };
