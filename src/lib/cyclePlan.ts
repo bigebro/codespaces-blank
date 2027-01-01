@@ -5,6 +5,9 @@ import { movedSinceLastCount, recipeUsageEvents } from "@/lib/betweenCounts";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import { partitionBottledDrinks } from "@/lib/countGroups";
+import { loadCountingSettings } from "@/lib/countingSettingsLoad";
+import { isCoffeeOrMilk, missedCountReminder, planForToday, rankByValue, type PlanKind } from "@/lib/countingSettings";
+import { ubDay } from "@/lib/ubDate";
 
 type CountRow = {
   id: string;
@@ -51,7 +54,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
         return await fetchRows((from, to) =>
           supabaseAdmin
             .from("ingredients")
-            .select("id, name, unit, unit_price, bottle_count_enabled, density_g_per_ml, par_level, allow_rough_count, is_critical, last_counted_at")
+            .select("id, name, unit, unit_price, current_stock, bottle_count_enabled, density_g_per_ml, par_level, allow_rough_count, is_critical, last_counted_at")
             .eq("client_id", clientId)
             .order("name", { ascending: true })
             .range(from, to),
@@ -242,8 +245,53 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   const keyRows = dailyOrder.filter((row) => row.is_critical);
   const dailyRows = [...keyRows, ...dailyOrder.filter((row) => !row.is_critical).slice(0, Math.max(0, dailySize - keyRows.length))];
   const dailyIds = new Set(dailyRows.map((row) => row.id));
-  const pickedIds = dailyOrder.filter((row) => dailyIds.has(row.id)).map((row) => row.id);
+  let pickedIds = dailyOrder.filter((row) => dailyIds.has(row.id)).map((row) => row.id);
+
+  // Эзний тооллогын сонголт (features.counting). Сонгоогүй бол хуучин 3–5 бараа хэвээр.
+  const { settings } = await loadCountingSettings(clientId);
+  const today = ubDay(now);
+  const perDay = new Map<string, Set<string>>();
+  for (const row of counts) {
+    if (!row.ingredient_id || !row.date) continue;
+    const d = ubDay(row.date);
+    const set = perDay.get(d) || new Set<string>();
+    set.add(row.ingredient_id);
+    perDay.set(d, set);
+  }
+  const fullNeed = Math.max(1, Math.ceil(activeRows.length * 0.8));
+  const scheduleCounts = [...perDay.entries()].map(([day, ids]) => ({ day, full: ids.size >= fullNeed }));
+  const closedShiftDays = shifts
+    .filter((shift) => shift && shift.is_active === false)
+    .map((shift) => ubDay(shift.end_time || shift.start_time || now));
+  const schedule = planForToday(settings, today, scheduleCounts);
+  const planKind: PlanKind = schedule.kind;
+  let planLabel = "";
+  if (planKind === "daily") {
+    const ids = new Set(pickedIds);
+    for (const row of regularRows) if (isCoffeeOrMilk(row.name)) ids.add(row.id);
+    pickedIds = dailyOrder.filter((row) => ids.has(row.id)).map((row) => row.id);
+    for (const row of regularRows) if (ids.has(row.id) && !pickedIds.includes(row.id)) pickedIds.push(row.id);
+    planLabel = "Өнөөдрийн тооллого (" + pickedIds.length + " бараа)";
+  } else if (planKind === "weekly") {
+    const ranked = rankByValue(regularRows.map((row) => ({
+      id: row.id as string,
+      name: String(row.name),
+      unitPrice: Number(row.unit_price) > 0 ? Number(row.unit_price) : null,
+      qty: row.current_stock == null ? null : Number(row.current_stock),
+      purchaseValue: purchaseValue.get(row.id) || 0,
+    })));
+    pickedIds = ranked.slice(0, Math.min(ranked.length, 15)).map((row) => row.id);
+    planLabel = "7 хоногийн тооллого (" + pickedIds.length + " бараа)";
+  } else if (planKind === "month_full") {
+    pickedIds = activeRows.map((row) => row.id);
+    planLabel = "Сарын эцсийн тооллого: бүх бараа (" + pickedIds.length + ")";
+  } else if (planKind === "none") {
+    pickedIds = [];
+    planLabel = settings.frequency === "weekly" ? "Өнөөдөр 7 хоногийн тооллого хийхгүй" : "Өнөөдөр тооллого хийхгүй";
+  }
   const pickedSet = new Set(pickedIds);
+  const reminder = missedCountReminder(settings, today, scheduleCounts, closedShiftDays);
+  const startingDue = !settings.startingDone && counts.length === 0;
 
   const closedShifts = [...shifts]
     .filter((shift) => shift && shift.is_active === false)
@@ -401,6 +449,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       parLevel: Number(ing.par_level) || 0,
       lastPurchaseQty: lastPurchaseQty.get(id) ?? null,
       isKey: Boolean(ing.is_critical),
+      gramPack: settings.gramPacks[id] || null,
     };
   }
 
@@ -426,9 +475,17 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   const drinksOldestDays = drinksOldestMs == null ? null : Math.floor((now.getTime() - drinksOldestMs) / 86_400_000);
   const drinksDue = drinksItems.length > 0 && (anyDrinkNever || (drinksOldestDays ?? 0) >= 7);
 
+  const noCountToday = planKind === "none";
   return {
     streak,
-    drinksItems,
+    planKind,
+    planLabel,
+    frequency: settings.frequency,
+    skipCount: noCountToday,
+    precheck: planKind === "weekly" || planKind === "month_full",
+    missedReminder: reminder.missed ? reminder.text : null,
+    startingDue,
+    drinksItems: noCountToday ? [] : drinksItems,
     drinksDue,
     drinksOldestDays,
     allItems,

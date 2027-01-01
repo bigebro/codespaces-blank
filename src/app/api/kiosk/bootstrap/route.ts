@@ -6,6 +6,7 @@ import { ubDayStartIso, ubDay } from "@/lib/ubDate";
 import { sortLogsNewestFirst } from "@/lib/logSort";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
+import { loadCountingSettings } from "@/lib/countingSettingsLoad";
 import { computeShiftStatus } from "@/lib/shiftStatus";
 
 export const dynamic = "force-dynamic";
@@ -59,11 +60,13 @@ async function loadKioskIngredients(clientId: string) {
     .order("date", { ascending: false })
     .limit(3000);
   const lastPurchase = lastPurchaseQtyByIngredient(purchases.error ? [] : (purchases.data || []));
+  const { settings: counting } = await loadCountingSettings(clientId);
   return {
     data: (result.data || []).map((row) => ({
       ...row,
       bottle_sizes: byIngredient.get(row.id) || [],
       last_purchase_qty: lastPurchase.get(row.id) ?? null,
+      gram_pack: counting.gramPacks[row.id] || null,
     })),
     error: result.error,
   };
