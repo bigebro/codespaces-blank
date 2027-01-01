@@ -1155,6 +1155,61 @@ function KioskAiChatSection({
 // =========================================================================
 // 4. MAIN COMPONENT: KIOSK PAGE
 // =========================================================================
+function kioskPhoneDay(): string {
+  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function MissedCountBanner({ text, cafe }: { text: string; cafe: string }) {
+  const day = kioskPhoneDay();
+  // Өдөр бүр давтагддаг «Өчигдрийн» сануулгыг тухайн өдрөөр нь салгаж хадгална.
+  const period = text.startsWith("Өчигдрийн ") ? day : day.slice(0, 4);
+  const storageKey = "kiosk_missed_count_dismissed:" + JSON.stringify([cafe, period, text]);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(() => {
+    try {
+      return typeof window !== "undefined" && window.localStorage.getItem(storageKey) === "1" ? storageKey : null;
+    } catch {
+      return null;
+    }
+  });
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    try {
+      setDismissedKey(window.localStorage.getItem(storageKey) === "1" ? storageKey : null);
+    } catch {
+      setDismissedKey((current) => (current === storageKey ? current : null));
+    }
+  }, [storageKey]);
+
+  const dismiss = () => {
+    setDismissedKey(storageKey);
+    try {
+      window.localStorage.setItem(storageKey, "1");
+    } catch {
+      // Хадгалалт боломжгүй үед зөвхөн энэ удаад нууна.
+    }
+  };
+
+  return (
+    <div className={"shrink-0 mb-2 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2 kiosk-missed" + (dismissedKey === storageKey ? " kiosk-missed-dismissed" : "")}>
+      <p className="text-sm font-bold text-amber-200 kiosk-desktop-notice">{text}</p>
+      <button
+        type="button"
+        className={"kiosk-missed-mobile text-amber-200" + (expanded ? " is-expanded" : "")}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span>{text}</span>
+      </button>
+      <button type="button" className="kiosk-missed-close" aria-label="Сануулгыг хаах" title="Хаах" onClick={dismiss}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
 function KioskPage() {
   const router = useRouter();
   const [step, setStep] = useState<
@@ -1257,6 +1312,20 @@ function KioskPage() {
   const [closingHour, setClosingHour] = useState<string | null>(null);
   const [closingPrevious, setClosingPrevious] = useState(false);
   // Өмнөх өдрийн нээлттэй ээлж: энгийн асуулт, цагийн ажилтны дууссан цаг.
+  const [lateInfoOpen, setLateInfoOpen] = useState(false);
+  const phoneBottomRef = useRef<HTMLDivElement>(null);
+  const [phoneBottomHeight, setPhoneBottomHeight] = useState<number | null>(null);
+  useEffect(() => {
+    if (step !== "menu") return;
+    const el = phoneBottomRef.current;
+    if (!el) return;
+    const update = () => setPhoneBottomHeight(Math.ceil(el.getBoundingClientRect().height));
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [step]);
+
   const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null }; preferUncounted?: boolean } | null>(null);
   const [endTimeAnswer, setEndTimeAnswer] = useState("");
   const [postponeClose, setPostponeClose] = useState(false);
@@ -3033,9 +3102,9 @@ const initKioskContext = async () => {
   const isOwner = canPostponeCount(selectedWorker?.role);
 
   return (
-    <div className="h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden">
+    <div className={"h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden" + (step === "menu" ? " kiosk-phone-root" : "")}>
       {/* HEADER */}
-      <header className="w-full max-w-2xl lg:max-w-3xl flex justify-between items-center max-sm:flex-col max-sm:items-stretch max-sm:gap-2 border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
+      <header className="kiosk-phone-header w-full max-w-2xl lg:max-w-3xl flex justify-between items-center max-sm:flex-col max-sm:items-stretch max-sm:gap-2 border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
         <div className="flex items-center gap-2.5 max-sm:min-w-0">
           {
             isLoadingKiosk ? (
@@ -3116,7 +3185,7 @@ const initKioskContext = async () => {
       </header>
 
       {/* MAIN CONTENT */}
-       <main className="w-full max-w-2xl lg:max-w-3xl flex-1 min-h-0 flex flex-col overflow-hidden">
+       <main className="kiosk-phone-main w-full max-w-2xl lg:max-w-3xl flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* 1. CLEAN LOADING SCREEN WHILE VERIFYING (Eliminates the glimpse!) */}
         {isLoadingKiosk ? (
           <div className="w-full h-full bg-zinc-900 p-4 rounded-3xl border border-zinc-800 space-y-3 select-none">
@@ -3601,7 +3670,10 @@ const initKioskContext = async () => {
 
         {/* 4. MAIN ACTION MENU & DIGITAL KITCHEN */}
         {step === "menu" && (
-          <div className="w-full h-full bg-zinc-900 p-3 sm:p-4 rounded-3xl border border-zinc-800 shadow-xl flex flex-col justify-between overflow-hidden relative">
+          <div
+            className="kiosk-phone-menu w-full h-full bg-zinc-900 p-3 sm:p-4 rounded-3xl border border-zinc-800 shadow-xl flex flex-col justify-between overflow-hidden relative"
+            style={phoneBottomHeight ? ({ "--kiosk-bottom-height": phoneBottomHeight + "px" } as React.CSSProperties) : undefined}
+          >
             {activeShift?.id && closingReminderDue(closingHour, new Date().toISOString()) && (
               <p className="shrink-0 mb-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-bold text-amber-100">
                 Ээлж хаах цаг боллоо ({closingHour}). Тоолоод хаана уу.
@@ -3615,11 +3687,7 @@ const initKioskContext = async () => {
             {/* СҮҮЛИЙН ҮЙЛДЭЛ (ХЭЗЭЭ Ч АЛГА БОЛОХГҮЙ, ХҮССЭН ЦАГТАА БУЦААХ БОЛОМЖТОЙ) */}
 
 
-            {missedReminder ? (
-              <div className="shrink-0 mb-2 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
-                <p className="text-sm font-bold text-amber-200">{missedReminder}</p>
-              </div>
-            ) : null}
+            {missedReminder ? <MissedCountBanner key={missedReminder} text={missedReminder} cafe={tenantClientId} /> : null}
             {lateClose?.prompt && (() => {
               // Хуучин ээлж (2+ хоногийн өмнөх) эсвэл өнөөдрийн борлуулалт эхэлсэн: «Тоолохгүй хаах» үндсэн.
               const preferUncounted = Boolean(lateClose.preferUncounted) && isOwner;
@@ -3650,11 +3718,26 @@ const initKioskContext = async () => {
                 </button>
               ) : null;
               return (
-                <div className="shrink-0 mb-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-zinc-200">{lateClose.prompt}</p>
+                <div className="kiosk-late shrink-0 mb-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="kiosk-late-text min-w-0">
+                    <p className="kiosk-desktop-notice text-sm font-bold text-zinc-200">{lateClose.prompt}</p>
+                    <div className="kiosk-late-mobile">
+                      <span className="truncate">{lateClose.prompt.replace("ээлжээ тоолоод хаах уу?", "ээлж нээлттэй")}</span>
+                      {preferUncounted && (
+                        <button
+                          type="button"
+                          className="kiosk-late-help"
+                          aria-label="Тайлбар"
+                          title="Тайлбар"
+                          aria-expanded={lateInfoOpen}
+                          onClick={() => setLateInfoOpen((v) => !v)}
+                        >
+                          ?
+                        </button>
+                      )}
+                    </div>
                     {preferUncounted && (
-                      <p className="text-xs text-zinc-400 mt-0.5">Энэ ээлж хуучин эсвэл өнөөдрийн борлуулалт эхэлсэн. Одоо тоолбол өнөөдрийн үлдэгдэл хуучин өдрийн тоо болно. Тиймээс тоолохгүй хаахыг санал болгож байна.</p>
+                      <p className={"kiosk-late-explanation text-xs text-zinc-400 mt-0.5" + (lateInfoOpen ? " is-open" : "")}>Энэ ээлж хуучин эсвэл өнөөдрийн борлуулалт эхэлсэн. Одоо тоолбол өнөөдрийн үлдэгдэл хуучин өдрийн тоо болно. Тиймээс тоолохгүй хаахыг санал болгож байна.</p>
                     )}
                   </div>
                   {preferUncounted ? uncountedBtn : countedBtn}
@@ -3663,9 +3746,9 @@ const initKioskContext = async () => {
               );
             })()}
             {/* ТОЛГОЙ БА ШУУРХАЙ ТОХИРГОО */}
-            <div className="shrink-0 space-y-2">
+            <div className="kiosk-phone-controls shrink-0 space-y-2">
               {/* 1-Р ЭГНЭЭ: АЖИЛТАН ТУСДАА + 3 АВСААРХАН ТОВЧ */}
-                           <div className="flex justify-between items-center gap-2 pb-3 border-b border-zinc-800/80 mb-3 px-1">
+                           <div className="kiosk-phone-worker flex justify-between items-center gap-2 pb-3 border-b border-zinc-800/80 mb-3 px-1">
                 {/* Ажилтан тусдаа тод статус пайзтай */}
 
                 <div className="flex items-center gap-2 bg-zinc-900 rounded-xl shadow-inner min-w-0">
@@ -3725,11 +3808,11 @@ const initKioskContext = async () => {
                 </div>
               </div>
 
-                            <details className="shrink-0 bg-zinc-950 border border-zinc-800 rounded-2xl px-3 py-2">
+                            <details className="kiosk-phone-trust shrink-0 bg-zinc-950 border border-zinc-800 rounded-2xl px-3 py-2">
                 <summary className="text-sm font-bold text-zinc-200 cursor-pointer">
                   {`Үнэн зөв ${trustMeter?.pct ?? 0}% · Баг ${countStreak ?? 0} ээлж`}
                 </summary>
-                <div className="max-h-[35vh] overflow-y-auto space-y-3 pr-1 mt-2">
+                <div className="kiosk-phone-flow max-h-[35vh] overflow-y-auto space-y-3 pr-1 mt-2">
               {trustMeter && (
                 <TruthMeter pct={trustMeter.pct} missing={trustMeter.missing} check={trustMeter.check} />
               )}
@@ -3744,7 +3827,7 @@ const initKioskContext = async () => {
                             {phase4Home?.me ? (
                 <details className="shrink-0 bg-zinc-950 border border-zinc-800 rounded-2xl px-3 py-2">
                   <summary className="text-sm font-bold text-zinc-200 cursor-pointer">Миний тоо</summary>
-                  <div className="max-h-[40vh] overflow-y-auto mt-2">
+                  <div className="kiosk-phone-flow max-h-[40vh] overflow-y-auto mt-2">
                     <OwnScore me={phase4Home.me} />
                   </div>
                 </details>
@@ -3753,7 +3836,7 @@ const initKioskContext = async () => {
               </details>
 
               {/* 4 ГОРИМ: Хаягдал / Хоол / Туршилт / Орлого */}
-              <div className="grid grid-cols-5 gap-1.5 sm:gap-2 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80">
+              <div className="kiosk-phone-tabs grid grid-cols-5 gap-1.5 sm:gap-2 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80">
                 
                  {/* 5. ТОOЛОХ (Нэмэх) */}
           <button
@@ -3966,7 +4049,7 @@ const initKioskContext = async () => {
 
 {kioskMode === "count" ? (
   /* ХУРДАН ТООЛЛОГЫН ХҮСНЭГТ (DASHBOARD ШИГ ШУУД ШИВЭХ) */
-  <div className="flex-1 min-h-0 flex flex-col bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden p-2">
+  <div className="kiosk-phone-section flex-1 min-h-0 flex flex-col bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden p-2">
     <div className="flex justify-between items-center pb-2 border-b border-zinc-800">
       <span className="text-xs font-bold text-zinc-400">Тоо бүр автоматаар хадгалагдана. Дуусмагц «Тооллого дуусгах» дарна уу.</span>
       <button
@@ -4002,7 +4085,7 @@ const initKioskContext = async () => {
           <p className="text-sm font-black text-white">Тооллого дуусгах</p>
           <p className="text-xs text-zinc-200">{summary.counted} / {summary.total} бараа тоологдсон.</p>
           {summary.uncounted.length > 0 && (
-            <div className="text-xs text-zinc-400 max-h-28 overflow-y-auto">
+            <div className="kiosk-phone-flow text-xs text-zinc-400 max-h-28 overflow-y-auto">
               <p className="font-bold text-zinc-300 mb-1">Тоолоогүй ({summary.uncounted.length}):</p>
               <p>{summary.uncounted.map((ing: any) => tName(ing.name)).join(", ")}</p>
             </div>
@@ -4031,7 +4114,7 @@ const initKioskContext = async () => {
       placeholder="Бараа хайх"
       className="mt-2 w-full bg-zinc-900 border border-zinc-800 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-zinc-700"
     />
-    <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60 pr-1">
+    <div className="kiosk-phone-flow flex-1 overflow-y-auto divide-y divide-zinc-800/60 pr-1">
       {(() => {
         const visible = ingredients.filter((ing) => !kioskSearch.trim() || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()));
         const { drinks, others } = partitionBottledDrinks(visible, drinkCategoryIds);
@@ -4070,7 +4153,7 @@ const initKioskContext = async () => {
 ) : (
  <>
    {/*  А-CLASS БАРААНУУД БА ХАЙЛТ */}
-            <div className="flex-1 min-h-0 my-1 flex flex-col overflow-hidden">
+            <div className="kiosk-phone-section flex-1 min-h-0 my-1 flex flex-col overflow-hidden">
               <div className="pb-1.5 shrink-0">
                 <input
                   type="text"
@@ -4144,7 +4227,7 @@ const initKioskContext = async () => {
                   </div>
                 );
               })()}
-              <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 gap-2 auto-rows-max">
+              <div className="kiosk-phone-flow flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 gap-2 auto-rows-max">
                 {ingredients
                   .filter((ing) => {
                     if (kioskSearch.trim()) {
@@ -4225,7 +4308,7 @@ const initKioskContext = async () => {
           
 
             {/* ДООД 3 ТОМ ТОВЧ: Даалгавар / Мөнгө гаргах / Ээлж хаах */}
-            <div className="grid grid-cols-3 gap-1.5 pt-1.5 shrink-0 border-t border-zinc-800/80">
+            <div ref={phoneBottomRef} className="kiosk-phone-bottom grid grid-cols-3 gap-1.5 pt-1.5 shrink-0 border-t border-zinc-800/80">
               <button
                 type="button"
                 onClick={openTasksScreen}
