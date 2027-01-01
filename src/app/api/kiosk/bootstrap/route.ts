@@ -6,6 +6,9 @@ import { ubDayStartIso, ubDay } from "@/lib/ubDate";
 import { sortLogsNewestFirst } from "@/lib/logSort";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
+import { loadCountingSettings } from "@/lib/countingSettingsLoad";
+import { parseClosingHour } from "@/lib/shiftAccountability";
+import { bottledDrinkIdsByCategory } from "@/lib/countGroups";
 import { computeShiftStatus } from "@/lib/shiftStatus";
 
 export const dynamic = "force-dynamic";
@@ -59,11 +62,13 @@ async function loadKioskIngredients(clientId: string) {
     .order("date", { ascending: false })
     .limit(3000);
   const lastPurchase = lastPurchaseQtyByIngredient(purchases.error ? [] : (purchases.data || []));
+  const { settings: counting } = await loadCountingSettings(clientId);
   return {
     data: (result.data || []).map((row) => ({
       ...row,
       bottle_sizes: byIngredient.get(row.id) || [],
       last_purchase_qty: lastPurchase.get(row.id) ?? null,
+      gram_pack: counting.gramPacks[row.id] || null,
     })),
     error: result.error,
   };
@@ -145,7 +150,24 @@ export async function POST(request: Request) {
           (row: { is_active?: boolean; character_role?: string }) =>
             row.is_active && row.character_role === worker.workerName,
         ) || null,
+      // Өөр ажилтны хаагдаагүй ээлж: дараагийн ажилтан тоолоод хааж болно.
+      unfinishedShift:
+        (shift.data || [])
+          .filter(
+            (row: { is_active?: boolean; character_role?: string; start_time?: string }) =>
+              row.is_active && row.character_role !== worker.workerName,
+          )
+          .sort((a: { start_time?: string }, b: { start_time?: string }) => String(a.start_time || "").localeCompare(String(b.start_time || "")))[0] || null,
+      closingHour: parseClosingHour((await loadCountingSettings(worker.clientId)).features),
       todayLogs: sortLogsNewestFirst(todayLogs.data || []),
+      bottledDrinkIds: await (async () => {
+        try {
+          const { data: drinkProducts } = await supabaseAdmin.from("products").select("name, category").eq("client_id", worker.clientId).limit(5000);
+          return [...bottledDrinkIdsByCategory(drinkProducts || [], recipes.data || [])];
+        } catch {
+          return [];
+        }
+      })(),
     });
     if (shared) markSharedDevice(res);
     return res;

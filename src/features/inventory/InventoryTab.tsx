@@ -10,8 +10,10 @@ import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchem
 import { resolveCountValue, sizesFromIngredient } from "@/lib/bottleCount";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import CountEntryFields from "@/features/kiosk/CountEntryFields";
-import { BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "@/lib/countGroups";
+import { BOTTLED_DRINK_GROUP_MN, bottledDrinkIdsByCategory, partitionBottledDrinks } from "@/lib/countGroups";
 import { Pagination } from "@/components/shared/ListSearch";
+import CountingPanel, { countingGet, countingPost } from "@/features/inventory/CountingPanel";
+import type { GramPack } from "@/lib/countingSettings";
 
 const INV_PAGE = 20;
 
@@ -50,6 +52,22 @@ export default function InventoryTab({
   active = true,
 }: InventoryTabProps) {
   // Дотоод төлөвүүд:
+  const [drinkCategoryIds, setDrinkCategoryIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!activeClient) return;
+    let cancelled = false;
+    (async () => {
+      const [products, recipes] = await Promise.all([
+        supabase.from("products").select("name, category").eq("client_id", activeClient).limit(5000),
+        supabase.from("recipes").select("product_name, ingredient_id").eq("client_id", activeClient).limit(5000),
+      ]);
+      if (!cancelled) setDrinkCategoryIds(bottledDrinkIdsByCategory(products.data || [], recipes.data || []));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClient]);
+  const [orderCopyNote, setOrderCopyNote] = useState("");
   const [invSearch, setInvSearch] = useState("");
   const [invPageState, setInvPageState] = useState<{ page: number; key: string }>({ page: 1, key: "" });
   const [invFilter, setInvFilter] = useState<"all" | "low" | "critical">("all");
@@ -65,6 +83,16 @@ export default function InventoryTab({
   const fromGuide = useCatchupCountGuide();
   const [bottleSizes, setBottleSizes] = useState<Record<string, any[]>>({});
   const [lastPurchaseQty, setLastPurchaseQty] = useState<Record<string, number>>({});
+  const [gramPacks, setGramPacks] = useState<Record<string, GramPack>>({});
+  // B3: бүтэн тооллогын өмнөх борлуулалт, орлогын шалгалт.
+  const [precheck, setPrecheck] = useState<{ missingDays: string[]; lastPurchaseDay: string | null } | null>(null);
+  const [precheckDone, setPrecheckDone] = useState(false);
+  const [purchaseAnswer, setPurchaseAnswer] = useState<"" | "yes" | "no">("");
+  // B4: хол зөрсөн барааг дахин тоолох.
+  const [recountIds, setRecountIds] = useState<string[]>([]);
+  const [recountAsked, setRecountAsked] = useState<Record<string, number>>({});
+  const [stillOff, setStillOff] = useState<{ id: string; name: string; direction: "more" | "less" }[]>([]);
+  const [uncertain, setUncertain] = useState(false);
   const draftReadyRef = useRef("");
   const draftKey = activeClient ? countDraftKey(activeClient, "manager_grid") : "";
 
@@ -103,6 +131,12 @@ export default function InventoryTab({
     if (!window.confirm("Оруулсан бүх тоог устгаж, тооллогыг шинээр эхлэх үү?")) return;
     if (draftKey) clearCountDraft(draftKey);
     setBulkStock({});
+    setPrecheckDone(false);
+    setPurchaseAnswer("");
+    setRecountIds([]);
+    setRecountAsked({});
+    setStillOff([]);
+    setUncertain(false);
     setDraftNote(false);
     setShowFinish(false);
     setMarkBaseline(false);
@@ -197,8 +231,72 @@ export default function InventoryTab({
       alert(`Хадгалагдсангүй: ${error.message}`);
     }
   };
-// GRID ТООЛЛОГО БӨӨНӨӨР ХАДГАЛАХ
-  const handleBulkSave = async () => {
+  useEffect(() => {
+    if (!activeClient || !active) return;
+    let cancelled = false;
+    countingGet("count")
+      .then((out) => {
+        if (cancelled) return;
+        setGramPacks(out.settings?.gramPacks || {});
+        setPrecheck(out.precheck || null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClient, active]);
+
+  const resolvedQty = (id: string) => {
+    const val = bulkStock[id];
+    if (val === undefined || !isDraftFilled(val)) return null;
+    const ing = ingredients.find((i) => i.id === id);
+    if (!ing) return null;
+    const r = resolveCountValue(val, { ...ing, bottle_sizes: bottleSizes[id] || ing.bottle_sizes || [], gram_pack: gramPacks[id] || null, last_purchase_qty: lastPurchaseQty[id] ?? ing.last_purchase_qty });
+    return r.ok ? r.quantity : null;
+  };
+
+  /** Хадгалахын өмнө: эхлээд борлуулалт/орлогын шалгалт, дараа нь хол зөрсөн барааг дахин тоолуулна. Хадгалахыг хэзээ ч хориглохгүй. */
+  const beforeFinalSave = async () => {
+    if (!fromGuide && !precheckDone && precheck) {
+      setPrecheckDone(true);
+      return;
+    }
+    const entered: { id: string; qty: number }[] = [];
+    for (const id of Object.keys(bulkStock)) {
+      const q = resolvedQty(id);
+      if (q != null) entered.push({ id, qty: q });
+    }
+    try {
+      const out = await countingPost({ action: "review", counts: entered });
+      const off: { id: string; name: string; direction: "more" | "less" }[] = out.off || [];
+      const needRecount = off.filter((o) => recountAsked[o.id] == null);
+      if (needRecount.length > 0) {
+        const asked = { ...recountAsked };
+        const nextStock = { ...bulkStock };
+        for (const o of needRecount) {
+          asked[o.id] = entered.find((e) => e.id === o.id)?.qty ?? 0;
+          nextStock[o.id] = "";
+        }
+        setRecountAsked(asked);
+        setBulkStock(nextStock);
+        setRecountIds(needRecount.map((o) => o.id));
+        setShowFinish(false);
+        return;
+      }
+      const again = off.filter((o) => recountAsked[o.id] != null);
+      if (again.length > 0 && stillOff.length === 0) {
+        setStillOff(again);
+        return;
+      }
+      if (again.length > 0) setUncertain(true);
+    } catch {
+      // Шалгаж чадаагүй бол хадгалахыг зогсоохгүй.
+    }
+    await handleBulkSave(stillOff.length > 0 || purchaseAnswer === "yes");
+  };
+
+  // GRID ТООЛЛОГО БӨӨНӨӨР ХАДГАЛАХ
+  const handleBulkSave = async (markUncertain = false) => {
     // 1. ХАДГАЛАХААС ӨМНӨХ УХААЛАГ ШАЛГАЛТУУД (SMART GUARDRAILS)
     const resolvedCounts: Record<string, { quantity: number; method: "bottle" | "exact" | "rough"; detail?: Record<string, unknown> }> = {};
     for (const id of Object.keys(bulkStock)) {
@@ -208,7 +306,7 @@ export default function InventoryTab({
       const ing = ingredients.find((i) => i.id === id);
       if (!ing) continue;
       const item = { ...ing, bottle_sizes: bottleSizes[id] || ing.bottle_sizes || [] };
-      const resolved = resolveCountValue(val, { ...item, bottle_sizes: bottleSizes[id] || item.bottle_sizes, last_purchase_qty: lastPurchaseQty[id] ?? item.last_purchase_qty });
+      const resolved = resolveCountValue(val, { ...item, bottle_sizes: bottleSizes[id] || item.bottle_sizes, gram_pack: gramPacks[id] || null, last_purchase_qty: lastPurchaseQty[id] ?? item.last_purchase_qty });
       if (!resolved.ok) {
         alert(`Алдаа: [${ing.name}] ${resolved.error}`);
         return;
@@ -264,7 +362,7 @@ export default function InventoryTab({
             quantity: resolved.quantity,
             type: "count",
             count_method: resolved.method,
-            count_detail: resolved.detail ?? {},
+            count_detail: { ...(resolved.detail ?? {}), ...(markUncertain || uncertain ? { uncertain: true } : {}) },
             notes: `${saveBaseline ? `${BASELINE_LABEL} (Менежер Grid)` : "Гараар Тоолсон Үлдэгдэл (Менежер Grid)"}${resolved.method === "bottle" ? `: ${resolved.quantity} мл` : ""}`,
             ...(saveBaseline ? { incident_type: BASELINE_COUNT } : {}),
             date: currentDate,
@@ -316,6 +414,7 @@ export default function InventoryTab({
 
   return (
     <>
+      <CountingPanel activeClient={activeClient} active={active} />
       <div className="bg-zinc-900/50 p-5 rounded-2xl border border-zinc-800 w-full overflow-hidden">
         {/* ДЭЭД ЭГНЭЭ: Гарчиг + Хадгалах товч (Баруун буланд байнга ил харагдана) */}
         <div className="flex justify-between items-center pb-4 border-b border-zinc-800 gap-4">
@@ -347,6 +446,13 @@ export default function InventoryTab({
             </div>
           </div>
         )}
+        {recountIds.length > 0 ? (
+          <div className="mt-3 bg-zinc-950 border border-amber-500/40 rounded-xl p-3 space-y-1">
+            <p className="text-sm font-black text-amber-200">Эдгээр барааг дахин тоолно уу:</p>
+            <p className="text-sm text-zinc-200">{recountIds.map((id) => ingredients.find((i) => i.id === id)?.name || "Бараа").join(", ")}</p>
+            <p className="text-xs text-zinc-400">Тооллого өмнөх тоо болон хөдөлгөөнтэй хол зөрж байна. Дахин тоолоод «Тооллого дуусгах» дарна уу.</p>
+          </div>
+        ) : null}
         {showFinish && (() => {
           const summary = countSummary(ingredients, bulkStock);
           return (
@@ -399,6 +505,37 @@ export default function InventoryTab({
                   </div>
                 </div>
               )}
+              {!fromGuide && precheckDone && precheck ? (
+                <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-3 space-y-2">
+                  <p className="text-sm font-black text-white">Тоолохын өмнөх шалгалт</p>
+                  {precheck.missingDays.length > 0 ? (
+                    <p className="text-sm text-zinc-200">
+                      Борлуулалт ороогүй өдрүүд: {precheck.missingDays.map((d) => d.slice(5)).join(", ")}. Z тайлангаа нэмэх эсвэл «Тайлангаа гүйцээх» хэсэгт «Борлуулалт байгаагүй» гэж тэмдэглэнэ үү.
+                    </p>
+                  ) : (
+                    <p className="text-sm text-zinc-300">Борлуулалт ороогүй өдөр алга.</p>
+                  )}
+                  <p className="text-sm text-zinc-200">
+                    Оруулаагүй худалдан авалт бий юу? Сүүлийн орлого: {precheck.lastPurchaseDay ? precheck.lastPurchaseDay.slice(5) : "—"}
+                  </p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => setPurchaseAnswer("no")} className={"px-3 py-1.5 rounded-lg text-xs font-bold " + (purchaseAnswer === "no" ? "bg-white text-zinc-950" : "bg-zinc-800 text-zinc-200")}>Үгүй, бүгд орсон</button>
+                    <button type="button" onClick={() => setPurchaseAnswer("yes")} className={"px-3 py-1.5 rounded-lg text-xs font-bold " + (purchaseAnswer === "yes" ? "bg-white text-zinc-950" : "bg-zinc-800 text-zinc-200")}>Тийм, оруулаагүй бий</button>
+                  </div>
+                  {purchaseAnswer === "yes" ? <p className="text-xs text-amber-200">Эхлээд худалдан авалтаа оруулбал тооллогын дүн илүү үнэн болно. Одоо хадгалбал үр дүн тодорхойгүй гэж тэмдэглэнэ.</p> : null}
+                </div>
+              ) : null}
+              {stillOff.length > 0 ? (
+                <div className="bg-zinc-900 border border-amber-500/40 rounded-xl p-3 space-y-1">
+                  {stillOff.some((o) => o.direction === "more") ? (
+                    <p className="text-sm text-amber-200">Хүлээгдэж буйгаас их гарсан бараа: {stillOff.filter((o) => o.direction === "more").map((o) => o.name).join(", ")}. Мартсан худалдан авалт байгаа эсэхийг шалгана уу.</p>
+                  ) : null}
+                  {stillOff.some((o) => o.direction === "less") ? (
+                    <p className="text-sm text-amber-200">Хүлээгдэж буйгаас бага гарсан бараа: {stillOff.filter((o) => o.direction === "less").map((o) => o.name).join(", ")}. Ороогүй борлуулалт, дараа нь хаягдлаа шалгана уу.</p>
+                  ) : null}
+                  <p className="text-xs text-zinc-400">Дахин «Хадгалах» дарвал хадгална. Үр дүн тодорхойгүй гэж тэмдэглэнэ.</p>
+                </div>
+              ) : null}
               <div className="flex gap-2 justify-end">
                 <button
                   type="button"
@@ -413,7 +550,7 @@ export default function InventoryTab({
                 </button>
                 <button
                   type="button"
-                  onClick={handleBulkSave}
+                  onClick={() => void beforeFinalSave()}
                   disabled={isSavingBulk || summary.counted === 0 || (baselineAsk && !fromGuide)}
                   className="px-4 py-2 rounded-xl bg-white text-zinc-950 text-sm font-black disabled:opacity-40"
                 >
@@ -486,6 +623,36 @@ export default function InventoryTab({
         <p className="text-xs text-zinc-400 px-1 pb-2">
           Барааны нэрний өмнөх одыг дарвал «Гол бараа» болно. Гол бараа таблетын ээлж хаах тооллогод бүгд заавал орно.
         </p>
+        <div className="flex items-center gap-2 px-1 pb-2">
+          <button
+            type="button"
+            onClick={async () => {
+              const lines = ingredients
+                .filter((ing: any) => ing.client_id === activeClient)
+                .map((ing: any) => {
+                  const suggested = Number(liveAnalytics?.all_inventory_data?.find((i: any) => i.id === ing.id || i.name === ing.name)?.suggested_order) || 0;
+                  return { name: ing.name, unit: ing.unit, suggested };
+                })
+                .filter((row: { suggested: number }) => row.suggested > 0)
+                .map((row: { name: string; unit: string; suggested: number }) => `${row.name}: ${row.suggested} ${row.unit}`);
+              if (!lines.length) {
+                setOrderCopyNote("Захиалах бараа алга.");
+                return;
+              }
+              const text = ["Захиалга", ...lines].join("\n");
+              try {
+                await navigator.clipboard.writeText(text);
+                setOrderCopyNote(`Хууллаа: ${lines.length} бараа. Нийлүүлэгч рүү буулгаж болно.`);
+              } catch {
+                setOrderCopyNote("Хуулж чадсангүй. Дахин оролдоно уу.");
+              }
+            }}
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-bold text-zinc-100"
+          >
+            Захиалга хуулах
+          </button>
+          {orderCopyNote && <span className="text-xs text-zinc-400">{orderCopyNote}</span>}
+        </div>
         {!loading && ingredients.length === 0 ? (
           <div className="py-12 text-center">
             <p className="text-sm font-bold text-zinc-200">Тоолох түүхий эд алга.</p>
@@ -544,7 +711,7 @@ export default function InventoryTab({
                   const invTotalPages = Math.max(1, Math.ceil(visible.length / INV_PAGE));
                   const invPage = Math.min(Math.max(1, invPageState.key === invResetKey ? invPageState.page : 1), invTotalPages);
                   const pageVisible = visible.slice((invPage - 1) * INV_PAGE, invPage * INV_PAGE);
-                  const { drinks, others } = partitionBottledDrinks(pageVisible);
+                  const { drinks, others } = partitionBottledDrinks(pageVisible, drinkCategoryIds);
                   const rows: Array<{ kind: "heading"; label: string } | { kind: "item"; ing: any }> = [];
                   if (drinks.length) {
                    rows.push({ kind: "heading", label: BOTTLED_DRINK_GROUP_MN });
@@ -793,8 +960,9 @@ export default function InventoryTab({
                         <td className="py-2.5 px-3 text-right">
                           <CountEntryFields
                             compact
-                            item={{
+                              item={{
                               ...ing,
+                              gram_pack: gramPacks[ing.id] || null,
                               bottle_sizes: bottleSizes[ing.id] || [],
                               last_purchase_qty: lastPurchaseQty[ing.id] ?? ing.last_purchase_qty,
                             }}

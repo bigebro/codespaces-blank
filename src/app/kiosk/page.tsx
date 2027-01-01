@@ -9,11 +9,14 @@ import CupCheck from "../../features/finance/CupCheck";
 import TeamGoalBar from "../../features/finance/TeamGoalBar";
 import { canPostponeCount } from "@/lib/lateShiftClose";
 import CycleCount, { type CycleResult } from "../../features/kiosk/CycleCount";
+import StartingCount from "../../features/kiosk/StartingCount";
 import CountEntryFields from "../../features/kiosk/CountEntryFields";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
+import { closingReminderDue } from "../../lib/shiftAccountability";
+import { bestIngredientMatch } from "../../lib/importNameMatch";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
-import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "../../lib/countGroups";
+import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, bottledDrinkIdsByCategory, partitionBottledDrinks } from "../../lib/countGroups";
 import { roleLabel } from "../../lib/roleLabel";
 import { guessPurchaseKind, type PurchaseKind } from "@/lib/purchaseKind";
 import { enqueueSave, failLane, holdLane, newRowId, releaseLane, saveLane, trackInsert, waitForInsert, waitForLane } from "../../lib/saveQueue";
@@ -1169,6 +1172,7 @@ function KioskPage() {
     | "shift_closing"
     | "opening_recount"
     | "pending_count"
+    | "starting_count"
   >("initializing");
   const [zRetake, setZRetake] = useState(false);
   // Z зураг хоёр удаа хадгалагдаагүй: тооллогоо алдахгүйгээр дэлгэц дээр үлдээж, дахин оролдох эсвэл зураггүй хаахыг асууна.
@@ -1190,6 +1194,26 @@ function KioskPage() {
   const [closeDrinksItems, setCloseDrinksItems] = useState<CycleItem[]>([]);
   const [closeDrinksDue, setCloseDrinksDue] = useState(false);
   const [closeDrinksOldestDays, setCloseDrinksOldestDays] = useState<number | null>(null);
+  const [closePlanLabel, setClosePlanLabel] = useState("");
+  const [skipScheduledCount, setSkipScheduledCount] = useState(false);
+  const [missedReminder, setMissedReminder] = useState<string | null>(null);
+  const [closePrecheck, setClosePrecheck] = useState<{ missingDays: string[]; lastPurchaseDay: string | null } | null>(null);
+  const [startingDue, setStartingDue] = useState(false);
+  const [startingItems, setStartingItems] = useState<CycleItem[]>([]);
+  // Алдсан тооллогын сануулга: цэс рүү орох бүрд шалгана.
+  useEffect(() => {
+    if (step !== "menu") return;
+    let cancelled = false;
+    kioskOps("cycle.plan", { activeShiftId: null })
+      .then((plan) => {
+        if (!cancelled) setMissedReminder(typeof plan.missedReminder === "string" ? plan.missedReminder : null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [step]);
+  const closedTokensRef = useRef<KioskTokens | null>(null);
   const [openingItems, setOpeningItems] = useState<CycleItem[]>([]);
   const [cycleResult, setCycleResult] = useState<CycleResult | null>(null);
   const [noteText, setNoteText] = useState<string | null>(null);
@@ -1228,8 +1252,12 @@ function KioskPage() {
   const [selectedWorker, setSelectedWorker] = useState<any>(null);
   const [pin, setPin] = useState("");
   const [activeShift, setActiveShift] = useState<any>(null);
+  const [drinkCategoryIds, setDrinkCategoryIds] = useState<Set<string>>(new Set());
+  const [unfinishedShift, setUnfinishedShift] = useState<any>(null);
+  const [closingHour, setClosingHour] = useState<string | null>(null);
+  const [closingPrevious, setClosingPrevious] = useState(false);
   // Өмнөх өдрийн нээлттэй ээлж: энгийн асуулт, цагийн ажилтны дууссан цаг.
-  const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null } } | null>(null);
+  const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null }; preferUncounted?: boolean } | null>(null);
   const [endTimeAnswer, setEndTimeAnswer] = useState("");
   const [postponeClose, setPostponeClose] = useState(false);
   const [pendingCountAsk, setPendingCountAsk] = useState(false);
@@ -1245,7 +1273,7 @@ function KioskPage() {
     kioskOps("shift.closeInfo", { id: activeShift.id })
       .then((info) => {
         if (cancelled) return;
-        setLateClose(info.prompt ? { prompt: String(info.prompt), hours: info.hours || { ask: false, question: null, prefill: null } } : null);
+        setLateClose(info.prompt ? { prompt: String(info.prompt), hours: info.hours || { ask: false, question: null, prefill: null }, preferUncounted: Boolean(info.preferUncounted) } : null);
         setEndTimeAnswer(info.hours?.ask && info.hours?.prefill ? String(info.hours.prefill) : "");
       })
       .catch(() => {
@@ -1756,6 +1784,7 @@ queueKioskLogs({
     file: File;
     previewUrl: string;
     items: Array<{
+      new_unit?: string;
       item_name: string;
       quantity: number;
       total_cost: number;
@@ -1990,6 +2019,16 @@ const initKioskContext = async () => {
     return ingredients.find((ing) => String(ing.name || "").toLowerCase().trim() === key) || null;
   };
 
+  /** Баримтын мөрийн орц: сонгосон, нэрээр таарсан, эсвэл ойролцоо нэр. "__new__" = шинэ орц. */
+  const receiptMatch = (item: any): { id: string; suggested: boolean } => {
+    if (item.ingredient_id === "__new__") return { id: "", suggested: false };
+    if (item.ingredient_id) return { id: item.ingredient_id, suggested: false };
+    const exact = matchIngredient(item.item_name);
+    if (exact) return { id: exact.id, suggested: false };
+    const near = bestIngredientMatch(String(item.item_name || ""), ingredients);
+    return near ? { id: near.id, suggested: true } : { id: "", suggested: false };
+  };
+
   const fetchKioskData = async (_client?: string) => {
     // Лого болон дата хоёрыг зэрэг татна.
     const brandingPromise = fetch("/api/kiosk/branding", {
@@ -2005,6 +2044,7 @@ const initKioskContext = async () => {
     if (data.ingredients) setIngredients(data.ingredients);
     if (data.aliases) setLearnedAliases(data.aliases);
     if (data.recipes) setRecipesList(data.recipes);
+    if (Array.isArray(data.bottledDrinkIds)) setDrinkCategoryIds(new Set(data.bottledDrinkIds.map(String)));
     if (data.todayLogs) setTodayLogs(sortLogsNewestFirst(data.todayLogs));
     if (data.translations) {
       const map: Record<string, string> = {};
@@ -2166,6 +2206,10 @@ const initKioskContext = async () => {
       if (session.sharedDevice === true) setOwnerKiosk(false);
       const liveTasks = await loadLiveTodayTasks(tenantClientId, selectedWorker, session);
       setTasks(liveTasks);
+      setUnfinishedShift(session.unfinishedShift || null);
+      setClosingHour(typeof session.closingHour === "string" ? session.closingHour : null);
+      setClosingPrevious(false);
+      if (Array.isArray(session.bottledDrinkIds)) setDrinkCategoryIds(new Set(session.bottledDrinkIds.map(String)));
       if (!session.activeShift) {
         // Бүх ээлж хаалттай, өмнөх тооллого хойшилсон бол нээхийн өмнө асууна.
         let pendingAsk = false;
@@ -2541,6 +2585,8 @@ const initKioskContext = async () => {
     setCloseDrinksDue(plan.drinksDue === true);
     setCloseDrinksOldestDays(typeof plan.drinksOldestDays === "number" ? plan.drinksOldestDays : null);
     setCloseCountMode(items.length === 0 ? "drinks" : "daily");
+    setClosePlanLabel(typeof plan.planLabel === "string" ? plan.planLabel : "");
+    setMissedReminder(typeof plan.missedReminder === "string" ? plan.missedReminder : null);
     return true;
   };
 
@@ -2550,10 +2596,26 @@ const initKioskContext = async () => {
     setIsAiLoading(true);
     try {
       const plan = await kioskOps("cycle.plan", { activeShiftId: activeShift?.id || null });
+      setSkipScheduledCount(false);
+      setClosePrecheck(null);
+      if (plan.skipCount === true) {
+        // Хуваарийн дагуу өнөөдөр тооллого хийхгүй: тооллогогүй, хойшлуулсан гэж тэмдэглэхгүйгээр хаана.
+        setCloseItems([]);
+        setCloseAllItems([]);
+        setCloseDrinksItems([]);
+        setClosePlanLabel(typeof plan.planLabel === "string" ? plan.planLabel : "");
+        setSkipScheduledCount(true);
+        setCycleResult(null);
+        setActualCashDrawer("");
+        setPosZFile(null); setZUploadFailed(false);
+        setStep("close_shift");
+        return;
+      }
       if (!applyClosePlan(plan)) {
         setMsg("Тоолох бараа алга.");
         return;
       }
+      if (plan.precheck === true && plan.precheckInfo) setClosePrecheck(plan.precheckInfo);
       setCycleResult(null);
       setCountStreak(Number(plan.streak) || 0);
       setCounts({});
@@ -2738,6 +2800,7 @@ const initKioskContext = async () => {
       // Сервер баталгаажуулсны дараа л «Ээлж хаагдлаа».
       await deleteCloseSnapshot(snap.cafeId);
       closeSnapRef.current = null;
+      if (snap.shiftId) clearCountDraft(countDraftKey(snap.cafeId || tenantClientId || "cafe", "shift-close:" + snap.shiftId));
       setMsg("");
       setHideNoShiftBanner(false);
       const readQueued = zReadable && !!posZUrl && !!zBase64;
@@ -2786,6 +2849,13 @@ const initKioskContext = async () => {
           setZBgNote(false);
           setZResultNote(Z_NOT_ADDED);
         })();
+      }
+      closedTokensRef.current = snap.tokens || null;
+      setStartingDue(false);
+      if (snap.tokens) {
+        kioskOps("cycle.plan", { activeShiftId: null }, snap.tokens)
+          .then((plan) => setStartingDue(plan.startingDue === true))
+          .catch(() => undefined);
       }
       setStep("shift_closed");
       setSelectedWorker(null);
@@ -2876,7 +2946,7 @@ const initKioskContext = async () => {
   }, [tenantClientId]);
 
   const handleCloseShift = async (skipRead = false, withoutPhoto = false) => {
-    if (!postponeClose && (!cycleResult || cycleResult.counts.length === 0)) {
+    if (!postponeClose && !skipScheduledCount && (!cycleResult || cycleResult.counts.length === 0)) {
       setMsg("Эхлээд тооллогоо дуусгана уу.");
       return;
     }
@@ -2965,8 +3035,8 @@ const initKioskContext = async () => {
   return (
     <div className="h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden">
       {/* HEADER */}
-      <header className="w-full max-w-2xl lg:max-w-3xl flex justify-between items-center border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
-        <div className="flex items-center gap-2.5">
+      <header className="w-full max-w-2xl lg:max-w-3xl flex justify-between items-center max-sm:flex-col max-sm:items-stretch max-sm:gap-2 border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
+        <div className="flex items-center gap-2.5 max-sm:min-w-0">
           {
             isLoadingKiosk ? (
               <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-zinc-800/80  shrink-0" />
@@ -2982,10 +3052,10 @@ const initKioskContext = async () => {
             ) : null /* 3. Хэрэв лого оруулаагүй бол ямар ч дүрс гарахгүй, хоосон байна */
           }
 
-          <div>
+          <div className="max-sm:min-w-0 max-sm:flex-1">
             {/* Салбарын нэр */}
             {tenantClientId ? (
-              <h1 className="text-sm sm:text-base font-black tracking-tight text-white uppercase leading-none truncate max-w-[140px] sm:max-w-none">
+              <h1 className="text-sm sm:text-base font-black tracking-tight text-white uppercase leading-none truncate max-w-[140px] sm:max-w-none max-sm:max-w-none max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere] max-sm:leading-tight">
                 {tenantClientId} · Таблет
               </h1>
             ) : (
@@ -2997,7 +3067,7 @@ const initKioskContext = async () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:flex-wrap max-sm:justify-end">
           {/* ХЭЛ СОЛИХ ТОВЧ */}
           <button
             type="button"
@@ -3262,6 +3332,28 @@ const initKioskContext = async () => {
             {zBgNote && <p className="text-sm text-emerald-300 max-w-xs">Z тайланг автоматаар уншиж байна.</p>}
             {zResultNote && <p className="text-sm text-zinc-200 max-w-xs">{zResultNote}</p>}
             <p className="text-sm text-zinc-400 max-w-xs">Дараагийн ээлжийг эхлүүлэхийн тулд доорх товчийг дарна уу</p>
+            {startingDue && closedTokensRef.current ? (
+              <div className="w-full max-w-xs bg-zinc-950 border border-zinc-700 rounded-2xl p-3 space-y-2">
+                <p className="text-sm font-black text-white">Эхний тооллого</p>
+                <p className="text-xs text-zinc-400">Бүх барааг нэг нэгээр тоолно. Хамгийн үнэтэй 10 барааг дахин тоолж шалгана. Зөвхөн эхний удаа.</p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const plan = await kioskOps("cycle.plan", { activeShiftId: null }, closedTokensRef.current || undefined);
+                      setStartingItems(Array.isArray(plan.allItems) ? plan.allItems : []);
+                      setStep("starting_count");
+                    } catch (err: any) {
+                      setMsgTone("error");
+                      setMsg(err?.message || "Тооллогын жагсаалт гарсангүй.");
+                    }
+                  }}
+                  className="w-full bg-white text-zinc-950 font-black py-3 rounded-xl text-sm cursor-pointer"
+                >
+                  Эхний тооллого эхлүүлэх
+                </button>
+              </div>
+            ) : null}
             <button
               type="button"
               onClick={() => setStep("select_worker")}
@@ -3280,6 +3372,17 @@ const initKioskContext = async () => {
               Өнөөдөр дахин нээхгүй
             </button>
           </div>
+        )}
+
+        {step === "starting_count" && closedTokensRef.current && (
+          <StartingCount
+            items={startingItems}
+            tokens={closedTokensRef.current}
+            onClose={() => {
+              setStartingDue(false);
+              setStep("shift_closed");
+            }}
+          />
         )}
 
         {/* 2. PIN PAD */}
@@ -3399,6 +3502,25 @@ const initKioskContext = async () => {
               </p>
             </div>
 
+            {unfinishedShift?.id && (
+              <div className="shrink-0 mb-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+                <p className="text-sm font-bold text-amber-100">
+                  Өмнөх ээлж хаагдаагүй: {String(unfinishedShift.character_role || "—")}
+                </p>
+                <p className="text-xs text-amber-100/80">Тоолоод хаавал хэн хаасныг хадгална. Дараа нь өөрийн ээлжээ эхлүүлж болно.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClosingPrevious(true);
+                    setActiveShift(unfinishedShift);
+                    void openCloseShift();
+                  }}
+                  className="w-full bg-white text-zinc-950 font-black py-3 rounded-xl text-sm cursor-pointer"
+                >
+                  Өмнөх ээлжийг тоолоод хаах
+                </button>
+              </div>
+            )}
             <form
               onSubmit={handleStartShiftSubmit}
               className="space-y-4 my-auto"
@@ -3480,36 +3602,66 @@ const initKioskContext = async () => {
         {/* 4. MAIN ACTION MENU & DIGITAL KITCHEN */}
         {step === "menu" && (
           <div className="w-full h-full bg-zinc-900 p-3 sm:p-4 rounded-3xl border border-zinc-800 shadow-xl flex flex-col justify-between overflow-hidden relative">
+            {activeShift?.id && closingReminderDue(closingHour, new Date().toISOString()) && (
+              <p className="shrink-0 mb-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-bold text-amber-100">
+                Ээлж хаах цаг боллоо ({closingHour}). Тоолоод хаана уу.
+              </p>
+            )}
+            {closingPrevious && unfinishedShift && (
+              <p className="shrink-0 mb-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-bold text-amber-100">
+                Өмнөх ээлжийг хааж байна: {String(unfinishedShift.character_role || "—")}
+              </p>
+            )}
             {/* СҮҮЛИЙН ҮЙЛДЭЛ (ХЭЗЭЭ Ч АЛГА БОЛОХГҮЙ, ХҮССЭН ЦАГТАА БУЦААХ БОЛОМЖТОЙ) */}
 
 
-            {lateClose?.prompt && (
-              <div className="shrink-0 mb-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                <p className="text-sm font-bold text-zinc-200">{lateClose.prompt}</p>
+            {missedReminder ? (
+              <div className="shrink-0 mb-2 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                <p className="text-sm font-bold text-amber-200">{missedReminder}</p>
+              </div>
+            ) : null}
+            {lateClose?.prompt && (() => {
+              // Хуучин ээлж (2+ хоногийн өмнөх) эсвэл өнөөдрийн борлуулалт эхэлсэн: «Тоолохгүй хаах» үндсэн.
+              const preferUncounted = Boolean(lateClose.preferUncounted) && isOwner;
+              const countedBtn = (
                 <button
+                  key="counted"
                   type="button"
                   onClick={() => void openCloseShift()}
-                  className="shrink-0 bg-white text-zinc-950 font-black px-3 py-2 rounded-lg text-xs cursor-pointer"
+                  className={"shrink-0 font-black px-3 py-2 rounded-lg text-xs cursor-pointer " + (preferUncounted ? "bg-zinc-800 border border-zinc-600 text-zinc-100" : "bg-white text-zinc-950")}
                 >
                   Тоолоод хаах
                 </button>
-                {isOwner && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPostponeClose(true);
-                      setCycleResult(null);
-                      setActualCashDrawer("");
-                      setPosZFile(null); setZUploadFailed(false);
-                      setStep("close_shift");
-                    }}
-                    className="shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 font-black px-3 py-2 rounded-lg text-xs cursor-pointer"
-                  >
-                    Тоолохгүй хаах
-                  </button>
-                )}
-              </div>
-            )}
+              );
+              const uncountedBtn = isOwner ? (
+                <button
+                  key="uncounted"
+                  type="button"
+                  onClick={() => {
+                    setPostponeClose(true);
+                    setCycleResult(null);
+                    setActualCashDrawer("");
+                    setPosZFile(null); setZUploadFailed(false);
+                    setStep("close_shift");
+                  }}
+                  className={"shrink-0 font-black px-3 py-2 rounded-lg text-xs cursor-pointer " + (preferUncounted ? "bg-white text-zinc-950" : "bg-zinc-800 border border-zinc-600 text-zinc-100")}
+                >
+                  Тоолохгүй хаах
+                </button>
+              ) : null;
+              return (
+                <div className="shrink-0 mb-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-zinc-200">{lateClose.prompt}</p>
+                    {preferUncounted && (
+                      <p className="text-xs text-zinc-400 mt-0.5">Энэ ээлж хуучин эсвэл өнөөдрийн борлуулалт эхэлсэн. Одоо тоолбол өнөөдрийн үлдэгдэл хуучин өдрийн тоо болно. Тиймээс тоолохгүй хаахыг санал болгож байна.</p>
+                    )}
+                  </div>
+                  {preferUncounted ? uncountedBtn : countedBtn}
+                  {preferUncounted ? countedBtn : uncountedBtn}
+                </div>
+              );
+            })()}
             {/* ТОЛГОЙ БА ШУУРХАЙ ТОХИРГОО */}
             <div className="shrink-0 space-y-2">
               {/* 1-Р ЭГНЭЭ: АЖИЛТАН ТУСДАА + 3 АВСААРХАН ТОВЧ */}
@@ -3882,7 +4034,7 @@ const initKioskContext = async () => {
     <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60 pr-1">
       {(() => {
         const visible = ingredients.filter((ing) => !kioskSearch.trim() || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()));
-        const { drinks, others } = partitionBottledDrinks(visible);
+        const { drinks, others } = partitionBottledDrinks(visible, drinkCategoryIds);
         const drinkLabel = lang === "en" ? BOTTLED_DRINK_GROUP_EN : BOTTLED_DRINK_GROUP_MN;
         const renderItem = (ing: any) => (
           <div key={ing.id} className="py-2 flex flex-wrap items-start justify-between gap-2">
@@ -3950,6 +4102,48 @@ const initKioskContext = async () => {
                   )}
               </div>
 
+              {kioskMode === "staff_meal" && (() => {
+                const drinks = partitionBottledDrinks(ingredients, drinkCategoryIds).drinks;
+                if (!drinks.length) return null;
+                return (
+                  <div className="shrink-0 pb-2">
+                    <p className="text-xs font-bold text-zinc-300 mb-1">Ажилчдын ундаа: нэг дарахад 1 ширхэг бүртгэнэ</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {drinks.slice(0, 8).map((ing) => (
+                        <button
+                          key={ing.id}
+                          type="button"
+                          onClick={() => {
+                            queueKioskLogs({
+                              key: "staffdrink:" + newRowId(),
+                              label: `${ing.name}: 1 ${ing.unit}`,
+                              logs: [{
+                                ingredient_id: ing.id,
+                                quantity: -1,
+                                total_cost: 0,
+                                type: "staff_meal",
+                                payment_method: null,
+                                image_url: null,
+                                is_ebarimt: false,
+                                incident_type: null,
+                                notes: tabletSourceNote("Хоол", "Ажилчдын ундаа"),
+                                input_unit: ing.unit,
+                              }],
+                              onDone: (savedIds) => {
+                                setRecentToast({ id: savedIds[0], text: `Ажилчдын ундаа: ${ing.name} 1 ${ing.unit} хадгалагдлаа` });
+                                refreshTodayLogs();
+                              },
+                            });
+                          }}
+                          className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 px-3 py-2 rounded-xl text-xs font-bold active:scale-95"
+                        >
+                          {tName(ing.name)} · 1 {ing.unit}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 gap-2 auto-rows-max">
                 {ingredients
                   .filter((ing) => {
@@ -4649,6 +4843,7 @@ const initKioskContext = async () => {
                               ? "10,000₮-өөс дээш бол зураг хавсаргана уу"
                               : "Зураг хавсаргах нь сайн дурынх"}
                         </p>
+                        <p className="text-[11px] text-zinc-500 text-center">Баримтыг бүтнээр нь, тэгш, гэрэлтэй газар авна уу. Бичиг нь тод уншигдах ёстой.</p>
                       </div>
                     </div>
                   )}
@@ -4999,7 +5194,7 @@ queueKioskLogs({
                           )}
                           {item.kind === "ingredient" && (
                             <select
-                              value={item.ingredient_id || matchIngredient(item.item_name)?.id || ""}
+                              value={item.ingredient_id === "__new__" ? "__new__" : receiptMatch(item).id}
                               onChange={(e) => {
                                 const updated = [...ebarimtReview.items];
                                 updated[idx] = { ...updated[idx], ingredient_id: e.target.value };
@@ -5007,14 +5202,39 @@ queueKioskLogs({
                               }}
                               className="mt-1 w-full bg-zinc-950 border border-zinc-700 rounded px-1 py-1 text-xs text-zinc-200"
                             >
-                              <option value="">Шинэ орц болгож үүсгэнэ</option>
+                              <option value="">Орц сонгох</option>
+                              <option value="__new__">Шинэ орц үүсгэх</option>
                               {ingredients.map((ing) => (
                                 <option key={ing.id} value={ing.id}>{ing.name}</option>
                               ))}
                             </select>
                           )}
-                          {item.kind === "ingredient" && !(item.ingredient_id || matchIngredient(item.item_name)?.id) && (
-                            <span className="block text-[11px] text-amber-300 mt-0.5">Хадгалахад шинэ орц үүснэ</span>
+                          {item.kind === "ingredient" && receiptMatch(item).suggested && (
+                            <span className="block text-[11px] text-zinc-400 mt-0.5">Ойролцоо нэрээр санал болгов. Шалгана уу.</span>
+                          )}
+                          {item.kind === "ingredient" && item.ingredient_id !== "__new__" && !receiptMatch(item).id && (
+                            <span className="block text-[11px] text-amber-300 mt-0.5">Байгаа орцтой холбох эсвэл «Шинэ орц үүсгэх» сонгоно уу</span>
+                          )}
+                          {item.kind === "ingredient" && item.ingredient_id === "__new__" && (
+                            <div className="mt-1 flex items-center gap-2">
+                              <span className="text-[11px] text-amber-300">Шинэ орц үүснэ. Нэгж:</span>
+                              <select
+                                value={item.new_unit || ""}
+                                onChange={(e) => {
+                                  const updated = [...ebarimtReview.items];
+                                  updated[idx] = { ...updated[idx], new_unit: e.target.value };
+                                  setEbarimtReview({ ...ebarimtReview, items: updated });
+                                }}
+                                className="bg-zinc-950 border border-zinc-700 rounded px-1 py-1 text-xs text-zinc-200"
+                              >
+                                <option value="">Нэгж сонгох</option>
+                                <option value="ш">ш</option>
+                                <option value="гр">гр</option>
+                                <option value="кг">кг</option>
+                                <option value="мл">мл</option>
+                                <option value="л">л</option>
+                              </select>
+                            </div>
                           )}
                           {item.kind === "expense" && (
                             <span className="block text-[11px] text-zinc-500 mt-0.5">Үйл ажиллагааны зардалд (OPEX) орно</span>
@@ -5088,6 +5308,20 @@ queueKioskLogs({
                         notify(`"${undecided.item_name}" мөрийг «Орц» эсвэл «Зардал» гэж сонгоно уу.`);
                         return;
                       }
+                      const unmapped = reviewData.items.find(
+                        (it: any) => it.kind === "ingredient" && it.ingredient_id !== "__new__" && !receiptMatch(it).id,
+                      );
+                      if (unmapped) {
+                        notify(`"${unmapped.item_name}" мөрийг байгаа орцтой холбох эсвэл «Шинэ орц үүсгэх» сонгоно уу.`);
+                        return;
+                      }
+                      const noUnit = reviewData.items.find(
+                        (it: any) => it.kind === "ingredient" && it.ingredient_id === "__new__" && !it.new_unit,
+                      );
+                      if (noUnit) {
+                        notify(`"${noUnit.item_name}" шинэ орцын нэгжийг сонгоно уу.`);
+                        return;
+                      }
 
                       setEbarimtReview(null);
 
@@ -5100,8 +5334,9 @@ queueKioskLogs({
                           const logsToInsert = reviewData.items.map((it) => {
                             const isFood = (it as any).kind !== "expense";
                             const matchedIng = isFood
-                              ? ingredients.find((ing) => ing.id === (it.ingredient_id || matchIngredient(it.item_name)?.id))
+                              ? ingredients.find((ing) => ing.id === receiptMatch(it).id)
                               : null;
+                            const wantsNew = isFood && (it as any).ingredient_id === "__new__";
                             return {
                               ingredient_id: matchedIng ? matchedIng.id : null,
                               non_food_item: matchedIng ? null : it.item_name,
@@ -5112,7 +5347,8 @@ queueKioskLogs({
                           image_url: null as string | null,
                               is_ebarimt: true,
                               is_food: isFood,
-                              create_ingredient: isFood && !matchedIng,
+                              create_ingredient: wantsNew && !matchedIng,
+                              new_unit: wantsNew ? (it as any).new_unit || null : null,
                               input_unit: it.unit || null,
                               notes: isFood ? "E-Barimt (хүнс)" : "E-Barimt (хүнсний бус)",
                             };
@@ -5121,7 +5357,7 @@ queueKioskLogs({
                             .filter((it: any) => it.kind !== "expense")
                             .map((it) => ({
                               phrase: it.item_name,
-                              ingredient_id: it.ingredient_id || matchIngredient(it.item_name)?.id,
+                              ingredient_id: receiptMatch(it).id,
                             }))
                             .filter((row) => row.ingredient_id);
                       queueKioskLogs({
@@ -5334,13 +5570,22 @@ queueKioskLogs({
                             );
                           }
 
-                          const saved = await kioskOps("ingredient.create", {
+                          const createPayload = {
                             name: nameToSave,
                             unit: unitToSave,
                             qty,
                             cost,
                             image_url: uploadedUrl,
-                          });
+                          };
+                          let saved: any;
+                          try {
+                            saved = await kioskOps("ingredient.create", createPayload);
+                          } catch (createErr: any) {
+                            if (createErr?.data?.code !== "similar_name") throw createErr;
+                            const ok = await kioskConfirm(`${createErr.message}\n\nШинэ бараа болгон үүсгэх үү?`);
+                            if (!ok) throw new Error(`"${createErr.data.similar || ""}" барааг сонгоно уу.`);
+                            saved = await kioskOps("ingredient.create", { ...createPayload, confirm_similar: true });
+                          }
                           if (saved.logId) {
                             setRecentToast({
                               id: saved.logId,
@@ -5821,7 +6066,22 @@ queueKioskLogs({
         {/* 8. CLOSE SHIFT & POS Z-REPORT */}
         {step === "close_shift" && (
           <div className="w-full h-full bg-zinc-900 p-3 sm:p-5 rounded-3xl border border-zinc-800 shadow-xl flex flex-col overflow-hidden">
-            {!cycleResult && !postponeClose ? (
+            {closePrecheck && !cycleResult && !postponeClose ? (
+              <div className="flex-1 min-h-0 flex flex-col gap-3">
+                <h2 className="text-lg font-black text-white">Тоолохын өмнөх шалгалт</h2>
+                {closePrecheck.missingDays.length > 0 ? (
+                  <p className="text-sm text-zinc-200">
+                    Борлуулалт ороогүй өдрүүд: {closePrecheck.missingDays.map((d) => d.slice(5)).join(", ")}. Z тайлангаа нэмэх эсвэл «Борлуулалт байгаагүй» гэж тэмдэглэх хэрэгтэй.
+                  </p>
+                ) : (
+                  <p className="text-sm text-zinc-300">Борлуулалт ороогүй өдөр алга.</p>
+                )}
+                <p className="text-sm text-zinc-200">Оруулаагүй худалдан авалт бий юу? Сүүлийн орлого: {closePrecheck.lastPurchaseDay ? closePrecheck.lastPurchaseDay.slice(5) : "—"}</p>
+                <p className="text-xs text-zinc-400">Байвал эхлээд оруулаарай. Тооллогыг зогсоохгүй.</p>
+                <button type="button" onClick={() => setClosePrecheck(null)} className="h-14 rounded-2xl bg-white text-zinc-950 font-black">Тооллого руу</button>
+                <button type="button" onClick={() => { setClosePrecheck(null); setStep("menu"); }} className="text-sm text-zinc-300">Буцах</button>
+              </div>
+            ) : !cycleResult && !postponeClose && !skipScheduledCount ? (
               <>
                 {isOwner && (
                   <button type="button" onClick={() => setPostponeClose(true)} className="shrink-0 self-end mb-2 bg-zinc-800 border border-zinc-600 text-zinc-100 font-black px-3 py-2 rounded-lg text-xs cursor-pointer">
@@ -5830,7 +6090,9 @@ queueKioskLogs({
                 )}
                 <CycleCount
                   {...countListProps}
+                  draftKey={activeShift?.id ? countDraftKey(tenantClientId || "cafe", "shift-close:" + activeShift.id) : undefined}
                   title="Ээлж хаах тооллого"
+                  planLabel={closePlanLabel}
                   onCancel={() => setStep("menu")}
                   onDone={(result) => setCycleResult(result)}
                 />
@@ -5839,7 +6101,7 @@ queueKioskLogs({
               <>
                 <div className="shrink-0 mb-2">
                   <h2 className="text-lg font-black text-zinc-200">Z-тайлан ба касс</h2>
-                  <p className="text-xs text-zinc-400">{postponeClose ? "Тооллогыг дараа хийнэ. Зураг ба бэлэн мөнгийг оруулна уу." : "Тооллого дууссан. Зураг ба бэлэн мөнгийг оруулна уу."}</p>
+                  <p className="text-xs text-zinc-400">{postponeClose ? "Тооллогыг дараа хийнэ. Зураг ба бэлэн мөнгийг оруулна уу." : skipScheduledCount ? (closePlanLabel || "Өнөөдөр тооллого хийхгүй") + ". Зураг ба бэлэн мөнгийг оруулна уу." : "Тооллого дууссан. Зураг ба бэлэн мөнгийг оруулна уу."}</p>
                 </div>
                 <div className="space-y-2 py-1 flex-1 min-h-0 overflow-y-auto touch-pan-y pr-1">
                   <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800">

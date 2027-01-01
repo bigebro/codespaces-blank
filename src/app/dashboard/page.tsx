@@ -57,6 +57,7 @@ import { useRouter } from "next/navigation";
 import GettingStarted from "@/features/onboarding/GettingStarted";
 import HelpPanel, { type HelpItem } from "../../components/HelpPanel";
 import ShiftStatusCard from "../../components/ShiftStatusCard";
+import ShiftAccountabilityCard from "../../components/ShiftAccountabilityCard";
 
 // Таб нэг удаа нээгдсэний дараа DOM-д үлдэж, нуугдаж харагдана: өөр таб руу ороод буцахад бичсэн зүйл хэвээр байна.
 // key={activeClient}-ээр кафе солиход шинээр үүснэ, тиймээс бичсэн зүйл өөр кафе руу дамжихгүй.
@@ -96,6 +97,7 @@ import { sameDrinkSize } from "@/lib/drinkSize";
 import FinanceTab from "@/features/finance/FinanceTab";
 import InventoryTab from "@/features/inventory/InventoryTab";
 import OwnerWasteForm from "@/features/inventory/OwnerWasteForm";
+import OwnerExpenseForm from "@/features/inventory/OwnerExpenseForm";
 import { AutoPilotChange } from "@/types/dashboard";
 import ImportTab from "@/features/imports/ImportTab";
 import TasksTab from "@/features/tasks/TasksTab";
@@ -360,6 +362,7 @@ function Home() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
+  const [noCafe, setNoCafe] = useState(false);
   const [tenantInfo, setTenantInfo] = useState<{
     isExpired: boolean;
     isTrial: boolean;
@@ -1727,11 +1730,19 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         setUserPhone(session.user.user_metadata.phone);
       }
 
-      const realBranch = (
+      // Кафе тодорхойгүй бол өөр кафейн (SF Coffee) өгөгдлийг харуулахгүй.
+      const realBranch = String(
         profile?.client_id ||
         session.user.user_metadata?.client_id ||
-        "SF Coffee"
+        ""
       ).trim();
+      if (!realBranch) {
+        setNoCafe(true);
+        setIsAuthChecking(false);
+        setTabFromUrlReady(true);
+        return;
+      }
+      setNoCafe(false);
 
       if (realBranch) {
         setUserClient(realBranch);
@@ -2680,7 +2691,7 @@ salesLogs
   // }
 
   return (
-    <div className="flex h-screen bg-zinc-950 overflow-hidden text-zinc-100 font-sans antialiased selection:bg-zinc-800">
+    <div className="flex h-screen max-sm:h-dvh bg-zinc-950 overflow-hidden max-sm:overflow-clip text-zinc-100 font-sans antialiased selection:bg-zinc-800">
       {/* ========================================== */}
       {/* 1. LEFT SIDEBAR (БОСОО ЦЭС) */}
       {/* ========================================== */}
@@ -2934,16 +2945,17 @@ salesLogs
       {/* ========================================== */}
       {/* 2. MAIN CONTENT WRAPPER */}
       {/* ========================================== */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden max-sm:overflow-clip relative">
         {/* TOP HEADER BAR */}
         {/* TOP HEADER BAR */}
-        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 shrink-0 z-10">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-4 min-w-0 max-w-full">
+        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex flex-col gap-2 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 shrink-0 z-10 max-sm:sticky max-sm:top-0 max-sm:z-20 max-sm:bg-zinc-950 max-sm:backdrop-blur-none max-sm:[&>*]:shrink-0">
+          <div className="flex items-center gap-2 sm:gap-4 min-w-0 max-w-full w-full sm:w-auto">
             {/* HAMBURGER MENU (Зөвхөн цэс хураагдсан үед л гарч ирнэ) */}
-            {!isSidebarOpen && (
+            {/* Утсан дээр үргэлж харагдана: гарч ирэхэд бусад товч шилжихгүй. */}
+            {(
               <button
-                onClick={() => setIsSidebarOpen(true)}
-                className="text-zinc-400 hover:text-white p-2 rounded-xl hover:bg-zinc-800 transition-colors cursor-pointer mr-1 animate-in fade-in zoom-in-95 duration-200"
+                onClick={() => setIsSidebarOpen((v) => !v)}
+                className={(isSidebarOpen ? "md:hidden " : "") + "shrink-0 text-zinc-400 hover:text-white p-2 rounded-xl hover:bg-zinc-800 transition-colors cursor-pointer mr-1"}
                 title="Цэс дэлгэх"
               >
                 <Menu className="h-5 w-5" />
@@ -2973,7 +2985,7 @@ salesLogs
                 setActiveClient(selected);
                 fetchDatabaseData(selected);
               }}
-              className="min-w-[9.5rem] max-w-full sm:max-w-[14rem] truncate min-h-[40px] bg-zinc-900 border border-zinc-700 text-white font-bold text-sm rounded-lg px-2 sm:px-3 py-2 outline-none cursor-pointer focus:border-zinc-700"
+              className="flex-1 min-w-0 sm:flex-none sm:min-w-[9.5rem] sm:max-w-[14rem] truncate min-h-[40px] bg-zinc-900 border border-zinc-700 text-white font-bold text-sm rounded-lg px-2 sm:px-3 py-2 outline-none cursor-pointer focus:border-zinc-700"
             >
               <option value={userClient}>{userClient}</option>
               {/* Хэрэв олон салбартай бол энд map хийж болно */}
@@ -2982,7 +2994,7 @@ salesLogs
 
           {/* Ачаалж байх үед Header дээр гарч ирэх гоёмсог ногоон цагираг */}
 
-          <div className="shrink-0 flex items-center gap-1 sm:gap-2 bg-zinc-900/80 p-1 rounded-xl border border-zinc-800">
+          <div className="shrink-0 flex items-center justify-center gap-1 sm:gap-2 bg-zinc-900/80 p-1 rounded-xl border border-zinc-800 w-full sm:w-auto">
             <button
               onClick={() => setIsLive(false)}
               className={`min-h-[40px] px-2 sm:px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${!isLive ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
@@ -2999,7 +3011,7 @@ salesLogs
         </header>
         {showHelp && <HelpPanel items={DASHBOARD_HELP} onClose={() => setShowHelp(false)} />}
         {/* SCROLLABLE BODY (Tab Contents go here) */}
-      <main className={`flex-1 p-4  relative w-full ${activeTab === "ai_cfo" ? "overflow-hidden md:p-2" : "overflow-y-auto overflow-x-hidden md:p-8 "}`}>
+      <main className={`flex-1 p-4  relative w-full ${activeTab === "ai_cfo" ? "min-h-0 overflow-y-auto overflow-x-hidden md:p-2" : "overflow-y-auto overflow-x-hidden md:p-8 "}`}>
           <div className="max-w-7xl mx-auto w-full max-w-full relative">
             <CatchupReturnBar
               activeTab={activeTab}
@@ -3056,7 +3068,22 @@ salesLogs
               )}
 
             <div className="max-w-7xl mx-auto w-full max-w-full">
-              {isAuthChecking ? (
+              {noCafe ? (
+                <div className="mx-auto mt-10 max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-6 text-center space-y-4">
+                  <p className="text-base font-black text-white">Кафе олдсонгүй. Дахин нэвтэрнэ үү.</p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await clearOwnerKioskCookie();
+                      await supabase.auth.signOut();
+                      router.push("/login");
+                    }}
+                    className="w-full bg-white hover:bg-zinc-200 text-zinc-950 font-black py-3 rounded-xl text-sm"
+                  >
+                    Гарах
+                  </button>
+                </div>
+              ) : isAuthChecking ? (
                 <div className=" space-y-6">
                   {/* 1. Толгой хэсгийн скелетон - Голд нь томорсон цагираг тасралтгүй эргэлдэнэ */}
                   <div className="relative h-24 w-full rounded-2xl border border-zinc-700/50 overflow-hidden flex items-center justify-center">
@@ -3102,6 +3129,7 @@ salesLogs
                         </div>
                       )}
                     <ShiftStatusCard clientId={activeClient} />
+                    <ShiftAccountabilityCard />
                     <GettingStarted
                       clientId={activeClient}
                       pos={{
@@ -3144,6 +3172,17 @@ salesLogs
                           setFocusTablet(true);
                         }
                         setActiveTab("settings");
+                      }}
+                    />
+                    <OwnerExpenseForm
+                      activeClient={activeClient}
+                      workerName={
+                        user?.user_metadata?.full_name ||
+                        user?.email?.split("@")[0] ||
+                        "Эзэн"
+                      }
+                      onSaved={() => {
+                        void fetchDatabaseData(activeClient, startDate, endDate, true);
                       }}
                     />
                     <OwnerWasteForm

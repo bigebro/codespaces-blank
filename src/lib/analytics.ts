@@ -350,7 +350,7 @@ function getSimilarity(s1: string, s2: string): number {
 }
 
 export async function getAnalyticsData(
-  clientId: string = 'SF Coffee',
+  clientId: string,
   startDate?: string,
   endDate?: string
 ) {
@@ -1057,6 +1057,16 @@ for (const key in master) {
     grade.price = weightedForMoney;
     grade.unexplained_qty = null;
     grade.unexplained_money = null;
+    // Хугацааны сүүлийн өдрөөс өмнөх тооллогын тоо: сүүлийн өдөр 0 бол өнөөдрийн ганц тоо дараагийн сарын эхлэл.
+    grade.prior_counts = (historyByKey[key] || []).filter((row) => row.date && ubDay(row.date) < endDay).length;
+    // Хэзээ ч хэрэглэгдээгүй бараа: борлуулалт (жорын зарцуулалт), орлого, хаягдал, үлдэгдэл бүгд 0.
+    const wasteTotal = waste.spoilage + waste.spill + waste.testing + waste.staff_meal + waste.other;
+    grade.unused =
+      !(Number(m.theoretical) > 0) &&
+      !(Number(grade.purchased_qty) > 0) &&
+      !(Number(m.purchased) > 0) &&
+      !(wasteTotal > 0) &&
+      !(Math.abs(Number(m.live_stock) || 0) > 0);
     grades.push(grade);
     if (m.stretch_outside || m.open_tail) stretchPending.push({ grade, item: m });
 

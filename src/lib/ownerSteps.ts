@@ -83,6 +83,13 @@ export function countStillPossible(row: any, endDay: string, today: string): boo
   return gradeGuide(row).countTask !== false;
 }
 
+export const NEXT_MONTH_START_TEXT = "Энэ хугацаанд өмнө нь тооллого алга. Өнөөдөр тоолсон ганц тоо энэ сарыг дуусгахгүй, дараагийн сарын эхлэх тоо болно.";
+
+/** Хугацааны сүүлийн өдөр өнөөдөр бөгөөд бараанд өмнө нь тооллого байхгүй: ганц тооллого дараагийн сарын эхлэл. */
+export function nextMonthStartCount(row: any, endDay: string, today: string): boolean {
+  return Boolean(row && endDay && endDay === today && row.prior_counts === 0);
+}
+
 export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
   const today = input.today || ubDay(new Date());
   const guideStart = guideStartDay(input.clientId);
@@ -150,14 +157,15 @@ export function ownerNextSteps(input: OwnerStepsInput): OwnerStepsResult {
   const a = input.analytics;
   const confirmed = (Array.isArray(a?.grades) ? a.grades : []).filter((row: any) => row?.owner_confirmed);
   const rows = [...(a?.fix_list || []), ...confirmed].filter((row: any) => row.fixable !== false || row.owner_confirmed);
-  const fixes = topFixActions(rows, 50).filter((row: any) => !row.owner_confirmed);
+  // Хэзээ ч хэрэглэгдээгүй барааг тоолохыг шаардахгүй.
+  const fixes = topFixActions(rows, 50).filter((row: any) => !row.owner_confirmed && !row.unused);
   for (const row of fixes.filter((r: any) => r.action === "count")) {
     if (!countStillPossible(row, input.endDay, today)) continue;
     all.push({
       key: "count:" + row.ingredient_id,
       kind: "count",
       title: `${row.name} тоолох`,
-      detail: gradeGuide(row).steps[0] || "",
+      detail: nextMonthStartCount(row, input.endDay, today) ? NEXT_MONTH_START_TEXT : gradeGuide(row).steps[0] || "",
       button: "Тоолох хэсэг рүү",
       target: "inventory",
       row,

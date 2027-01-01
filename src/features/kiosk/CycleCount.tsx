@@ -7,6 +7,9 @@ import BottleCountFields from "@/features/kiosk/BottleCountFields";
 import RoughCountTaps from "@/features/kiosk/RoughCountTaps";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount } from "@/lib/bottleCount";
 import { showRoughCount } from "@/lib/roughCount";
+import PackCountFields from "@/features/kiosk/PackCountFields";
+import { isGramUnit } from "@/lib/packCount";
+import { loadCountDraft, saveCountDraft } from "@/lib/countDraft";
 import ErrorActions from "../../components/ErrorActions";
 import {
   displayUnit,
@@ -53,6 +56,8 @@ export default function CycleCount({
   drinksItems = [],
   drinksDue = false,
   drinksOldestDays = null,
+  planLabel = "",
+  draftKey,
 }: {
   items: CycleItem[];
   title: string;
@@ -67,6 +72,10 @@ export default function CycleCount({
   drinksItems?: CycleItem[];
   drinksDue?: boolean;
   drinksOldestDays?: number | null;
+  /** Эзний тооллогын сонголтоор гарсан нэр. */
+  planLabel?: string;
+  /** Өгвөл оруулсан тоог энэ төхөөрөмжид хадгалж, дахин ачаалахад буцаана. */
+  draftKey?: string;
   openerName?: string;
   showNight?: boolean;
   allowCancel?: boolean;
@@ -85,6 +94,44 @@ export default function CycleCount({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const draftReady = useRef(false);
+  const [draftNote, setDraftNote] = useState("");
+
+  useEffect(() => {
+    if (!draftKey || draftReady.current) return;
+    draftReady.current = true;
+    const draft = loadCountDraft(draftKey);
+    if (!draft) return;
+    const restored: Record<string, number> = {};
+    for (const [id, val] of Object.entries(draft)) {
+      if (id.startsWith("__")) continue;
+      const n = Number(val);
+      if (Number.isFinite(n)) restored[id] = n;
+    }
+    if (!Object.keys(restored).length) return;
+    setCounts(restored);
+    try {
+      if (draft.__waste) setWaste(JSON.parse(draft.__waste));
+      if (draft.__unexplained) setUnexplained(JSON.parse(draft.__unexplained));
+      if (draft.__methods) setMethods(JSON.parse(draft.__methods));
+    } catch {
+      // Ноорог эвдэрсэн бол тоог л буцаана.
+    }
+    const next = items.findIndex((row) => restored[row.id] == null);
+    if (next >= 0) setIndex(next);
+    setDraftNote("Өмнө оруулсан тоо хэвээр байна.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey]);
+
+  useEffect(() => {
+    if (!draftKey || !draftReady.current) return;
+    const values: Record<string, string> = {};
+    for (const [id, qty] of Object.entries(counts)) values[id] = String(qty);
+    if (waste.length) values.__waste = JSON.stringify(waste);
+    if (unexplained.length) values.__unexplained = JSON.stringify(unexplained);
+    if (Object.keys(methods).length) values.__methods = JSON.stringify(methods);
+    if (Object.keys(values).length) saveCountDraft(draftKey, values);
+  }, [draftKey, counts, waste, unexplained, methods]);
 
   // Хадгалах хүрээ: бүх таб дээр оруулсан утга (зөвхөн оруулсан нь). Тоолоогүй бараа орохгүй.
   const scopeItems = (() => {
@@ -185,6 +232,8 @@ export default function CycleCount({
       bottleCountEnabled: item.bottleCountEnabled,
       bottleSizes: item.bottleSizes,
       densityGPerMl: item.densityGPerMl,
+      gramPack: item.gramPack,
+      unit: item.unit,
     });
     if (!resolved.ok) {
       setError(resolved.error);
@@ -270,7 +319,7 @@ export default function CycleCount({
             >
               <span>
                 {mode === "daily"
-                  ? `Өнөөдрийн 20% (${dailyCount ?? 0} бараа)`
+                  ? planLabel && countMode === "daily" ? planLabel : `Өнөөдрийн 20% (${dailyCount ?? 0} бараа)`
                   : mode === "drinks"
                     ? `Ундаа (${drinksItems.length} бараа)`
                     : `Бүх бараа (${totalCount ?? 0} бараа)`}
@@ -299,6 +348,7 @@ export default function CycleCount({
       <div className="flex items-center justify-between gap-3 shrink-0">
         <div>
           <h2 className="text-lg font-black text-white">{title}</h2>
+          {draftNote && <p className="text-xs text-emerald-300">{draftNote}</p>}
           <p className="text-xs text-zinc-400">
             {phase === "night" ? "Хаалт ба нээлт" : `${index + 1} / ${items.length}`}
             {phase !== "night" && item.isKey ? <span className="ml-2 bg-white text-zinc-950 font-black px-2 py-0.5 rounded-lg">Гол бараа</span> : null}
@@ -314,9 +364,16 @@ export default function CycleCount({
       {phase === "count" && (
         <>
           <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y">
-            {showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
+            {item.gramPack && isGramUnit(item.unit) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
+                <PackCountFields pack={item.gramPack} unit={item.unit} value={value} onChange={setValue} />
+              </div>
+            ) : showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
+              <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+                <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
                 <BottleCountFields
                   sizes={item.bottleSizes || []}
                   density={item.densityGPerMl}
@@ -331,6 +388,7 @@ export default function CycleCount({
               }, false) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
                 <p className="text-xs text-zinc-400">{item.unit}</p>
                 <RoughCountTaps
                   key={item.id}
@@ -362,6 +420,7 @@ export default function CycleCount({
       {phase === "confirm" && (
         <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
           <p className="text-sm text-zinc-200">{IMPLAUSIBLE_COUNT_MESSAGE}</p>
           <p className="text-sm text-zinc-400 font-mono">Оруулсан тоо: {counts[item.id]} {displayUnit(item.unit)}</p>
           {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
@@ -390,6 +449,7 @@ export default function CycleCount({
       {phase === "waste" && gapNow && (
         <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
           <p className="text-sm text-zinc-200">{WASTE_QUESTION}</p>
           <p className="text-sm text-zinc-400">
             Зөрүү {Math.round((gapNow.gapQty || 0) * 1000) / 1000} {displayUnit(item.unit)}

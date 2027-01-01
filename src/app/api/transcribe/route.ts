@@ -1,3 +1,4 @@
+import { aiRateLimit, AI_LIMIT_MESSAGE } from "@/lib/rateLimit";
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseAdmin';
 import { advancedMongolianVoiceParser } from '../../../lib/gemini';
@@ -19,6 +20,7 @@ export async function POST(request: Request) {
       clientId = worker?.clientId || '';
     }
     if (!clientId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (aiRateLimit(`transcribe:${clientId}`).limited) return NextResponse.json({ error: AI_LIMIT_MESSAGE }, { status: 429 });
     const blocked = await subscriptionBlockMessage(clientId);
     if (blocked) return NextResponse.json({ error: blocked }, { status: 402 });
 

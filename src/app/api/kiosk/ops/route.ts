@@ -4,12 +4,16 @@ import { createHash } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireKioskWorker } from "@/lib/kioskAuth";
 import { buildCyclePlan } from "@/lib/cyclePlan";
+import { countPrecheck, loadCountingSettings, saveCountingFeatures } from "@/lib/countingSettingsLoad";
+import { mergeCountingSettings } from "@/lib/countingSettings";
 import { loadKioskPhase4 } from "@/lib/phase4Load";
 import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/shiftCycle";
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
-import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, preferUncountedClose, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+import { shiftCloserMarker } from "@/lib/shiftAccountability";
+import { bestIngredientMatch } from "@/lib/importNameMatch";
 import { ubDay } from "@/lib/ubDate";
 
 function closeRowId(shiftId: string, index: number) {
@@ -246,7 +250,7 @@ export async function POST(request: Request) {
               const unitPrice = Math.abs(qty) > 0 && cost0(row) > 0 ? Math.round((cost0(row) / Math.abs(qty)) * 100) / 100 : 0;
               const { data: created, error: createError } = await supabaseAdmin
                 .from("ingredients")
-                .insert([{ client_id: worker.clientId, name: newName, unit: "ш", unit_price: unitPrice, current_stock: 0 }])
+                .insert([{ client_id: worker.clientId, name: newName, unit: ["ш", "гр", "кг", "мл", "л"].includes(String(row.new_unit || "")) ? String(row.new_unit) : "ш", unit_price: unitPrice, current_stock: 0 }])
                 .select("id")
                 .single();
               if (createError || !created) return fail(createError?.message || "Шинэ орц үүсгэж чадсангүй.", 500);
@@ -399,7 +403,15 @@ export async function POST(request: Request) {
       const prompt = lateClosePrompt(shift.start_time, nowIso);
       if (!prompt) return NextResponse.json({ ok: true, prompt: null, hours: { ask: false, question: null, prefill: null } });
       const hours = await serverHoursAsk(worker, { id, start_time: shift.start_time, character_role: shift.character_role }, nowIso);
-      return NextResponse.json({ ok: true, prompt, hours });
+      // Өнөөдрийн борлуулалт эхэлсэн эсэх (зөвхөн уншина).
+      const { data: todaySales } = await supabaseAdmin
+        .from("sales_logs")
+        .select("id")
+        .eq("client_id", worker.clientId)
+        .gte("date", ubDay(nowIso) + "T00:00:00+08:00")
+        .limit(1);
+      const preferUncounted = preferUncountedClose(shift.start_time, nowIso, (todaySales || []).length > 0);
+      return NextResponse.json({ ok: true, prompt, hours, preferUncounted });
     }
 
     if (action === "shift.close") {
@@ -586,6 +598,8 @@ export async function POST(request: Request) {
               : Array.isArray(body.closing_checklist) ? body.closing_checklist : []),
             // Зураггүй хаасан бол хэн хаасныг тэмдэглэнэ: эзний «Борлуулалт ороогүй ээлж» жагсаалтад гарна.
             ...(body.pos_z_image_url ? [] : [zPhotoMissingMarker(nowIso, worker.workerName)]),
+            // Хэн хаасныг үргэлж тэмдэглэнэ. counted_at нь хаасан агшин тул хаасан цагийг хойшлуулахгүй.
+            shiftCloserMarker(nowIso, worker.workerName, String(openShift.character_role || "")),
           ],
         })
         .eq("id", id)
@@ -600,14 +614,18 @@ export async function POST(request: Request) {
       const qty = Number(body.qty);
       const cost = Number(body.cost) || 0;
       if (!name || !Number.isFinite(qty) || qty <= 0) return fail("Шинэ барааны нэр, тоо буруу.");
-      const { data: existing } = await supabaseAdmin
+      if (!(cost > 0)) return fail("Шинэ барааны үнийг оруулна уу. Үнэгүй бараа бүртгэхгүй.", 400);
+      const { data: catalog } = await supabaseAdmin
         .from("ingredients")
         .select("id, name")
         .eq("client_id", worker.clientId)
-        .ilike("name", name)
-        .maybeSingle();
-      if (existing) return fail(`"${existing.name}" аль хэдийн бүртгэлтэй.`, 409);
-      const unitPrice = cost > 0 ? Math.round((cost / qty) * 100) / 100 : 0;
+        .limit(5000);
+      const near = bestIngredientMatch(name, (catalog || []) as { id: string; name: string }[]);
+      if (near && near.exact) return fail(`"${near.name}" аль хэдийн бүртгэлтэй. Тэр барааг сонгоно уу.`, 409);
+      if (near && body.confirm_similar !== true) {
+        return fail(`Ойролцоо нэртэй "${near.name}" бүртгэлтэй. Тэр бараа мөн бол буцаад сонгоно уу. Өөр бараа бол дахин батална уу.`, 409, { code: "similar_name", similar: near.name });
+      }
+      const unitPrice = Math.round((cost / qty) * 100) / 100;
       const { data: created, error } = await supabaseAdmin
         .from("ingredients")
         .insert([{ client_id: worker.clientId, name, unit, unit_price: unitPrice, current_stock: 0 }])
@@ -754,9 +772,54 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "count.starting") {
+      const rows = Array.isArray(body.counts) ? body.counts : [];
+      const list = rows
+        .map((c: any) => ({ id: String(c?.ingredient_id || ""), qty: Number(c?.quantity) }))
+        .filter((c: { id: string; qty: number }) => c.id && Number.isFinite(c.qty) && c.qty >= 0);
+      if (!list.length) return fail("Тооллого алга.");
+      const ids = [...new Set(list.map((c: { id: string }) => c.id))];
+      if (ids.length !== list.length) return fail("Нэг бараа хоёр удаа орсон байна.");
+      const { data: own } = await supabaseAdmin.from("ingredients").select("id").eq("client_id", worker.clientId).in("id", ids);
+      if ((own || []).length !== ids.length) return fail("Бараа олдсонгүй.", 403);
+      const { data: open } = await supabaseAdmin.from("shifts").select("id").eq("client_id", worker.clientId).eq("is_active", true).limit(1);
+      if ((open || []).length > 0) return fail("Ээлж нээлттэй байна. Эхний тооллогыг ээлж хаасны дараа хийнэ.", 409);
+      const { count } = await supabaseAdmin.from("inventory_logs").select("id", { count: "exact", head: true }).eq("client_id", worker.clientId).eq("type", "count");
+      const baseline = (count || 0) === 0;
+      const logs = list.map((c: { id: string; qty: number }) => ({
+        client_id: worker.clientId,
+        ingredient_id: c.id,
+        quantity: c.qty,
+        type: "count",
+        notes: "Эхний тооллого",
+        worker_name: worker.workerName,
+        created_by: worker.workerId,
+        staff_id: worker.workerId,
+        date: nowIso,
+        ...(baseline ? { incident_type: "baseline_count" } : {}),
+      }));
+      const { error } = await supabaseAdmin.from("inventory_logs").insert(logs);
+      if (error) return fail(error.message, 500);
+      const loaded = await loadCountingSettings(worker.clientId);
+      if (loaded.ok) {
+        const next = { ...loaded.settings, startingDone: ubDay(nowIso) };
+        await saveCountingFeatures(worker.clientId, mergeCountingSettings(loaded.features, next));
+      }
+      clearAnalyticsCache(worker.clientId);
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "cycle.plan") {
       const plan = await buildCyclePlan(worker.clientId, body.activeShiftId || shiftId);
-      return NextResponse.json({ ok: true, ...plan });
+      let precheckInfo = null;
+      if (plan.precheck) {
+        try {
+          precheckInfo = await countPrecheck(worker.clientId);
+        } catch {
+          precheckInfo = null;
+        }
+      }
+      return NextResponse.json({ ok: true, ...plan, precheckInfo });
     }
 
     if (action === "phase4.home") {

@@ -47,6 +47,14 @@ export default function AiCfoChat({
   rangeMode,
 }: AiCfoChatProps) {
   const [cfoChatInput, setCfoChatInput] = useState("");
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  // Бичих тусам өндөр нь өснө, max-h-40 хүртэл.
+  useLayoutEffect(() => {
+    const el = chatInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }, [cfoChatInput]);
   const [cfoChatHistory, setCfoChatHistory] = useState<ChatMessage[]>([]);
   const [isCfoLoading, setIsCfoLoading] = useState(false);
   const [isHistoryLoading, setIsHistoryLoading] = useState(true);
@@ -61,18 +69,12 @@ const isScrolledUpRef = useRef(false);
   const [showScrollButton, setShowScrollButton] = useState(false); 
 
 
+  // Чат нь тусдаа хайрцаггүй: самбарын үндсэн хуудастай хамт гүйнэ.
   const scrollToBottom = (behavior: ScrollBehavior = "smooth") => {
     isScrolledUpRef.current = false;
     setShowScrollButton(false);
-    messagesEndRef.current?.scrollIntoView({ behavior });
-  };
-
-  const handleScroll = () => {
-    if (!chatContainerRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } = chatContainerRef.current;
-    // Хамгийн доод цэгээс 150px дээшээ явсан бол сумыг харуулна
-    const isScrolledUp = scrollHeight - scrollTop - clientHeight > 150;
-    setShowScrollButton(isScrolledUp);
+    const page = chatContainerRef.current?.closest("main");
+    if (page) page.scrollTo({ top: page.scrollHeight, behavior });
   };
 const fetchChatHistory = useCallback(async () => {
     if (!activeClient) return;
@@ -110,20 +112,32 @@ const fetchChatHistory = useCallback(async () => {
 
    useEffect(() => {
     const container = chatContainerRef.current;
-    if (!container) return;
+    const page = container?.closest("main");
+    if (!container || !page) return;
+
+    const handleScroll = () => {
+      if (container.clientHeight === 0) return;
+      // Хамгийн доод цэгээс 150px дээшээ явсан бол сумыг харуулна
+      setShowScrollButton(page.scrollHeight - page.scrollTop - page.clientHeight > 150);
+    };
 
     const observer = new ResizeObserver(() => {
       // 1. Чат дэлгэцэнд бодитоор ил гарсан үед л ажиллана (height > 0)
       if (container.clientHeight > 0) {
         // 2. Хэрэв хэрэглэгч өөрөө дээшээ гараараа гүйлгээгүй бол ҮРГЭЛЖ хамгийн доор нь байлгана
         if (!isScrolledUpRef.current) {
-          container.scrollTop = container.scrollHeight;
+          page.scrollTop = page.scrollHeight;
         }
       }
     });
 
     observer.observe(container);
-    return () => observer.disconnect();
+    observer.observe(page);
+    page.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      page.removeEventListener("scroll", handleScroll);
+    };
   }, [cfoChatHistory.length, isHistoryLoading]);
 
 
@@ -300,7 +314,9 @@ const fetchChatHistory = useCallback(async () => {
     
     const markdownComponents = {
       table: ({ node, ...props }: any) => (
-        <table className="w-full my-3 border-collapse border border-zinc-800 text-[15px] rounded-xl overflow-hidden" {...props} />
+        <div className="max-w-full overflow-x-auto">
+          <table className="w-full my-3 border-collapse border border-zinc-800 text-[15px] rounded-xl" {...props} />
+        </div>
       ),
       thead: ({ node, ...props }: any) => (
         <thead className="bg-zinc-900 text-zinc-300 border-b border-zinc-800 font-bold" {...props} />
@@ -321,7 +337,7 @@ const fetchChatHistory = useCallback(async () => {
       if (segment.type === "text") {
         if (!segment.text.trim()) return;
         parts.push(
-          <div key={`md-${segmentIndex}`} className="prose prose-invert max-w-none text-[15px] leading-relaxed">
+          <div key={`md-${segmentIndex}`} className="prose prose-invert max-w-full min-w-0 text-[15px] leading-relaxed break-words">
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
               {segment.text}
             </ReactMarkdown>
@@ -401,18 +417,18 @@ const fetchChatHistory = useCallback(async () => {
   };
 
   return (
-    <div className="w-full mx-auto bg-zinc-950 rounded-2xl border border-zinc-800/80 flex flex-col h-[87vh] shadow-2xl relative overflow-hidden font-sans">
+    <div className="w-full max-w-full min-w-0 mx-auto bg-zinc-950 rounded-2xl border border-zinc-800/80 flex flex-col min-h-[60dvh] shadow-2xl relative overflow-x-clip font-sans">
         {showScrollButton && (
         <button
           onClick={() => scrollToBottom("smooth")}
-          className="absolute bottom-24 right-1/2 translate-x-1/2 sm:translate-x-0 sm:right-8 z-50 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 p-2 rounded-full border border-zinc-700 shadow-2xl transition-all active:scale-95 animate-in fade-in zoom-in-95 cursor-pointer"
+          className="fixed bottom-28 right-1/2 translate-x-1/2 sm:translate-x-0 sm:right-8 z-50 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 p-2 rounded-full border border-zinc-700 shadow-2xl transition-all active:scale-95 animate-in fade-in zoom-in-95 cursor-pointer"
           title="Хамгийн сүүлийн мессеж рүү очих"
         >
           <ArrowDown className="h-3 w-3" />
         </button>
       )}
       {/* CHAT HISTORY (Auto-scrolls) */}
-      <div ref={chatContainerRef} onScroll={handleScroll} className="flex-1 p-4 space-y-6 sm:p-6 overflow-y-auto space-y-6 no-scrollbar [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={chatContainerRef} className="flex-1 min-w-0 max-w-full p-4 space-y-6 sm:p-6 overflow-x-clip">
         
         {/* ========================================================= */}
         {/* THE EMPTY STATE GUIDANCE (Only shows at the start) */}
@@ -496,16 +512,16 @@ const fetchChatHistory = useCallback(async () => {
         )}
 
         {cfoChatHistory.map((msg, i) => (
-          <div key={msg.id} className="flex flex-col w-full">
+          <div key={msg.id} className="flex flex-col w-full min-w-0 max-w-full">
             {msg.sender === "owner" ? (
               // USER MESSAGE
-              <div className="self-end max-w-[85%] bg-zinc-800/60 border border-zinc-700/50 text-zinc-200 px-5 py-3 rounded-2xl rounded-tr-sm text-[15px] shadow-sm">
+              <div className="self-end max-w-[85%] break-words bg-zinc-800/60 border border-zinc-700/50 text-zinc-200 px-5 py-3 rounded-2xl rounded-tr-sm text-[15px] shadow-sm">
                 {msg.text}
               </div>
             ) : (
               // AI MESSAGE
-              <div className="self-start w-full pr-10 text-[15px] text-zinc-300 space-y-2 mt-2">
-                <div className="pl-4 border-l-2 border-zinc-800/80">
+              <div className="self-start w-full min-w-0 max-w-full pr-10 text-[15px] text-zinc-300 space-y-2 mt-2">
+                <div className="pl-4 border-l-2 border-zinc-800/80 min-w-0 max-w-full break-words">
                   {renderMessageContent(msg.text, i)}
                 </div>
 
@@ -536,17 +552,25 @@ const fetchChatHistory = useCallback(async () => {
       </div>
 
       {/* GROK-STYLE INPUT STICKY AT BOTTOM */}
-      <div className="p-4 bg-zinc-950 border-t border-zinc-800/50 shrink-0">
+      <div className="sticky bottom-0 z-10 p-4 bg-zinc-950 border-t border-zinc-800/50 rounded-b-2xl shrink-0">
         <form 
           onSubmit={(e) => handleChatSubmit(e)} 
-          className="flex gap-2 items-center bg-zinc-900 border border-zinc-800 rounded-2xl p-1.5 focus-within:border-zinc-600 transition-colors shadow-inner"
+          className="flex gap-2 items-end bg-zinc-900 border border-zinc-800 rounded-2xl p-1.5 focus-within:border-zinc-600 transition-colors shadow-inner"
         >
-          <input
-            type="text"
+          <textarea
+            ref={chatInputRef}
+            rows={1}
             value={cfoChatInput}
             onChange={(e) => setCfoChatInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+              // Утас/мэдрэгчтэй дэлгэц: Enter шинэ мөр нэмнэ, илгээх товч илгээнэ.
+              if (window.matchMedia("(pointer: coarse)").matches) return;
+              e.preventDefault();
+              if (!isCfoLoading && cfoChatInput.trim()) void handleChatSubmit();
+            }}
             placeholder="Асуулт асуух"
-            className="flex-1 bg-transparent px-4 py-3 text-white focus:outline-none text-[15px] placeholder:text-zinc-600 font-mono"
+            className="flex-1 min-w-0 resize-none bg-transparent px-4 py-3 text-white focus:outline-none text-[15px] leading-6 placeholder:text-zinc-600 font-mono max-h-40 overflow-y-auto"
             autoComplete="off"
           />
           <button
