@@ -232,19 +232,51 @@ export default function InventoryTab({
       alert(`Хадгалагдсангүй: ${error.message}`);
     }
   };
+  const refreshPrefills = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (!activeClient || !active) return;
     let cancelled = false;
+    let seq = 0;
+    let lastRefresh = Date.now();
+    const start = ++seq;
     countingGet("count")
       .then((out) => {
         if (cancelled) return;
-        setGramPacks(out.settings?.gramPacks || {});
-        setPackPrefills(out.packPrefills || {});
+        if (start === seq) {
+          setGramPacks(out.settings?.gramPacks || {});
+          setPackPrefills(out.packPrefills || {});
+        }
         setPrecheck(out.precheck || null);
       })
       .catch(() => undefined);
+    // Бусад төхөөрөмж эсвэл хадгалалтын дараах шинэ тооллогыг авна.
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return;
+      lastRefresh = Date.now();
+      const current = ++seq;
+      countingGet("prefill")
+        .then((out) => {
+          if (cancelled || current !== seq) return;
+          setGramPacks(out.gramPacks || {});
+          setPackPrefills(out.packPrefills || {});
+        })
+        .catch(() => undefined);
+    };
+    const refreshIfStale = () => {
+      if (Date.now() - lastRefresh >= 2000) refresh();
+    };
+    refreshPrefills.current = refresh;
+    window.addEventListener("focus", refreshIfStale);
+    document.addEventListener("visibilitychange", refreshIfStale);
+    window.addEventListener("operlink:counting-settings", refresh);
+    const timer = window.setInterval(refreshIfStale, 30000);
     return () => {
       cancelled = true;
+      refreshPrefills.current = () => undefined;
+      window.removeEventListener("focus", refreshIfStale);
+      document.removeEventListener("visibilitychange", refreshIfStale);
+      window.removeEventListener("operlink:counting-settings", refresh);
+      window.clearInterval(timer);
     };
   }, [activeClient, active]);
 
@@ -402,6 +434,7 @@ export default function InventoryTab({
       setMarkBaseline(false);
       setBaselineAsk(false);
       setBulkStock({});
+      refreshPrefills.current();
       await fetchDatabaseData(activeClient);
     } catch (e: any) {
       alert(`Алдаа гарлаа: ${e.message}`);

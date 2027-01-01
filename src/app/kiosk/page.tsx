@@ -5936,7 +5936,7 @@ queueKioskLogs({
                         {(t.ingredient_ids || []).map((id: string) => {
                           const ing = ingredients.find((row) => row.id === id);
                           return (
-                            <label key={id} className="flex flex-col gap-2 text-sm">
+                            <div key={id} className="flex flex-col gap-2 text-sm">
                               <span className="text-zinc-300">{ing?.name || "Бараа"}</span>
                               {ing ? (
                                 <CountEntryFields
@@ -5958,7 +5958,7 @@ queueKioskLogs({
                                 className="w-28 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1 text-right text-white"
                               />
                               )}
-                            </label>
+                            </div>
                           );
                         })}
                       </div>
