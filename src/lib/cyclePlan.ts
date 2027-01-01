@@ -226,7 +226,8 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     const col = row.last_counted_at ? new Date(row.last_counted_at).getTime() : NaN;
     const log = lastCountAt.get(row.id);
     const lg = log ? new Date(log).getTime() : NaN;
-    const vals = [col, lg].filter(Number.isFinite);
+    // 2000-01-01 нь өгөгдлийн сангийн анхны утга: хэзээ ч тоолоогүй.
+    const vals = [col, lg].filter((v) => Number.isFinite(v) && v > Date.UTC(2000, 0, 1));
     return vals.length ? Math.max(...vals) : null;
   };
   const activeRows = ingredients.filter((row) => row.id && row.name);
@@ -248,9 +249,12 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     return String(a.name).localeCompare(String(b.name)) || String(a.id).localeCompare(String(b.id));
   });
   const dailySize = Math.min(dailyOrder.length, Math.min(5, Math.max(3, Math.ceil(dailyOrder.length * 0.2))));
-  // Эзний сонгосон «Гол бараа» ээлж хаах бүрд заавал тоологдоно: 20%-д багтааж, хэтэрвэл бүгдийг нь үлдээнэ.
+  // Өдрийн тооллогыг 3–5 бараагаар хязгаарлана (Гол бараа эхэндээ орно).
   const keyRows = dailyOrder.filter((row) => row.is_critical);
-  const dailyRows = [...keyRows, ...dailyOrder.filter((row) => !row.is_critical).slice(0, Math.max(0, dailySize - keyRows.length))];
+  const dailyRows = [
+    ...keyRows,
+    ...dailyOrder.filter((row) => !row.is_critical),
+  ].slice(0, dailySize);
   const dailyIds = new Set(dailyRows.map((row) => row.id));
   let pickedIds = dailyOrder.filter((row) => dailyIds.has(row.id)).map((row) => row.id);
 
@@ -275,10 +279,13 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   const planKind: PlanKind = schedule.kind;
   let planLabel = "";
   if (planKind === "daily") {
-    const ids = new Set(pickedIds);
-    for (const row of regularRows) if (isCoffeeOrMilk(row.name)) ids.add(row.id);
-    pickedIds = dailyOrder.filter((row) => ids.has(row.id)).map((row) => row.id);
-    for (const row of regularRows) if (ids.has(row.id) && !pickedIds.includes(row.id)) pickedIds.push(row.id);
+    // Өдөр тутмын тооллого: Гол бараа + кофе/сүү түрүүлж орно, нийт 3–5 бараагаар хязгаарлана.
+    const prioritized = [
+      ...dailyOrder.filter((row) => row.is_critical),
+      ...dailyOrder.filter((row) => !row.is_critical && isCoffeeOrMilk(row.name)),
+      ...dailyOrder.filter((row) => !row.is_critical && !isCoffeeOrMilk(row.name)),
+    ];
+    pickedIds = prioritized.slice(0, dailySize).map((row) => row.id);
     planLabel = "Өнөөдрийн тооллого (" + pickedIds.length + " бараа)";
   } else if (planKind === "weekly") {
     const ranked = rankByValue(regularRows.map((row) => ({

@@ -357,3 +357,20 @@ input:disabled,
     grid-column: 1 / -1;
   }
 }
+
+/* Тоолох дэлгэц: карт дотроо биш, хуудастай хамт гүйлгэнэ. */
+.kiosk-count-root:has(.kiosk-cycle-count) {
+  height: auto;
+  min-height: 100dvh;
+  overflow: visible;
+}
+
+.kiosk-count-root > .kiosk-phone-main:has(.kiosk-cycle-count),
+.kiosk-count-root > .kiosk-phone-main > div:has(> .kiosk-cycle-count),
+.kiosk-count-root .kiosk-cycle-count {
+  flex: 1 0 auto;
+  height: auto;
+  min-height: auto;
+  max-height: none;
+  overflow: visible;
+}
