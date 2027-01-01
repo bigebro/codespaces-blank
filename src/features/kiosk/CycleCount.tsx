@@ -305,7 +305,7 @@ export default function CycleCount({
     : null;
 
   return (
-    <div className="flex flex-1 flex-col gap-2 h-full min-h-0">
+    <div className="kiosk-cycle-count flex flex-1 flex-col gap-2 min-h-0">
       {onModeChange ? (
         <div className={`shrink-0 grid ${drinksItems.length > 0 ? "grid-cols-3" : "grid-cols-2"} gap-1.5 bg-zinc-950 p-1.5 rounded-2xl border border-zinc-800/80`}>
           {(drinksItems.length > 0 ? (["daily", "drinks", "all"] as const) : (["daily", "all"] as const)).map((mode) => (
@@ -334,7 +334,7 @@ export default function CycleCount({
       {onModeChange && drinksDue && countMode === "daily" && drinksItems.length > 0 ? (
         <div className="hidden sm:flex shrink-0 items-center justify-between gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2">
           <p className="text-xs text-zinc-300">
-            {drinksOldestDays !== null ? `Ундаа тоолоод ${drinksOldestDays} хоног боллоо` : "Ундаа хараахан тоологдоогүй байна"}
+            {typeof drinksOldestDays === "number" && Number.isFinite(drinksOldestDays) ? `Ундаа тоолоод ${drinksOldestDays} хоног боллоо` : "Ундаа хараахан тоологдоогүй"}
           </p>
           <button
             type="button"
@@ -363,7 +363,7 @@ export default function CycleCount({
 
       {phase === "count" && (
         <>
-          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y">
+          <div className="flex-[1_0_auto]">
             {item.gramPack && isGramUnit(item.unit) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
@@ -410,7 +410,7 @@ export default function CycleCount({
             {item.unitPrice == null ? <p className="text-sm text-zinc-400">Үнэ алга</p> : null}
             {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
           </div>
-          <button type="button" onClick={submitCount} className="shrink-0 h-14 rounded-2xl bg-white text-zinc-950 font-black">
+          <button type="button" onClick={submitCount} className="sticky bottom-2 z-10 shrink-0 h-14 rounded-2xl bg-white text-zinc-950 font-black shadow-lg">
             {index + 1 === items.length ? "Дуусгах" : "Дараах"}
           </button>
         </>
@@ -418,7 +418,7 @@ export default function CycleCount({
 
 
       {phase === "confirm" && (
-        <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+        <div className="flex-[1_0_auto] bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
                 {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
           <p className="text-sm text-zinc-200">{IMPLAUSIBLE_COUNT_MESSAGE}</p>
@@ -447,7 +447,7 @@ export default function CycleCount({
       )}
 
       {phase === "waste" && gapNow && (
-        <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
+        <div className="flex-[1_0_auto] bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
                 {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
           <p className="text-sm text-zinc-200">{WASTE_QUESTION}</p>
@@ -480,7 +480,7 @@ export default function CycleCount({
 
       {phase === "wasteQty" && reason && gapNow && (
         <>
-          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y">
+          <div className="flex-[1_0_auto]">
             <CountPad
               name={item.name}
               unit={item.unit}
@@ -508,7 +508,7 @@ export default function CycleCount({
 
       {phase === "night" && (
         <>
-          <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y space-y-3">
+          <div className="flex-[1_0_auto] space-y-3">
             {nightPages.pageItems.map((row) => {
             const openQty = counts[row.id];
             const closeQty = row.closeQty;

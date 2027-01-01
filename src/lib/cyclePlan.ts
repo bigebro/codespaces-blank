@@ -226,7 +226,8 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
     const col = row.last_counted_at ? new Date(row.last_counted_at).getTime() : NaN;
     const log = lastCountAt.get(row.id);
     const lg = log ? new Date(log).getTime() : NaN;
-    const vals = [col, lg].filter(Number.isFinite);
+    // 2000-01-01 нь өгөгдлийн сангийн анхны утга: хэзээ ч тоолоогүй.
+    const vals = [col, lg].filter((v) => Number.isFinite(v) && v > Date.UTC(2000, 0, 1));
     return vals.length ? Math.max(...vals) : null;
   };
   const activeRows = ingredients.filter((row) => row.id && row.name);
