@@ -10,7 +10,7 @@ import { isMissingSchemaError, withoutCountMethodFields } from "@/lib/countSchem
 import { resolveCountValue, sizesFromIngredient } from "@/lib/bottleCount";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import CountEntryFields from "@/features/kiosk/CountEntryFields";
-import { BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "@/lib/countGroups";
+import { BOTTLED_DRINK_GROUP_MN, bottledDrinkIdsByCategory, partitionBottledDrinks } from "@/lib/countGroups";
 import { Pagination } from "@/components/shared/ListSearch";
 import CountingPanel, { countingGet, countingPost } from "@/features/inventory/CountingPanel";
 import type { GramPack } from "@/lib/countingSettings";
@@ -52,6 +52,21 @@ export default function InventoryTab({
   active = true,
 }: InventoryTabProps) {
   // Дотоод төлөвүүд:
+  const [drinkCategoryIds, setDrinkCategoryIds] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    if (!activeClient) return;
+    let cancelled = false;
+    (async () => {
+      const [products, recipes] = await Promise.all([
+        supabase.from("products").select("name, category").eq("client_id", activeClient).limit(5000),
+        supabase.from("recipes").select("product_name, ingredient_id").eq("client_id", activeClient).limit(5000),
+      ]);
+      if (!cancelled) setDrinkCategoryIds(bottledDrinkIdsByCategory(products.data || [], recipes.data || []));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeClient]);
   const [invSearch, setInvSearch] = useState("");
   const [invPageState, setInvPageState] = useState<{ page: number; key: string }>({ page: 1, key: "" });
   const [invFilter, setInvFilter] = useState<"all" | "low" | "critical">("all");
@@ -665,7 +680,7 @@ export default function InventoryTab({
                   const invTotalPages = Math.max(1, Math.ceil(visible.length / INV_PAGE));
                   const invPage = Math.min(Math.max(1, invPageState.key === invResetKey ? invPageState.page : 1), invTotalPages);
                   const pageVisible = visible.slice((invPage - 1) * INV_PAGE, invPage * INV_PAGE);
-                  const { drinks, others } = partitionBottledDrinks(pageVisible);
+                  const { drinks, others } = partitionBottledDrinks(pageVisible, drinkCategoryIds);
                   const rows: Array<{ kind: "heading"; label: string } | { kind: "item"; ing: any }> = [];
                   if (drinks.length) {
                    rows.push({ kind: "heading", label: BOTTLED_DRINK_GROUP_MN });
