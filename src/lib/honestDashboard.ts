@@ -6,6 +6,8 @@ export type GradeLike = {
   action?: string | null;
   ingredient_id?: string;
   fixable?: boolean;
+  /** Борлуулалт, орлого, хаягдал, үлдэгдэл бүгд 0: «Үнэн зөв байдал»-д тооцохгүй. */
+  unused?: boolean;
 };
 
 export type ItemStatusName = "Verified" | "Check" | "Missing";
@@ -171,11 +173,12 @@ export function summarizeTrust(input: { grades?: GradeLike[]; data_trust?: Parti
 
 /** Самбар болон overview-ийн нэг эх сурвалж: бараа тус бүрийн статус + түүнээс гарсан тоо. */
 export function dashboardTrust(analytics: { grades?: GradeLike[] | null; data_trust?: Partial<DataTrust> | null } | null | undefined) {
-  const grades = analytics?.grades || [];
+  const grades = (analytics?.grades || []).filter((row) => !row?.unused);
   const items = itemStatusList(grades);
   const summary = summarizeTrust({
     grades,
-    data_trust: grades.length ? { purchase_pct: analytics?.data_trust?.purchase_pct } : analytics?.data_trust,
+    // Бүх бараа хэрэглэгдээгүй байсан ч хуучин data_trust руу буцахгүй.
+    data_trust: Array.isArray(analytics?.grades) && analytics.grades.length ? { purchase_pct: analytics?.data_trust?.purchase_pct } : analytics?.data_trust,
   });
   return { items, summary };
 }

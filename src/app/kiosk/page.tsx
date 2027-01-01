@@ -1229,7 +1229,7 @@ function KioskPage() {
   const [pin, setPin] = useState("");
   const [activeShift, setActiveShift] = useState<any>(null);
   // Өмнөх өдрийн нээлттэй ээлж: энгийн асуулт, цагийн ажилтны дууссан цаг.
-  const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null } } | null>(null);
+  const [lateClose, setLateClose] = useState<{ prompt: string | null; hours: { ask: boolean; question: string | null; prefill: string | null }; preferUncounted?: boolean } | null>(null);
   const [endTimeAnswer, setEndTimeAnswer] = useState("");
   const [postponeClose, setPostponeClose] = useState(false);
   const [pendingCountAsk, setPendingCountAsk] = useState(false);
@@ -1245,7 +1245,7 @@ function KioskPage() {
     kioskOps("shift.closeInfo", { id: activeShift.id })
       .then((info) => {
         if (cancelled) return;
-        setLateClose(info.prompt ? { prompt: String(info.prompt), hours: info.hours || { ask: false, question: null, prefill: null } } : null);
+        setLateClose(info.prompt ? { prompt: String(info.prompt), hours: info.hours || { ask: false, question: null, prefill: null }, preferUncounted: Boolean(info.preferUncounted) } : null);
         setEndTimeAnswer(info.hours?.ask && info.hours?.prefill ? String(info.hours.prefill) : "");
       })
       .catch(() => {
@@ -3483,33 +3483,48 @@ const initKioskContext = async () => {
             {/* СҮҮЛИЙН ҮЙЛДЭЛ (ХЭЗЭЭ Ч АЛГА БОЛОХГҮЙ, ХҮССЭН ЦАГТАА БУЦААХ БОЛОМЖТОЙ) */}
 
 
-            {lateClose?.prompt && (
-              <div className="shrink-0 mb-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                <p className="text-sm font-bold text-zinc-200">{lateClose.prompt}</p>
+            {lateClose?.prompt && (() => {
+              // Хуучин ээлж (2+ хоногийн өмнөх) эсвэл өнөөдрийн борлуулалт эхэлсэн: «Тоолохгүй хаах» үндсэн.
+              const preferUncounted = Boolean(lateClose.preferUncounted) && isOwner;
+              const countedBtn = (
                 <button
+                  key="counted"
                   type="button"
                   onClick={() => void openCloseShift()}
-                  className="shrink-0 bg-white text-zinc-950 font-black px-3 py-2 rounded-lg text-xs cursor-pointer"
+                  className={"shrink-0 font-black px-3 py-2 rounded-lg text-xs cursor-pointer " + (preferUncounted ? "bg-zinc-800 border border-zinc-600 text-zinc-100" : "bg-white text-zinc-950")}
                 >
                   Тоолоод хаах
                 </button>
-                {isOwner && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPostponeClose(true);
-                      setCycleResult(null);
-                      setActualCashDrawer("");
-                      setPosZFile(null); setZUploadFailed(false);
-                      setStep("close_shift");
-                    }}
-                    className="shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 font-black px-3 py-2 rounded-lg text-xs cursor-pointer"
-                  >
-                    Тоолохгүй хаах
-                  </button>
-                )}
-              </div>
-            )}
+              );
+              const uncountedBtn = isOwner ? (
+                <button
+                  key="uncounted"
+                  type="button"
+                  onClick={() => {
+                    setPostponeClose(true);
+                    setCycleResult(null);
+                    setActualCashDrawer("");
+                    setPosZFile(null); setZUploadFailed(false);
+                    setStep("close_shift");
+                  }}
+                  className={"shrink-0 font-black px-3 py-2 rounded-lg text-xs cursor-pointer " + (preferUncounted ? "bg-white text-zinc-950" : "bg-zinc-800 border border-zinc-600 text-zinc-100")}
+                >
+                  Тоолохгүй хаах
+                </button>
+              ) : null;
+              return (
+                <div className="shrink-0 mb-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-zinc-200">{lateClose.prompt}</p>
+                    {preferUncounted && (
+                      <p className="text-xs text-zinc-400 mt-0.5">Энэ ээлж хуучин эсвэл өнөөдрийн борлуулалт эхэлсэн. Одоо тоолбол өнөөдрийн үлдэгдэл хуучин өдрийн тоо болно. Тиймээс тоолохгүй хаахыг санал болгож байна.</p>
+                    )}
+                  </div>
+                  {preferUncounted ? uncountedBtn : countedBtn}
+                  {preferUncounted ? countedBtn : uncountedBtn}
+                </div>
+              );
+            })()}
             {/* ТОЛГОЙ БА ШУУРХАЙ ТОХИРГОО */}
             <div className="shrink-0 space-y-2">
               {/* 1-Р ЭГНЭЭ: АЖИЛТАН ТУСДАА + 3 АВСААРХАН ТОВЧ */}

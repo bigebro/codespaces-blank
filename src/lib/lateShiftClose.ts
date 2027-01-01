@@ -48,6 +48,18 @@ export function lateClosePrompt(startTime: string | null | undefined, nowIso: st
   return `${monthDayText(day)}-ны ээлжээ тоолоод хаах уу?`;
 }
 
+/**
+ * Хуучин хаагдаагүй ээлж: ээлжийн өдөр өнөөдрөөс 2+ хоногийн өмнө, эсвэл өнөөдрийн борлуулалт аль хэдийн эхэлсэн.
+ * Ийм үед «Тоолохгүй хаах»-ыг үндсэн сонголт болгоно: өнөөдрийн үлдэгдэл хуучин өдрийн хаалтын тоо болж хадгалагдахгүй.
+ * Өчигдрийн ээлжийг өнөөдрийн борлуулалт эхлэхээс өмнө хаавал «Тоолоод хаах» үндсэн хэвээр.
+ */
+export function preferUncountedClose(startTime: string | null | undefined, nowIso: string, todaySalesStarted: boolean): boolean {
+  if (!isLateClose(startTime, nowIso)) return false;
+  const day = shiftBusinessDay(String(startTime));
+  if (day <= addDaysStr(ubDay(nowIso), -2)) return true;
+  return Boolean(todaySalesStarted);
+}
+
 /** Цагийн ажилтнаас дууссан цагийг асуух текст. */
 export function endTimeQuestion(startTime: string, nowIso: string): string {
   const day = shiftBusinessDay(startTime);

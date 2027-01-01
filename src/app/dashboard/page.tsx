@@ -96,6 +96,7 @@ import { sameDrinkSize } from "@/lib/drinkSize";
 import FinanceTab from "@/features/finance/FinanceTab";
 import InventoryTab from "@/features/inventory/InventoryTab";
 import OwnerWasteForm from "@/features/inventory/OwnerWasteForm";
+import OwnerExpenseForm from "@/features/inventory/OwnerExpenseForm";
 import { AutoPilotChange } from "@/types/dashboard";
 import ImportTab from "@/features/imports/ImportTab";
 import TasksTab from "@/features/tasks/TasksTab";
@@ -2937,13 +2938,14 @@ salesLogs
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         {/* TOP HEADER BAR */}
         {/* TOP HEADER BAR */}
-        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 shrink-0 z-10">
-          <div className="flex flex-wrap items-center gap-2 sm:gap-4 min-w-0 max-w-full">
+        <header className="min-h-16 bg-zinc-950/90 backdrop-blur-md border-b border-zinc-800/80 flex flex-col gap-2 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 shrink-0 z-10">
+          <div className="flex items-center gap-2 sm:gap-4 min-w-0 max-w-full w-full sm:w-auto">
             {/* HAMBURGER MENU (Зөвхөн цэс хураагдсан үед л гарч ирнэ) */}
-            {!isSidebarOpen && (
+            {/* Утсан дээр үргэлж харагдана: гарч ирэхэд бусад товч шилжихгүй. */}
+            {(
               <button
-                onClick={() => setIsSidebarOpen(true)}
-                className="text-zinc-400 hover:text-white p-2 rounded-xl hover:bg-zinc-800 transition-colors cursor-pointer mr-1 animate-in fade-in zoom-in-95 duration-200"
+                onClick={() => setIsSidebarOpen((v) => !v)}
+                className={(isSidebarOpen ? "md:hidden " : "") + "shrink-0 text-zinc-400 hover:text-white p-2 rounded-xl hover:bg-zinc-800 transition-colors cursor-pointer mr-1"}
                 title="Цэс дэлгэх"
               >
                 <Menu className="h-5 w-5" />
@@ -2973,7 +2975,7 @@ salesLogs
                 setActiveClient(selected);
                 fetchDatabaseData(selected);
               }}
-              className="min-w-[9.5rem] max-w-full sm:max-w-[14rem] truncate min-h-[40px] bg-zinc-900 border border-zinc-700 text-white font-bold text-sm rounded-lg px-2 sm:px-3 py-2 outline-none cursor-pointer focus:border-zinc-700"
+              className="flex-1 min-w-0 sm:flex-none sm:min-w-[9.5rem] sm:max-w-[14rem] truncate min-h-[40px] bg-zinc-900 border border-zinc-700 text-white font-bold text-sm rounded-lg px-2 sm:px-3 py-2 outline-none cursor-pointer focus:border-zinc-700"
             >
               <option value={userClient}>{userClient}</option>
               {/* Хэрэв олон салбартай бол энд map хийж болно */}
@@ -2982,7 +2984,7 @@ salesLogs
 
           {/* Ачаалж байх үед Header дээр гарч ирэх гоёмсог ногоон цагираг */}
 
-          <div className="shrink-0 flex items-center gap-1 sm:gap-2 bg-zinc-900/80 p-1 rounded-xl border border-zinc-800">
+          <div className="shrink-0 flex items-center justify-center gap-1 sm:gap-2 bg-zinc-900/80 p-1 rounded-xl border border-zinc-800 w-full sm:w-auto">
             <button
               onClick={() => setIsLive(false)}
               className={`min-h-[40px] px-2 sm:px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${!isLive ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
@@ -3144,6 +3146,17 @@ salesLogs
                           setFocusTablet(true);
                         }
                         setActiveTab("settings");
+                      }}
+                    />
+                    <OwnerExpenseForm
+                      activeClient={activeClient}
+                      workerName={
+                        user?.user_metadata?.full_name ||
+                        user?.email?.split("@")[0] ||
+                        "Эзэн"
+                      }
+                      onSaved={() => {
+                        void fetchDatabaseData(activeClient, startDate, endDate, true);
                       }}
                     />
                     <OwnerWasteForm

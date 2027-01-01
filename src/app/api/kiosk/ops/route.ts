@@ -9,7 +9,7 @@ import { buildCountLog, displaySourceNote, openingInsertDecision } from "@/lib/s
 import { clearAnalyticsCache } from "@/lib/analyticsCache";
 import { convertToIngredientUnit } from "@/lib/units";
 import { isMissingSchemaError, withDefaultCountDetail, withoutCountMethodFields } from "@/lib/countSchema";
-import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
+import { zPhotoMissingMarker, CHECK_MOVED_NOTE, CHECK_SALES_NOTE, answeredEndIso, closeLogDate, closedSameNight, canPostponeCount, checklistRows, isPostponedMarker, pendingCountDate, postponedMarker, postponedState, hoursAsk, isLateClose, lateClosePrompt, preferUncountedClose, lateCloseRowDate, prefillEndClock } from "@/lib/lateShiftClose";
 import { ubDay } from "@/lib/ubDate";
 
 function closeRowId(shiftId: string, index: number) {
@@ -399,7 +399,15 @@ export async function POST(request: Request) {
       const prompt = lateClosePrompt(shift.start_time, nowIso);
       if (!prompt) return NextResponse.json({ ok: true, prompt: null, hours: { ask: false, question: null, prefill: null } });
       const hours = await serverHoursAsk(worker, { id, start_time: shift.start_time, character_role: shift.character_role }, nowIso);
-      return NextResponse.json({ ok: true, prompt, hours });
+      // Өнөөдрийн борлуулалт эхэлсэн эсэх (зөвхөн уншина).
+      const { data: todaySales } = await supabaseAdmin
+        .from("sales_logs")
+        .select("id")
+        .eq("client_id", worker.clientId)
+        .gte("date", ubDay(nowIso) + "T00:00:00+08:00")
+        .limit(1);
+      const preferUncounted = preferUncountedClose(shift.start_time, nowIso, (todaySales || []).length > 0);
+      return NextResponse.json({ ok: true, prompt, hours, preferUncounted });
     }
 
     if (action === "shift.close") {
