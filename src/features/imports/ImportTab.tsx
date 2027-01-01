@@ -35,6 +35,7 @@ import {
 } from "@/lib/autoReconcile";
 import { aliasCrossesSizes } from "@/lib/drinkSize";
 import { guessPurchaseKind, purchaseKindFields, type PurchaseKind } from "@/lib/purchaseKind";
+import { bestIngredientMatch, normalizeImportName } from "@/lib/importNameMatch";
 import { AutoPilotChange } from "@/types/dashboard";
 function clipList(values: string[]) {
   const shown = values.slice(0, 6);
@@ -165,6 +166,9 @@ export default function ImportTab({
   onFocusConsumed,
 }: ImportTabProps) {
   const [salesPasteText, setSalesPasteText] = useState("");
+  const [salesMissingDates, setSalesMissingDates] = useState(0);
+  const [salesDateConfirmed, setSalesDateConfirmed] = useState(false);
+  const [salesFileNote, setSalesFileNote] = useState("");
   const [purchasePasteText, setPurchasePasteText] = useState("");
   const [inventoryPasteText, setInventoryPasteText] = useState("");
   const [kitchenPasteText, setKitchenPasteText] = useState("");
@@ -184,6 +188,7 @@ export default function ImportTab({
   const [overwritePurchases, setOverwritePurchases] = useState(false);
   const [purchaseImportSuccess, setPurchaseImportSuccess] = useState(false);
   const [purchasePreview, setPurchasePreview] = useState<any[] | null>(null);
+  const [purchaseSaveNote, setPurchaseSaveNote] = useState("");
   const purchasePreviewPager = usePagination(purchasePreview || [], 20);
   const [recipesImportSuccess, setRecipesImportSuccess] = useState(false);
   const [salesImportSuccess, setSalesImportSuccess] = useState(false);
@@ -194,7 +199,14 @@ export default function ImportTab({
   const [overwriteAudit, setOverwriteAudit] = useState(false);
   const [kitchenImportSuccess, setKitchenImportSuccess] = useState(false);
   const [overwriteKitchen, setOverwriteKitchen] = useState(false);
-    const [auditDate, setAuditDate] = useState(() => defaultAuditDate());
+    const [auditDate, setAuditDate] = useState(() => {
+      const today = defaultAuditDate();
+      const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ulaanbaatar", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+      if (hour >= 12) return today;
+      const d = new Date(`${today}T12:00:00+08:00`);
+      d.setUTCDate(d.getUTCDate() - 1);
+      return ubDay(d);
+    });
   const [auditType, setAuditType] = useState<"start" | "end">("start");
   const [activeSampleModal, setActiveSampleModal] = useState<string | null>(
     null,
@@ -409,6 +421,26 @@ export default function ImportTab({
     // Улаанбаатарын цагийн бүсээр (+08:00) ISO string үүсгэх
     return new Date(`${parsedDay}T${timeParts}+08:00`).toISOString();
   };
+  const splitCsvLine = (line: string) => {
+    const sep = line.includes(";") && !line.includes(",") ? ";" : ",";
+    const out: string[] = [];
+    let cur = "";
+    let quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (quoted && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else quoted = !quoted;
+      } else if (ch === sep && !quoted) {
+        out.push(cur.trim());
+        cur = "";
+      } else cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+  };
   const cleanHeader = (str: string) =>
     (str || "")
       .toLowerCase()
@@ -587,6 +619,7 @@ export default function ImportTab({
           return trimmed.split("\t").map((c) => c.trim());
         if (/\s{2,}/.test(trimmed))
           return trimmed.split(/\s{2,}/).map((c) => c.trim());
+        if (trimmed.includes(",") || trimmed.includes(";")) return splitCsvLine(trimmed);
         return [trimmed];
       };
 
@@ -626,6 +659,7 @@ export default function ImportTab({
       const todayUb = ubDay(new Date());
       const activeMonthFallback = importFallbackIso(startDate, endDate, todayUb);
       const salesToInsert: any[] = [];
+      let missingDateCount = 0;
 
       for (let i = 1; i < rows.length; i++) {
         const row = rows[i].trim();
@@ -645,6 +679,8 @@ export default function ImportTab({
           parseFloat(
             (cols[revIdx >= 0 ? revIdx : 2] || "0").replace(/[^0-9.-]/g, ""),
           ) || 0;
+        const rawSalesDate = dateIdx >= 0 ? String(cols[dateIdx] || "").trim() : "";
+        if (!/\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}|\d{1,2}[.\-/]\d{1,2}[.\-/]\d{4}/.test(rawSalesDate)) missingDateCount++;
         const dateVal = parseSafeDate(
           dateIdx >= 0 ? cols[dateIdx] : undefined,
           activeMonthFallback,
@@ -924,6 +960,14 @@ export default function ImportTab({
       // =========================================================================
       // ДАРАА НЬ БОРЛУУЛАЛТАА ХАДГАЛЖ, САНАХ ОЙД ХАДГАЛНА
       // =========================================================================
+      if (missingDateCount > 0 && !salesDateConfirmed) {
+        setSalesMissingDates(missingDateCount);
+        setLoading(false);
+        return;
+      }
+      setSalesMissingDates(0);
+      setSalesDateConfirmed(false);
+
       await commitFinalSales(
         salesToInsert,
         [],
@@ -1031,6 +1075,18 @@ export default function ImportTab({
         .select("ingredient_id")
         .eq("client_id", activeClient);
       const recipeIds = new Set<string>((recipeRows || []).map((r: any) => r.ingredient_id).filter(Boolean));
+      let savedAliases: Record<string, string> = {};
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        const aliasRes = await fetch("/api/dashboard/purchase-aliases", {
+          headers: { Authorization: "Bearer " + (sess.session?.access_token || "") },
+          cache: "no-store",
+        });
+        const aliasJson = await aliasRes.json().catch(() => ({}));
+        if (aliasRes.ok && aliasJson?.aliases && typeof aliasJson.aliases === "object") savedAliases = aliasJson.aliases;
+      } catch {
+        savedAliases = {};
+      }
       const clientIngredients = ingredients.filter((i) => i.client_id === activeClient);
       const latestPriceUpdates = new Map<string, number>();
       const parsedRows: any[] = [];
@@ -1075,17 +1131,52 @@ if (cols.length === 2 && costIdx > qtyIdx) {
 
     // Тоо хэмжээ хоосон/0 → каталогийн үнээр бодно
     let qtyWasCalculated = false;
+    const near = bestIngredientMatch(ingName, clientIngredients, savedAliases);
     if (qty <= 0 && totalCost > 0) {
-      const known = ingMap.get(cleanNameForMatch(ingName));
+      const known = ingMap.get(cleanNameForMatch(ingName)) || (near ? clientIngredients.find((i) => i.id === near.id) : null);
       const price = Number(known?.unit_price) || 0;
       if (price <= 0) {
+        // Тоо бодогдохгүй мөрийг алгасахгүй: шалгах хүснэгтэд засаж болно.
         skipped.push(ingName);
+        parsedRows.push({
+          ingName,
+          cleanKey: cleanNameForMatch(ingName),
+          qty: 0,
+          totalCost,
+          dateVal: parseSafeDate(dateIdx >= 0 && cols[dateIdx] ? cols[dateIdx].trim() : undefined, activeMonthFallback),
+          guess: guessPurchaseKind(ingName, clientIngredients, recipeIds),
+          kind: guessPurchaseKind(ingName, clientIngredients, recipeIds).kind,
+          qtyWasCalculated: false,
+          needsFix: true,
+          matchId: near?.id || "",
+          matchMode: near ? "existing" : "",
+          matchName: near?.name || "",
+          newUnit: "",
+        });
         continue;
       }
       qty = Math.round((totalCost / price) * 100) / 100;
       qtyWasCalculated = true;
     }
-    if (qty <= 0) continue;
+    if (qty <= 0) {
+      skipped.push(ingName);
+      parsedRows.push({
+        ingName,
+        cleanKey: cleanNameForMatch(ingName),
+        qty: 0,
+        totalCost,
+        dateVal: parseSafeDate(dateIdx >= 0 && cols[dateIdx] ? cols[dateIdx].trim() : undefined, activeMonthFallback),
+        guess: guessPurchaseKind(ingName, clientIngredients, recipeIds),
+        kind: guessPurchaseKind(ingName, clientIngredients, recipeIds).kind,
+        qtyWasCalculated: false,
+        needsFix: true,
+        matchId: near?.id || "",
+        matchMode: near ? "existing" : "",
+        matchName: near?.name || "",
+        newUnit: "",
+      });
+      continue;
+    }
 
         const rawDate =
           dateIdx >= 0 && cols[dateIdx] ? cols[dateIdx].trim() : undefined;
@@ -1093,6 +1184,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         const cleanKey = cleanNameForMatch(ingName);
         const guess = guessPurchaseKind(ingName, clientIngredients, recipeIds);
 
+        const exact = ingMap.get(cleanKey);
         parsedRows.push({
           ingName,
           cleanKey,
@@ -1102,6 +1194,12 @@ if (cols.length === 2 && costIdx > qtyIdx) {
           guess,
           kind: guess.kind,
           qtyWasCalculated,
+          needsFix: false,
+          matchId: exact?.id || near?.id || "",
+          matchMode: exact || near ? "existing" : "",
+          matchName: exact?.name || near?.name || "",
+          matchExact: Boolean(exact) || Boolean(near?.exact),
+          newUnit: "",
         });
 
         // Хамгийн сүүлийн үнийг хадгалах
@@ -1110,11 +1208,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         }
       }
 
-      if (skipped.length > 0) {
-  alert(
-    `Тоо хэмжээг бодож чадсангүй (каталогийн үнэ 0 эсвэл шинэ бараа):\n${skipped.join(", ")}`,
-  );
-}
+      // Уншигдаагүй мөр доорх хүснэгтэд засагдана. alert ашиглахгүй.
 
       if (parsedRows.length === 0) {
         alert("Хадгалах татан авалтын мөр олдсонгүй.");
@@ -1136,6 +1230,19 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       alert(`Мөр бүрийг «Орц» эсвэл «Зардал» гэж сонгоно уу: ${undecided.map((r) => r.ingName).join(", ")}`);
       return;
     }
+    const unfixed = parsedRows.filter((r) => r.needsFix && !(Number(r.qty) > 0));
+    if (unfixed.length > 0) {
+      setPurchaseSaveNote(`Тоо нь уншигдаагүй мөрийн тоог оруулна уу: ${unfixed.map((r) => r.ingName).join(", ")}`);
+      return;
+    }
+    const unmapped = parsedRows.filter(
+      (r) => r.kind === "ingredient" && !(r.matchMode === "existing" && r.matchId) && !(r.matchMode === "new" && r.newUnit),
+    );
+    if (unmapped.length > 0) {
+      setPurchaseSaveNote(`«Орц» мөр бүрийг байгаа орцтой холбох эсвэл «Шинэ орц» гэж сонгоод нэгжээ сонгоно уу: ${unmapped.map((r) => r.ingName).join(", ")}`);
+      return;
+    }
+    setPurchaseSaveNote("");
     setLoading(true);
     try {
       const ingMap = new Map();
@@ -1150,11 +1257,13 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       });
       // 2. ХЭРЭВ ШИНЭ БАРААНУУД БАЙВАЛ БААЗ РУУ ГАНЦХАН ХҮСЭЛТЭЭР БӨӨНӨӨР НЬ ОРУУЛАХ
       // Шинэ орц зөвхөн «Орц» гэж сонгосон, каталогт байхгүй нэрэнд үүснэ.
-      const newIngsToCreate = new Map<string, { name: string; unit_price: number }>();
+      // Шинэ орц зөвхөн хүн «Шинэ орц» гэж сонгож, нэгжээ сонгосон үед үүснэ.
+      const newIngsToCreate = new Map<string, { name: string; unit: string; unit_price: number }>();
       for (const r of parsedRows) {
-        if (r.kind === "ingredient" && !ingMap.has(r.cleanKey) && !newIngsToCreate.has(r.cleanKey)) {
+        if (r.kind === "ingredient" && r.matchMode === "new" && r.newUnit && !newIngsToCreate.has(r.cleanKey)) {
           newIngsToCreate.set(r.cleanKey, {
             name: r.ingName,
+            unit: r.newUnit,
             unit_price: r.qty > 0 ? Math.round(r.totalCost / r.qty) : 0,
           });
         }
@@ -1163,7 +1272,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         const toInsert = Array.from(newIngsToCreate.values()).map((item) => ({
           client_id: activeClient,
           name: item.name,
-          unit: "ш",
+          unit: item.unit,
           unit_price: item.unit_price,
           current_stock: 0,
         }));
@@ -1185,7 +1294,8 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       // 3. БҮХ ТАТАН АВАЛТЫН ЖАГСААЛТЫГ БЭЛТГЭХ
       const purchasesToInsert = parsedRows.map((r) => {
         const kind: PurchaseKind = r.kind === "expense" ? "expense" : "ingredient";
-        const matched = kind === "ingredient" ? ingMap.get(r.cleanKey) : null;
+        const byId = r.matchMode === "existing" && r.matchId ? ingredients.find((i) => i.id === r.matchId && i.client_id === activeClient) : null;
+        const matched = kind === "ingredient" ? byId || ingMap.get(r.cleanKey) : null;
         return {
           client_id: activeClient,
           ...purchaseKindFields(kind, matched ? matched.id : null, r.ingName),
@@ -1226,7 +1336,12 @@ if (cols.length === 2 && costIdx > qtyIdx) {
       const expenseKeys = new Set(parsedRows.filter((r) => r.kind === "expense").map((r) => r.cleanKey));
       const updatePromises = Array.from(latestPriceUpdates.entries()).map(
         async ([key, newPrice]) => {
-          const ing = expenseKeys.has(key) ? null : ingMap.get(key);
+          const mapped = parsedRows.find((r) => r.cleanKey === key && r.kind === "ingredient" && r.matchMode === "existing" && r.matchId);
+          const ing = expenseKeys.has(key)
+            ? null
+            : mapped
+              ? ingredients.find((i) => i.id === mapped.matchId && i.client_id === activeClient)
+              : ingMap.get(key);
           if (ing && ing.id) {
             await supabase
               .from("ingredients")
@@ -1239,6 +1354,22 @@ if (cols.length === 2 && costIdx > qtyIdx) {
         await Promise.all(updatePromises);
       }
 
+      // Холбосон нэрийг дараагийн удаад санах. Амжилтгүй бол импорт хэвээр.
+      try {
+        const remembered = parsedRows
+          .filter((r) => r.kind === "ingredient" && r.matchMode === "existing" && r.matchId && normalizeImportName(r.ingName) !== normalizeImportName(r.matchName || ""))
+          .map((r) => ({ name: r.ingName, ingredientId: r.matchId }));
+        if (remembered.length) {
+          const { data: sess } = await supabase.auth.getSession();
+          await fetch("/api/dashboard/purchase-aliases", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: "Bearer " + (sess.session?.access_token || "") },
+            body: JSON.stringify({ aliases: remembered }),
+          });
+        }
+      } catch {
+        // Санахгүй байсан ч хадгалалт дууссан.
+      }
       setPurchasePreview(null);
       setPurchaseImportSuccess(true);
       setPurchasePasteText("");
@@ -1872,6 +2003,47 @@ if (cols.length === 2 && costIdx > qtyIdx) {
   )}
 </div>
           <form onSubmit={handleBulkSalesPaste} className="space-y-4">
+            <label className="block text-xs text-zinc-400">
+              Excel (.xlsx) эсвэл CSV файл
+              <input
+                type="file"
+                accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className="mt-1 block w-full text-xs text-zinc-300"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  try {
+                    const buf = await file.arrayBuffer();
+                    const wb = XLSX.read(buf, { type: "array", cellDates: true });
+                    const sheet = wb.Sheets[wb.SheetNames[0]];
+                    const tsv = XLSX.utils.sheet_to_csv(sheet, { FS: "\t", dateNF: "yyyy-mm-dd" });
+                    setSalesPasteText(tsv);
+                    setSalesDateConfirmed(false);
+                    setSalesMissingDates(0);
+                    setSalesFileNote(`Файл уншлаа: ${file.name}. Доорх хүснэгтийг шалгаад оруулна уу.`);
+                  } catch {
+                    setSalesFileNote("Файлыг уншиж чадсангүй. Excel эсвэл CSV файл сонгоно уу.");
+                  }
+                }}
+              />
+            </label>
+            {salesFileNote && <p className="text-xs text-zinc-300">{salesFileNote}</p>}
+            {salesMissingDates > 0 && !salesDateConfirmed && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+                <p className="text-sm text-amber-100">
+                  {salesMissingDates} мөрөнд огноо алга. Эдгээр мөр {ubDay(importFallbackIso(startDate, endDate, ubDay(new Date())))} өдрөөр хадгалагдана.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSalesDateConfirmed(true)}
+                  className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-zinc-950"
+                >
+                  Энэ огноогоор оруулахыг зөвшөөрөх
+                </button>
+                <p className="text-xs text-amber-100/80">Зөвшөөрсний дараа дахин оруулна уу.</p>
+              </div>
+            )}
             <textarea
               rows={8}
               value={salesPasteText}
@@ -2029,7 +2201,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
               <p className="text-sm font-bold text-zinc-100">Хадгалахын өмнө мөр бүрийг шалгана уу</p>
               <p className="text-xs text-zinc-400 leading-relaxed">
                 «Орц» нь агуулах болон өртөгт, «Зардал» нь үйл ажиллагааны зардалд (OPEX) орно.
-                Каталогт байхгүй нэрээр «Орц» сонговол шинэ орц үүснэ. Сонголтоо дараа нь «Засах» дээр өөрчилж болно.
+                «Орц» мөр бүрийг байгаа орцтой холбоно. Ойролцоо нэр урьдчилан сонгогдоно. Шинэ орц зөвхөн «Шинэ орц үүсгэх» гэж сонгож, нэгжээ сонгосон үед үүснэ.
               </p>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
@@ -2044,7 +2216,8 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                   <tbody>
                     {purchasePreviewPager.pageItems.map((r: any, i: number) => {
                       const idx = (purchasePreviewPager.page - 1) * 20 + i;
-                      const createsNew = r.kind === "ingredient" && !r.guess?.ingredientId;
+                      const createsNew = r.kind === "ingredient" && r.matchMode === "new";
+                      const clientIngs = ingredients.filter((ing: any) => ing.client_id === activeClient);
                       return (
                         <tr key={idx} className="border-t border-zinc-800/70 align-top">
                           <td className="px-2 py-1.5 text-zinc-200">
@@ -2052,6 +2225,25 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                             <span className="block text-[11px] text-zinc-500">{r.guess?.reason || "—"}</span>
                             {createsNew && (
                               <span className="block text-[11px] text-amber-300">Хадгалахад шинэ орц үүснэ</span>
+                            )}
+                            {r.needsFix && (
+                              <span className="mt-1 flex items-center gap-1 text-[11px] text-amber-300">
+                                Тоо уншигдаагүй
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={r.qty || ""}
+                                  onChange={(e) => {
+                                    const qty = Number(e.target.value);
+                                    setPurchasePreview((prev) =>
+                                      prev ? prev.map((row, j) => (j === idx ? { ...row, qty: Number.isFinite(qty) ? qty : 0 } : row)) : prev,
+                                    );
+                                  }}
+                                  className="w-20 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                                  aria-label="Тоо"
+                                />
+                              </span>
                             )}
                           </td>
                           <td className="px-2 py-1.5 text-right font-mono text-zinc-300">{r.qty}</td>
@@ -2080,6 +2272,55 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                             {r.kind !== "ingredient" && r.kind !== "expense" && (
                               <span className="block text-[11px] text-amber-300 mt-1">Сонгоно уу</span>
                             )}
+                            {r.kind === "ingredient" && (
+                              <div className="mt-1 space-y-1">
+                                <select
+                                  value={r.matchMode === "new" ? "__new__" : r.matchId || ""}
+                                  onChange={(e) => {
+                                    const v = e.target.value;
+                                    setPurchasePreview((prev) =>
+                                      prev
+                                        ? prev.map((row, j) => {
+                                            if (j !== idx) return row;
+                                            if (v === "__new__") return { ...row, matchMode: "new", matchId: "", matchName: "" };
+                                            const hit = clientIngs.find((ing: any) => ing.id === v);
+                                            return { ...row, matchMode: hit ? "existing" : "", matchId: hit ? hit.id : "", matchName: hit ? hit.name : "" };
+                                          })
+                                        : prev,
+                                    );
+                                  }}
+                                  className="max-w-[12rem] rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                                >
+                                  <option value="">Орц сонгох</option>
+                                  {clientIngs.map((ing: any) => (
+                                    <option key={ing.id} value={ing.id}>{ing.name}</option>
+                                  ))}
+                                  <option value="__new__">Шинэ орц үүсгэх</option>
+                                </select>
+                                {r.matchMode === "existing" && r.matchName && (
+                                  <span className="block text-[11px] text-zinc-400">Холбосон: {r.matchName}</span>
+                                )}
+                                {r.matchMode === "new" && (
+                                  <select
+                                    value={r.newUnit || ""}
+                                    onChange={(e) => {
+                                      const unit = e.target.value;
+                                      setPurchasePreview((prev) =>
+                                        prev ? prev.map((row, j) => (j === idx ? { ...row, newUnit: unit } : row)) : prev,
+                                      );
+                                    }}
+                                    className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-100"
+                                  >
+                                    <option value="">Нэгж сонгох</option>
+                                    <option value="ш">ш</option>
+                                    <option value="гр">гр</option>
+                                    <option value="кг">кг</option>
+                                    <option value="мл">мл</option>
+                                    <option value="л">л</option>
+                                  </select>
+                                )}
+                              </div>
+                            )}
                           </td>
                         </tr>
                       );
@@ -2093,6 +2334,7 @@ if (cols.length === 2 && costIdx > qtyIdx) {
                 total={purchasePreviewPager.total}
                 onPage={purchasePreviewPager.setPage}
               />
+              {purchaseSaveNote && <p className="text-xs text-amber-300">{purchaseSaveNote}</p>}
               <div className="flex gap-2">
                 <button
                   type="button"

@@ -8,6 +8,7 @@ import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
 import { loadCountingSettings } from "@/lib/countingSettingsLoad";
 import { parseClosingHour } from "@/lib/shiftAccountability";
+import { bottledDrinkIdsByCategory } from "@/lib/countGroups";
 import { computeShiftStatus } from "@/lib/shiftStatus";
 
 export const dynamic = "force-dynamic";
@@ -159,6 +160,14 @@ export async function POST(request: Request) {
           .sort((a: { start_time?: string }, b: { start_time?: string }) => String(a.start_time || "").localeCompare(String(b.start_time || "")))[0] || null,
       closingHour: parseClosingHour((await loadCountingSettings(worker.clientId)).features),
       todayLogs: sortLogsNewestFirst(todayLogs.data || []),
+      bottledDrinkIds: await (async () => {
+        try {
+          const { data: drinkProducts } = await supabaseAdmin.from("products").select("name, category").eq("client_id", worker.clientId).limit(5000);
+          return [...bottledDrinkIdsByCategory(drinkProducts || [], recipes.data || [])];
+        } catch {
+          return [];
+        }
+      })(),
     });
     if (shared) markSharedDevice(res);
     return res;

@@ -31,19 +31,55 @@ function isBottledWaterName(name: string): boolean {
 }
 
 /** Ширхэгээр тоологддог лонхтой/лаазтай ундаа эсэх. */
-export function isBottledDrinkItem(name: string, unit: string): boolean {
+export function isBottledDrinkItem(name: string, unit: string, bottledByCategory = false): boolean {
+  if (bottledByCategory) return true;
   if (!isPieceCountUnit(unit)) return false;
   const n = String(name || "").trim();
   return BOTTLED_DRINK_RE.test(n) || isBottledWaterName(n);
 }
 
-export function partitionBottledDrinks<T extends { name?: string; unit?: string }>(
+function cleanProductName(value: unknown) {
+  return String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Хүйтэн ундааны ангилал. Халуун ундаа орохгүй. */
+export function isColdDrinkCategory(category: unknown): boolean {
+  const c = String(category || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!c || c.includes("hot") || c.includes("халуун")) return false;
+  return c === "cold_beverage" || c.includes("cold") || c === "drink" || c === "drinks" || c === "ундаа" || c === "beverage";
+}
+
+/**
+ * Ангиллаар шилэн/лаазтай ундаа: хүйтэн ундааны ангилалтай бүтээгдэхүүн,
+ * жор нь ганц орцтой (лонхоороо зарагддаг) бол тэр орц.
+ */
+export function bottledDrinkIdsByCategory(
+  products: { name?: string | null; category?: string | null }[],
+  recipes: { product_name?: string | null; ingredient_id?: string | null }[],
+): Set<string> {
+  const cold = new Set(
+    (products || []).filter((p) => isColdDrinkCategory(p.category)).map((p) => cleanProductName(p.name)).filter(Boolean),
+  );
+  const byProduct = new Map<string, Set<string>>();
+  for (const r of recipes || []) {
+    const key = cleanProductName(r.product_name);
+    if (!key || !r.ingredient_id || !cold.has(key)) continue;
+    (byProduct.get(key) || byProduct.set(key, new Set()).get(key)!).add(String(r.ingredient_id));
+  }
+  const ids = new Set<string>();
+  for (const set of byProduct.values()) if (set.size === 1) ids.add([...set][0]);
+  return ids;
+}
+
+export function partitionBottledDrinks<T extends { id?: string; name?: string; unit?: string }>(
   items: T[],
+  categoryIds?: Set<string>,
 ): { drinks: T[]; others: T[] } {
   const drinks: T[] = [];
   const others: T[] = [];
   for (const item of items) {
-    if (isBottledDrinkItem(String(item.name || ""), String(item.unit || ""))) drinks.push(item);
+    const byCategory = Boolean(categoryIds && item.id && categoryIds.has(String(item.id)));
+    if (isBottledDrinkItem(String(item.name || ""), String(item.unit || ""), byCategory)) drinks.push(item);
     else others.push(item);
   }
   drinks.sort((a, b) =>

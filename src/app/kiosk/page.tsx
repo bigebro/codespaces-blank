@@ -15,7 +15,7 @@ import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountD
 import { closingReminderDue } from "../../lib/shiftAccountability";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
-import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, partitionBottledDrinks } from "../../lib/countGroups";
+import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, bottledDrinkIdsByCategory, partitionBottledDrinks } from "../../lib/countGroups";
 import { roleLabel } from "../../lib/roleLabel";
 import { guessPurchaseKind, type PurchaseKind } from "@/lib/purchaseKind";
 import { enqueueSave, failLane, holdLane, newRowId, releaseLane, saveLane, trackInsert, waitForInsert, waitForLane } from "../../lib/saveQueue";
@@ -1251,6 +1251,7 @@ function KioskPage() {
   const [selectedWorker, setSelectedWorker] = useState<any>(null);
   const [pin, setPin] = useState("");
   const [activeShift, setActiveShift] = useState<any>(null);
+  const [drinkCategoryIds, setDrinkCategoryIds] = useState<Set<string>>(new Set());
   const [unfinishedShift, setUnfinishedShift] = useState<any>(null);
   const [closingHour, setClosingHour] = useState<string | null>(null);
   const [closingPrevious, setClosingPrevious] = useState(false);
@@ -2031,6 +2032,7 @@ const initKioskContext = async () => {
     if (data.ingredients) setIngredients(data.ingredients);
     if (data.aliases) setLearnedAliases(data.aliases);
     if (data.recipes) setRecipesList(data.recipes);
+    if (Array.isArray(data.bottledDrinkIds)) setDrinkCategoryIds(new Set(data.bottledDrinkIds.map(String)));
     if (data.todayLogs) setTodayLogs(sortLogsNewestFirst(data.todayLogs));
     if (data.translations) {
       const map: Record<string, string> = {};
@@ -2195,6 +2197,7 @@ const initKioskContext = async () => {
       setUnfinishedShift(session.unfinishedShift || null);
       setClosingHour(typeof session.closingHour === "string" ? session.closingHour : null);
       setClosingPrevious(false);
+      if (Array.isArray(session.bottledDrinkIds)) setDrinkCategoryIds(new Set(session.bottledDrinkIds.map(String)));
       if (!session.activeShift) {
         // Бүх ээлж хаалттай, өмнөх тооллого хойшилсон бол нээхийн өмнө асууна.
         let pendingAsk = false;
@@ -4019,7 +4022,7 @@ const initKioskContext = async () => {
     <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60 pr-1">
       {(() => {
         const visible = ingredients.filter((ing) => !kioskSearch.trim() || tName(ing.name).toLowerCase().includes(kioskSearch.toLowerCase().trim()));
-        const { drinks, others } = partitionBottledDrinks(visible);
+        const { drinks, others } = partitionBottledDrinks(visible, drinkCategoryIds);
         const drinkLabel = lang === "en" ? BOTTLED_DRINK_GROUP_EN : BOTTLED_DRINK_GROUP_MN;
         const renderItem = (ing: any) => (
           <div key={ing.id} className="py-2 flex flex-wrap items-start justify-between gap-2">

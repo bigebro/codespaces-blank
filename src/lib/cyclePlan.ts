@@ -4,7 +4,7 @@ import { countStreak, gapRecountRemaining, newestCount, sumBetween, type CycleIt
 import { movedSinceLastCount, recipeUsageEvents } from "@/lib/betweenCounts";
 import { isMissingSchemaError } from "@/lib/countSchema";
 import { lastPurchaseQtyByIngredient } from "@/lib/roughCount";
-import { partitionBottledDrinks } from "@/lib/countGroups";
+import { bottledDrinkIdsByCategory, partitionBottledDrinks } from "@/lib/countGroups";
 import { loadCountingSettings } from "@/lib/countingSettingsLoad";
 import { isCoffeeOrMilk, missedCountReminder, planForToday, rankByValue, type PlanKind } from "@/lib/countingSettings";
 import { ubDay } from "@/lib/ubDate";
@@ -231,7 +231,14 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   };
   const activeRows = ingredients.filter((row) => row.id && row.name);
   // Шилэн/лаазтай ундаа тусдаа «Ундаа» бүлэгт: өдрийн 20% зөвхөн бусад бараанаас сонгогдоно.
-  const { drinks: drinkRows, others: regularRows } = partitionBottledDrinks(activeRows);
+  let drinkCategoryIds = new Set<string>();
+  try {
+    const { data: drinkProducts } = await supabaseAdmin.from("products").select("name, category").eq("client_id", clientId).limit(5000);
+    drinkCategoryIds = bottledDrinkIdsByCategory(drinkProducts || [], allRecipes || []);
+  } catch {
+    drinkCategoryIds = new Set<string>();
+  }
+  const { drinks: drinkRows, others: regularRows } = partitionBottledDrinks(activeRows, drinkCategoryIds);
   const dailyOrder = [...regularRows].sort((a, b) => {
     const la = lastSeen(a);
     const lb = lastSeen(b);
