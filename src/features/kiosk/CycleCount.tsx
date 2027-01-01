@@ -367,11 +367,13 @@ export default function CycleCount({
             {item.gramPack && isGramUnit(item.unit) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
                 <PackCountFields pack={item.gramPack} unit={item.unit} value={value} onChange={setValue} />
               </div>
             ) : showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || []) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
                 <BottleCountFields
                   sizes={item.bottleSizes || []}
                   density={item.densityGPerMl}
@@ -386,6 +388,7 @@ export default function CycleCount({
               }, false) ? (
               <div className="bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
                 <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
                 <p className="text-xs text-zinc-400">{item.unit}</p>
                 <RoughCountTaps
                   key={item.id}
@@ -417,6 +420,7 @@ export default function CycleCount({
       {phase === "confirm" && (
         <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
           <p className="text-sm text-zinc-200">{IMPLAUSIBLE_COUNT_MESSAGE}</p>
           <p className="text-sm text-zinc-400 font-mono">Оруулсан тоо: {counts[item.id]} {displayUnit(item.unit)}</p>
           {error ? <div className="text-rose-300"><p className="text-sm">{error}</p><ErrorActions text={error} /></div> : null}
@@ -445,6 +449,7 @@ export default function CycleCount({
       {phase === "waste" && gapNow && (
         <div className="flex-1 min-h-0 overflow-y-auto touch-pan-y bg-zinc-950 border border-zinc-800 rounded-3xl p-4 space-y-3">
           <p className="text-lg font-black text-white">{item.name}</p>
+                {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
           <p className="text-sm text-zinc-200">{WASTE_QUESTION}</p>
           <p className="text-sm text-zinc-400">
             Зөрүү {Math.round((gapNow.gapQty || 0) * 1000) / 1000} {displayUnit(item.unit)}

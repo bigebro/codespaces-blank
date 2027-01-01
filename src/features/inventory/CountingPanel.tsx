@@ -43,6 +43,7 @@ const FREQ_HINT: Record<CountFrequency, string> = {
 export default function CountingPanel({ activeClient, active }: { activeClient: string; active: boolean }) {
   const [settings, setSettings] = useState<CountingSettings | null>(null);
   const [canEdit, setCanEdit] = useState(false);
+  const [training, setTraining] = useState(false);
   const [reminder, setReminder] = useState<string | null>(null);
   const [staffAsk, setStaffAsk] = useState<boolean | null>(null);
   const [weekday, setWeekday] = useState(1);
@@ -59,6 +60,7 @@ export default function CountingPanel({ activeClient, active }: { activeClient: 
       const out = await countingGet("count");
       setSettings(out.settings);
       setCanEdit(Boolean(out.canEdit));
+      setTraining(out.trainingReference === true);
       setReminder(out.reminder || null);
       setWeekday(out.settings?.weekday || 1);
       setStaffAsk(typeof out.settings?.hasStaff === "boolean" ? out.settings.hasStaff : null);
@@ -169,6 +171,27 @@ export default function CountingPanel({ activeClient, active }: { activeClient: 
             ) : null}
           </label>
         </>
+      ) : null}
+      {canEdit ? (
+        <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={training}
+            onChange={async (e) => {
+              const enabled = e.target.checked;
+              setTraining(enabled);
+              try {
+                await countingPost({ action: "training", enabled });
+                setNotice(enabled ? "Сургалтын горим аслаа: таблетын тооллогод системийн үлдэгдэл харагдана." : "Сургалтын горим унтарлаа.");
+              } catch (err) {
+                setTraining(!enabled);
+                setNotice(err instanceof Error ? err.message : "Хадгалж чадсангүй.");
+              }
+            }}
+            className="h-4 w-4 accent-white"
+          />
+          Сургалтын горим: тооллого хийж байхад системийн үлдэгдлийг харуулах
+        </label>
       ) : null}
       {notice ? <p className="text-xs text-zinc-300">{notice}</p> : null}
 

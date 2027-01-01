@@ -49,6 +49,8 @@ export default function IngredientsPanel({
   const filteredIngredients = ingredients.filter((i) => !ingQ || String(i.name || "").toLowerCase().includes(ingQ));
   const ingPager = usePagination(filteredIngredients, ING_PAGE, ingQ);
   const [showAddIngModal, setShowAddIngModal] = useState(false);
+  const [packPrice, setPackPrice] = useState("");
+  const [packSize, setPackSize] = useState("");
   const [newIngForm, setNewIngForm] = useState({
     name: "",
     unit: "гр",
@@ -612,6 +614,21 @@ export default function IngredientsPanel({
                 placeholder={unitPriceLabel(newIngForm.unit || "гр")}
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-sm text-white outline-none"
               />
+            </div>
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-2.5 space-y-2">
+              <p className="text-xs font-bold text-zinc-300">Багцын үнээс нэгжийн үнэ бодох</p>
+              <div className="grid grid-cols-2 gap-2">
+                <input type="number" value={packPrice} onChange={(e) => setPackPrice(e.target.value)} placeholder="Багцын үнэ (₮)" className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-sm text-white outline-none" />
+                <input type="number" value={packSize} onChange={(e) => setPackSize(e.target.value)} placeholder={`Багц дахь хэмжээ (${newIngForm.unit || "гр"})`} className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2 text-sm text-white outline-none" />
+              </div>
+              {Number(packPrice) > 0 && Number(packSize) > 0 ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-zinc-300">1 {newIngForm.unit || "гр"} = {Math.round((Number(packPrice) / Number(packSize)) * 100) / 100} ₮</span>
+                  <button type="button" onClick={() => setNewIngForm({ ...newIngForm, price: String(Math.round((Number(packPrice) / Number(packSize)) * 100) / 100) })} className="rounded-lg bg-white px-3 py-1 text-xs font-bold text-zinc-950">Энэ үнийг ашиглах</button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-zinc-500">Жишээ: 1 кг 12,000₮ бол багцын үнэ 12000, хэмжээ 1000 (гр).</p>
+              )}
             </div>
             {!roughUnsupported && (
               <label className="flex items-center gap-2 text-sm text-zinc-200 cursor-pointer">

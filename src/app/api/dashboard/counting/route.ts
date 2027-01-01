@@ -131,6 +131,7 @@ export async function GET(request: Request) {
       storageOk: loaded.ok,
       reminder: reminder.missed ? reminder.text : null,
       canEdit: session.role === "owner",
+      trainingReference: (loaded.features as any)?.training?.showReferenceStock === true,
     };
     if (want === "count") {
       body.precheck = await countPrecheck(session.clientId);
@@ -180,6 +181,12 @@ export async function POST(request: Request) {
         if (!(packG > 0) || !(emptyBagG >= 0)) return NextResponse.json({ ok: false, message: "Баглааны хэмжээг зөв оруулна уу." }, { status: 400 });
         next.gramPacks[id] = { packG, emptyBagG } as GramPack;
       }
+    } else if (action === "training") {
+      const features = loaded.features && typeof loaded.features === "object" && !Array.isArray(loaded.features) ? { ...(loaded.features as Record<string, unknown>) } : {};
+      features.training = { showReferenceStock: body.enabled === true };
+      const saveError = await saveCountingFeatures(session.clientId, features);
+      if (saveError) return NextResponse.json({ ok: false, message: saveError }, { status: 500 });
+      return NextResponse.json({ ok: true, trainingReference: body.enabled === true });
     } else if (action === "startingDone") {
       next.startingDone = ubDay(new Date());
     } else if (action === "startingSave") {

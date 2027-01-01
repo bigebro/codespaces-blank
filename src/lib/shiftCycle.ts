@@ -502,6 +502,8 @@ export type CycleItem = {
   isKey?: boolean;
   /** Грамм барааны баглааны тооллого. */
   gramPack?: { packG: number; emptyBagG: number } | null;
+  /** Сургалтын горимд харуулах системийн үлдэгдэл. */
+  referenceStock?: number | null;
 };
 
 export function reviewEnteredCount(item: CycleItem, qty: number, alreadyRecounted: boolean) {

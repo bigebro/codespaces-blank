@@ -255,7 +255,8 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
   let pickedIds = dailyOrder.filter((row) => dailyIds.has(row.id)).map((row) => row.id);
 
   // Эзний тооллогын сонголт (features.counting). Сонгоогүй бол хуучин 3–5 бараа хэвээр.
-  const { settings } = await loadCountingSettings(clientId);
+  const { settings, features: countingFeatures } = await loadCountingSettings(clientId);
+  const trainingReference = (countingFeatures as any)?.training?.showReferenceStock === true;
   const today = ubDay(now);
   const perDay = new Map<string, Set<string>>();
   for (const row of counts) {
@@ -457,6 +458,7 @@ export async function buildCyclePlan(clientId: string, activeShiftId?: string | 
       lastPurchaseQty: lastPurchaseQty.get(id) ?? null,
       isKey: Boolean(ing.is_critical),
       gramPack: settings.gramPacks[id] || null,
+      referenceStock: trainingReference && ing.current_stock != null ? Number(ing.current_stock) : null,
     };
   }
 

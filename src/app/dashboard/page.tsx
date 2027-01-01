@@ -362,6 +362,7 @@ function Home() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
+  const [noCafe, setNoCafe] = useState(false);
   const [tenantInfo, setTenantInfo] = useState<{
     isExpired: boolean;
     isTrial: boolean;
@@ -1736,10 +1737,12 @@ const [startDate, setStartDate] = useState(() => monthStartDay(ubDay(new Date())
         ""
       ).trim();
       if (!realBranch) {
+        setNoCafe(true);
         setIsAuthChecking(false);
         setTabFromUrlReady(true);
         return;
       }
+      setNoCafe(false);
 
       if (realBranch) {
         setUserClient(realBranch);
@@ -3065,7 +3068,22 @@ salesLogs
               )}
 
             <div className="max-w-7xl mx-auto w-full max-w-full">
-              {isAuthChecking ? (
+              {noCafe ? (
+                <div className="mx-auto mt-10 max-w-md rounded-2xl border border-zinc-700 bg-zinc-900 p-6 text-center space-y-4">
+                  <p className="text-base font-black text-white">Кафе олдсонгүй. Дахин нэвтэрнэ үү.</p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await clearOwnerKioskCookie();
+                      await supabase.auth.signOut();
+                      router.push("/login");
+                    }}
+                    className="w-full bg-white hover:bg-zinc-200 text-zinc-950 font-black py-3 rounded-xl text-sm"
+                  >
+                    Гарах
+                  </button>
+                </div>
+              ) : isAuthChecking ? (
                 <div className=" space-y-6">
                   {/* 1. Толгой хэсгийн скелетон - Голд нь томорсон цагираг тасралтгүй эргэлдэнэ */}
                   <div className="relative h-24 w-full rounded-2xl border border-zinc-700/50 overflow-hidden flex items-center justify-center">
