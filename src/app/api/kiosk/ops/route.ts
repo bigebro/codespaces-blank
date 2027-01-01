@@ -250,7 +250,7 @@ export async function POST(request: Request) {
               const unitPrice = Math.abs(qty) > 0 && cost0(row) > 0 ? Math.round((cost0(row) / Math.abs(qty)) * 100) / 100 : 0;
               const { data: created, error: createError } = await supabaseAdmin
                 .from("ingredients")
-                .insert([{ client_id: worker.clientId, name: newName, unit: "ш", unit_price: unitPrice, current_stock: 0 }])
+                .insert([{ client_id: worker.clientId, name: newName, unit: ["ш", "гр", "кг", "мл", "л"].includes(String(row.new_unit || "")) ? String(row.new_unit) : "ш", unit_price: unitPrice, current_stock: 0 }])
                 .select("id")
                 .single();
               if (createError || !created) return fail(createError?.message || "Шинэ орц үүсгэж чадсангүй.", 500);

@@ -607,6 +607,30 @@ export default function RecipeEditor({
           >
             <span>Меню & Жор (Excel)</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              const esc = (v: unknown) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] || c);
+              const groups = new Map<string, any[]>();
+              for (const r of recipes.filter((row: any) => row.client_id === activeClient)) {
+                const key = String(r.product_name || "");
+                groups.set(key, [...(groups.get(key) || []), r]);
+              }
+              const cards = [...groups.entries()].map(([name, rows]) =>
+                `<section class="card"><h2>${esc(name)}</h2><ul>${rows.map((r: any) => {
+                  const ing = ingredients.find((i: any) => i.id === r.ingredient_id);
+                  return `<li>${esc(ing?.name || "Орц")} — ${esc(r.amount)} ${esc(ing?.unit || "")}</li>`;
+                }).join("")}</ul></section>`,
+              ).join("");
+              const w = window.open("", "_blank");
+              if (!w) return;
+              w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Жорын карт</title><style>body{font-family:sans-serif;padding:16px}.card{break-inside:avoid;border:1px solid #999;border-radius:8px;padding:10px 14px;margin:0 0 10px}h2{font-size:16px;margin:0 0 6px}ul{margin:0;padding-left:18px}</style></head><body><h1>Жорын карт</h1>${cards || "<p>Жор алга.</p>"}<script>window.print()</script></body></html>`);
+              w.document.close();
+            }}
+            className="bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <span>Жорын карт хэвлэх</span>
+          </button>
 
           {/* 1-CLICK НӨӨЦ СЭРГЭЭХ (ШИНЭ) */}
           <input

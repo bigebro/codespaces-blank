@@ -104,6 +104,7 @@ export default function StartingCount({ items, tokens, onClose }: { items: Cycle
             </div>
             <button type="button" onClick={onClose} className="text-sm font-bold text-zinc-300 px-3 py-2">Буцах</button>
           </div>
+          <p className="text-xs text-zinc-400">Бараа бүрийг нэг нэгээр тоолж, бодит тоогоо бичээд «Дараах» дарна. Зарим барааг дахин тоолж шалгана.</p>
           {phase === "second" ? <p className="text-xs text-zinc-400">Өмнөх тоо нуугдсан. Боломжтой бол өөр хүн өөрийн PIN-ээр тоолно. Ганцаараа бол өөрөө тоолно.</p> : null}
           <div className="flex-1 flex flex-col items-center justify-center gap-3">
             <p className="text-xl font-black text-white text-center">{item.name}</p>

@@ -13,6 +13,7 @@ import StartingCount from "../../features/kiosk/StartingCount";
 import CountEntryFields from "../../features/kiosk/CountEntryFields";
 import { clearCountDraft, countDraftKey, countSummary, isDraftFilled, loadCountDraft, saveCountDraft } from "../../lib/countDraft";
 import { closingReminderDue } from "../../lib/shiftAccountability";
+import { bestIngredientMatch } from "../../lib/importNameMatch";
 import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount, sizesFromIngredient } from "../../lib/bottleCount";
 import { displayUnit, logTypeLabel, releaseSaveLock, streakText, tabletSourceNote, takeSaveLock, KIOSK_WASTE_REASONS, type CycleItem } from "../../lib/shiftCycle";
 import { BOTTLED_DRINK_GROUP_EN, BOTTLED_DRINK_GROUP_MN, bottledDrinkIdsByCategory, partitionBottledDrinks } from "../../lib/countGroups";
@@ -1783,6 +1784,7 @@ queueKioskLogs({
     file: File;
     previewUrl: string;
     items: Array<{
+      new_unit?: string;
       item_name: string;
       quantity: number;
       total_cost: number;
@@ -2015,6 +2017,16 @@ const initKioskContext = async () => {
     const alias = learnedAliases.find((row: any) => String(row.phrase || "").toLowerCase() === key);
     if (alias) return ingredients.find((ing) => ing.id === alias.ingredient_id) || null;
     return ingredients.find((ing) => String(ing.name || "").toLowerCase().trim() === key) || null;
+  };
+
+  /** Баримтын мөрийн орц: сонгосон, нэрээр таарсан, эсвэл ойролцоо нэр. "__new__" = шинэ орц. */
+  const receiptMatch = (item: any): { id: string; suggested: boolean } => {
+    if (item.ingredient_id === "__new__") return { id: "", suggested: false };
+    if (item.ingredient_id) return { id: item.ingredient_id, suggested: false };
+    const exact = matchIngredient(item.item_name);
+    if (exact) return { id: exact.id, suggested: false };
+    const near = bestIngredientMatch(String(item.item_name || ""), ingredients);
+    return near ? { id: near.id, suggested: true } : { id: "", suggested: false };
   };
 
   const fetchKioskData = async (_client?: string) => {
@@ -4090,6 +4102,48 @@ const initKioskContext = async () => {
                   )}
               </div>
 
+              {kioskMode === "staff_meal" && (() => {
+                const drinks = partitionBottledDrinks(ingredients, drinkCategoryIds).drinks;
+                if (!drinks.length) return null;
+                return (
+                  <div className="shrink-0 pb-2">
+                    <p className="text-xs font-bold text-zinc-300 mb-1">Ажилчдын ундаа: нэг дарахад 1 ширхэг бүртгэнэ</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {drinks.slice(0, 8).map((ing) => (
+                        <button
+                          key={ing.id}
+                          type="button"
+                          onClick={() => {
+                            queueKioskLogs({
+                              key: "staffdrink:" + newRowId(),
+                              label: `${ing.name}: 1 ${ing.unit}`,
+                              logs: [{
+                                ingredient_id: ing.id,
+                                quantity: -1,
+                                total_cost: 0,
+                                type: "staff_meal",
+                                payment_method: null,
+                                image_url: null,
+                                is_ebarimt: false,
+                                incident_type: null,
+                                notes: tabletSourceNote("Хоол", "Ажилчдын ундаа"),
+                                input_unit: ing.unit,
+                              }],
+                              onDone: (savedIds) => {
+                                setRecentToast({ id: savedIds[0], text: `Ажилчдын ундаа: ${ing.name} 1 ${ing.unit} хадгалагдлаа` });
+                                refreshTodayLogs();
+                              },
+                            });
+                          }}
+                          className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-100 px-3 py-2 rounded-xl text-xs font-bold active:scale-95"
+                        >
+                          {tName(ing.name)} · 1 {ing.unit}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 sm:grid-cols-3 gap-2 auto-rows-max">
                 {ingredients
                   .filter((ing) => {
@@ -5140,7 +5194,7 @@ queueKioskLogs({
                           )}
                           {item.kind === "ingredient" && (
                             <select
-                              value={item.ingredient_id || matchIngredient(item.item_name)?.id || ""}
+                              value={item.ingredient_id === "__new__" ? "__new__" : receiptMatch(item).id}
                               onChange={(e) => {
                                 const updated = [...ebarimtReview.items];
                                 updated[idx] = { ...updated[idx], ingredient_id: e.target.value };
@@ -5148,14 +5202,39 @@ queueKioskLogs({
                               }}
                               className="mt-1 w-full bg-zinc-950 border border-zinc-700 rounded px-1 py-1 text-xs text-zinc-200"
                             >
-                              <option value="">Шинэ орц болгож үүсгэнэ</option>
+                              <option value="">Орц сонгох</option>
+                              <option value="__new__">Шинэ орц үүсгэх</option>
                               {ingredients.map((ing) => (
                                 <option key={ing.id} value={ing.id}>{ing.name}</option>
                               ))}
                             </select>
                           )}
-                          {item.kind === "ingredient" && !(item.ingredient_id || matchIngredient(item.item_name)?.id) && (
-                            <span className="block text-[11px] text-amber-300 mt-0.5">Хадгалахад шинэ орц үүснэ</span>
+                          {item.kind === "ingredient" && receiptMatch(item).suggested && (
+                            <span className="block text-[11px] text-zinc-400 mt-0.5">Ойролцоо нэрээр санал болгов. Шалгана уу.</span>
+                          )}
+                          {item.kind === "ingredient" && item.ingredient_id !== "__new__" && !receiptMatch(item).id && (
+                            <span className="block text-[11px] text-amber-300 mt-0.5">Байгаа орцтой холбох эсвэл «Шинэ орц үүсгэх» сонгоно уу</span>
+                          )}
+                          {item.kind === "ingredient" && item.ingredient_id === "__new__" && (
+                            <div className="mt-1 flex items-center gap-2">
+                              <span className="text-[11px] text-amber-300">Шинэ орц үүснэ. Нэгж:</span>
+                              <select
+                                value={item.new_unit || ""}
+                                onChange={(e) => {
+                                  const updated = [...ebarimtReview.items];
+                                  updated[idx] = { ...updated[idx], new_unit: e.target.value };
+                                  setEbarimtReview({ ...ebarimtReview, items: updated });
+                                }}
+                                className="bg-zinc-950 border border-zinc-700 rounded px-1 py-1 text-xs text-zinc-200"
+                              >
+                                <option value="">Нэгж сонгох</option>
+                                <option value="ш">ш</option>
+                                <option value="гр">гр</option>
+                                <option value="кг">кг</option>
+                                <option value="мл">мл</option>
+                                <option value="л">л</option>
+                              </select>
+                            </div>
                           )}
                           {item.kind === "expense" && (
                             <span className="block text-[11px] text-zinc-500 mt-0.5">Үйл ажиллагааны зардалд (OPEX) орно</span>
@@ -5229,6 +5308,20 @@ queueKioskLogs({
                         notify(`"${undecided.item_name}" мөрийг «Орц» эсвэл «Зардал» гэж сонгоно уу.`);
                         return;
                       }
+                      const unmapped = reviewData.items.find(
+                        (it: any) => it.kind === "ingredient" && it.ingredient_id !== "__new__" && !receiptMatch(it).id,
+                      );
+                      if (unmapped) {
+                        notify(`"${unmapped.item_name}" мөрийг байгаа орцтой холбох эсвэл «Шинэ орц үүсгэх» сонгоно уу.`);
+                        return;
+                      }
+                      const noUnit = reviewData.items.find(
+                        (it: any) => it.kind === "ingredient" && it.ingredient_id === "__new__" && !it.new_unit,
+                      );
+                      if (noUnit) {
+                        notify(`"${noUnit.item_name}" шинэ орцын нэгжийг сонгоно уу.`);
+                        return;
+                      }
 
                       setEbarimtReview(null);
 
@@ -5241,8 +5334,9 @@ queueKioskLogs({
                           const logsToInsert = reviewData.items.map((it) => {
                             const isFood = (it as any).kind !== "expense";
                             const matchedIng = isFood
-                              ? ingredients.find((ing) => ing.id === (it.ingredient_id || matchIngredient(it.item_name)?.id))
+                              ? ingredients.find((ing) => ing.id === receiptMatch(it).id)
                               : null;
+                            const wantsNew = isFood && (it as any).ingredient_id === "__new__";
                             return {
                               ingredient_id: matchedIng ? matchedIng.id : null,
                               non_food_item: matchedIng ? null : it.item_name,
@@ -5253,7 +5347,8 @@ queueKioskLogs({
                           image_url: null as string | null,
                               is_ebarimt: true,
                               is_food: isFood,
-                              create_ingredient: isFood && !matchedIng,
+                              create_ingredient: wantsNew && !matchedIng,
+                              new_unit: wantsNew ? (it as any).new_unit || null : null,
                               input_unit: it.unit || null,
                               notes: isFood ? "E-Barimt (хүнс)" : "E-Barimt (хүнсний бус)",
                             };
@@ -5262,7 +5357,7 @@ queueKioskLogs({
                             .filter((it: any) => it.kind !== "expense")
                             .map((it) => ({
                               phrase: it.item_name,
-                              ingredient_id: it.ingredient_id || matchIngredient(it.item_name)?.id,
+                              ingredient_id: receiptMatch(it).id,
                             }))
                             .filter((row) => row.ingredient_id);
                       queueKioskLogs({
