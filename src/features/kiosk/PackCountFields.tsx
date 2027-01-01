@@ -33,7 +33,7 @@ export default function PackCountFields({
   const input = "mt-1 w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2 text-right text-white font-mono";
 
   const expected = prefill && !prefill.requireReal && !forceReal && prefill.expectedSealed != null ? prefill.expectedSealed : null;
-  const needReal = Boolean(prefill && (prefill.requireReal || forceReal));
+  const needReal = forceReal || !prefill || prefill.requireReal || prefill.expectedSealed == null;
   const guided = expected != null || needReal;
   const parsed = parsePackDraft(value);
   const [editing, setEditing] = useState(false);

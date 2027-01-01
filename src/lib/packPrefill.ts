@@ -6,6 +6,7 @@
  */
 import { recipeUsageEvents } from "@/lib/betweenCounts";
 import type { GramPack } from "@/lib/countingSettings";
+import { effectiveDensity } from "@/lib/bottleCount";
 
 export type PackPrefill = {
   /** Урьдчилан бөглөх битүү баглааны тоо. null бол урьдчилан бөглөхгүй. */
@@ -13,6 +14,15 @@ export type PackPrefill = {
   /** Жинхэнэ битүү тооллого шаардлагатай (урьдчилан бөглөхгүй). */
   requireReal: boolean;
   reason: "weekly" | "variance" | "no_pack_count" | null;
+  /** мл лааз/сав: хэмжээ тус бүрийн хүлээгдэх бүтэн тоо. */
+  bottles?: Record<string, number>;
+  /** Грамм баглаа, лааз хоёулаа тохируулагдсан үед лаазны урьдчилсан тоо. */
+  bottlePrefill?: PackPrefill;
+};
+
+export type PrefillBottle = {
+  density?: number | string | null;
+  sizes: { id: string; label: string; fullMl: number; emptyWeightG: number }[];
 };
 
 export const REAL_SEALED_EVERY_DAYS = 7;
@@ -133,6 +143,136 @@ export function computePackPrefills(input: {
     if (weekly) out[id] = { expectedSealed: null, requireReal: true, reason: "weekly" };
     else if (variance) out[id] = { expectedSealed: null, requireReal: true, reason: "variance" };
     else out[id] = { expectedSealed, requireReal: false, reason: null };
+  }
+  return out;
+}
+
+/** мл-ийн «Лаазны тооллого»: онгорхой савны жинг нягтаар мл болгож тооцно. */
+export function computeBottlePrefills(
+  input: Omit<Parameters<typeof computePackPrefills>[0], "gramPacks">,
+  bottles: Record<string, PrefillBottle>,
+): Record<string, PackPrefill> {
+  const now = (input.now || new Date()).getTime();
+  const out: Record<string, PackPrefill> = {};
+  const ids = Object.keys(bottles);
+  if (!ids.length) return out;
+  const usage = recipeUsageEvents(input.sales, input.recipes);
+  const sum = (rows: { ingredient_id: string; date: string; qty: number }[], id: string, from: number, to: number) =>
+    rows.reduce((total, r) => {
+      const at = time(r.date);
+      return r.ingredient_id === id && at > from && at <= to ? total + r.qty : total;
+    }, 0);
+  const purchases = input.purchases.map((r) => ({ ingredient_id: r.ingredient_id, date: r.date, qty: Number(r.quantity) || 0 }));
+  const waste = input.wasteLogs.filter((r) => input.isWaste(r)).map((r) => ({ ingredient_id: r.ingredient_id, date: r.date, qty: Math.abs(Number(r.quantity) || 0) }));
+  const usageQ = usage.map((r) => ({ ingredient_id: r.ingredient_id, date: r.date, qty: Number(r.qty) || 0 }));
+
+  for (const id of ids) {
+    const config = bottles[id];
+    const sizes = config?.sizes || [];
+    if (!sizes.length) continue;
+    const unit = String(input.units[id] || "").trim().toLowerCase();
+    const mlPerUnit = unit === "л" || unit === "l" || unit === "литр" ? 1000 : 1;
+
+    const detailOf = (row: CountRow | undefined) => {
+      const d = row?.count_detail as any;
+      if (!d || typeof d !== "object" || d.method !== "bottle" || !Array.isArray(d.sizes)) return null;
+      const density = effectiveDensity(Number(d.density) > 0 ? Number(d.density) : Number(config.density));
+      const bySize: Record<string, { sealed: number; openMl: number; hasOpen: boolean }> = {};
+      for (const size of sizes) bySize[size.id] = { sealed: 0, openMl: 0, hasOpen: false };
+      for (const saved of d.sizes) {
+        if (!saved) continue;
+        const sealed = Number(saved.sealed) || 0;
+        const weights = Array.isArray(saved.open_weights_g) ? saved.open_weights_g.map((w: unknown) => Number(w) || 0) : [];
+        let size = saved.size_id ? sizes.find((x) => String(x.id) === String(saved.size_id)) : undefined;
+        if (!size) size = sizes.find((x) => x.label === saved.label && Number(x.fullMl) === Number(saved.full_ml));
+        if (!size) {
+          const same = sizes.filter((x) => Number(x.fullMl) === Number(saved.full_ml));
+          if (same.length === 1) size = same[0];
+        }
+        if (!size) {
+          if (sealed > 0 || weights.length > 0) return null;
+          continue;
+        }
+        const empty = saved.empty_g != null ? Number(saved.empty_g) : size.emptyWeightG;
+        const openMl = weights.length
+          ? weights.reduce((t: number, w: number) => t + Math.max(0, (w - empty) / density), 0)
+          : (Array.isArray(saved.open_ml) ? saved.open_ml : []).reduce((t: number, m: unknown) => t + Math.max(0, Number(m) || 0), 0);
+        bySize[size.id].sealed += Math.max(0, sealed);
+        bySize[size.id].openMl += openMl;
+        bySize[size.id].hasOpen ||= weights.length > 0;
+      }
+      return { bySize, confirmed: d.sealed_confirmed === true };
+    };
+
+    const history = input.counts
+      .filter((r) => r.ingredient_id === id && r.date)
+      .sort((a, b) => time(b.date) - time(a.date) || time(b.created_at) - time(a.created_at));
+    const last = history[0];
+    const lastDetail = detailOf(last);
+    if (!last || !lastDetail) {
+      out[id] = { expectedSealed: null, requireReal: true, reason: "no_pack_count" };
+      continue;
+    }
+    const lastAt = time(last.date);
+    const lastReal = history.find((r) => {
+      const d = detailOf(r);
+      return d && !d.confirmed;
+    });
+    const weekly = !lastReal || now - time(lastReal.date) >= REAL_SEALED_EVERY_DAYS * 86400000;
+    const active = sizes.find((x) => lastDetail.bySize[x.id].hasOpen) || sizes.find((x) => lastDetail.bySize[x.id].sealed > 0) || sizes[0];
+
+    let variance = false;
+    const before = history[1];
+    if (before) {
+      const beforeAt = time(before.date);
+      const expected =
+        (Number(before.quantity) || 0) +
+        sum(purchases, id, beforeAt, lastAt) -
+        sum(waste, id, beforeAt, lastAt) -
+        sum(usageQ, id, beforeAt, lastAt);
+      const diff = Math.abs((Number(last.quantity) || 0) - expected);
+      const packInUnit = active.fullMl / mlPerUnit;
+      variance = diff > VARIANCE_PACKS * packInUnit + 1e-9 || (expected > 0 && diff > VARIANCE_FRACTION * expected + 1e-9);
+    }
+
+    const ordered = [active, ...sizes.filter((x) => x.id !== active.id)];
+    const sealed: Record<string, number> = {};
+    for (const x of sizes) sealed[x.id] = lastDetail.bySize[x.id].sealed;
+    for (const purchase of purchases) {
+      const at = time(purchase.date);
+      if (purchase.ingredient_id !== id || !(at > lastAt && at <= now)) continue;
+      const ml = purchase.qty * mlPerUnit;
+      const divisible = (x: { fullMl: number }) => {
+        const n = Math.abs(ml) / x.fullMl;
+        return Math.abs(n - Math.round(n)) < 1e-6;
+      };
+      const target = divisible(active) ? active : ordered.find(divisible) || active;
+      sealed[target.id] += ml / target.fullMl;
+    }
+    for (const x of sizes) sealed[x.id] = Math.max(0, Math.round(sealed[x.id]));
+
+    let remaining = sum(usageQ, id, lastAt, now) * mlPerUnit;
+    for (const x of sizes) remaining -= lastDetail.bySize[x.id].openMl;
+    if (sizes.length === 1) {
+      const openMl = lastDetail.bySize[active.id].openMl;
+      sealed[active.id] = Math.max(0, sealed[active.id] - packsOpened(remaining + openMl, openMl, active.fullMl));
+    } else {
+      while (remaining > 1e-9) {
+        const target = ordered.find((x) => sealed[x.id] > 0);
+        if (!target) break;
+        sealed[target.id] -= 1;
+        remaining -= target.fullMl;
+      }
+    }
+
+    if (weekly) out[id] = { expectedSealed: null, requireReal: true, reason: "weekly" };
+    else if (variance) out[id] = { expectedSealed: null, requireReal: true, reason: "variance" };
+    else out[id] = {
+      expectedSealed: Object.values(sealed).reduce((a, b) => a + b, 0),
+      requireReal: false,
+      reason: null,
+      bottles: sealed,
+    };
   }
   return out;
 }

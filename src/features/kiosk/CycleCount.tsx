@@ -5,7 +5,7 @@ import { Pagination, usePagination } from "@/components/shared/ListSearch";
 import CountPad from "@/features/kiosk/CountPad";
 import BottleCountFields from "@/features/kiosk/BottleCountFields";
 import RoughCountTaps from "@/features/kiosk/RoughCountTaps";
-import { BOTTLE_SETUP_FALLBACK, resolveCountValue, showBottleCount } from "@/lib/bottleCount";
+import { BOTTLE_SETUP_FALLBACK, mergeBottleDraft, resolveCountValue, showBottleCount } from "@/lib/bottleCount";
 import { showRoughCount } from "@/lib/roughCount";
 import PackCountFields from "@/features/kiosk/PackCountFields";
 import { isGramUnit } from "@/lib/packCount";
@@ -228,6 +228,13 @@ export default function CycleCount({
   }
 
   function submitCount() {
+    if (!(item.gramPack && isGramUnit(item.unit)) && showBottleCount({ bottleCountEnabled: item.bottleCountEnabled }, item.bottleSizes || [])) {
+      const bottle = mergeBottleDraft(value, item.bottleSizes || []);
+      if (!bottle.sizes.every((row) => !row.sealedPending && row.sealed.trim() !== "")) {
+        setError("Битүү лааз/савны тоог баталгаажуулна уу.");
+        return;
+      }
+    }
     const resolved = resolveCountValue(value, {
       bottleCountEnabled: item.bottleCountEnabled,
       bottleSizes: item.bottleSizes,
@@ -375,6 +382,9 @@ export default function CycleCount({
                 <p className="text-lg font-black text-white">{item.name}</p>
                 {item.referenceStock != null && <p className="text-xs text-sky-300">Сургалт: системийн үлдэгдэл {item.referenceStock} {displayUnit(item.unit)}</p>}
                 <BottleCountFields
+                  key={item.id}
+                  prefill={item.packPrefill ?? null}
+                  forceReal={recounting}
                   sizes={item.bottleSizes || []}
                   density={item.densityGPerMl}
                   value={value}

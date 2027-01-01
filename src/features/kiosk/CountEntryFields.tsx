@@ -56,6 +56,8 @@ export default function CountEntryFields({
     return (
       <BottleCountFields
         compact={compact}
+        disabled={disabled}
+        prefill={item.packPrefill ?? item.pack_prefill ?? null}
         sizes={bottleSizes}
         density={item.densityGPerMl ?? item.density_g_per_ml}
         value={raw}
