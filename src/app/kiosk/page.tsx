@@ -2965,8 +2965,8 @@ const initKioskContext = async () => {
   return (
     <div className="h-[100dvh] w-full bg-zinc-950 text-zinc-100 flex flex-col items-center p-2 sm:p-4 select-none overflow-hidden">
       {/* HEADER */}
-      <header className="w-full max-w-2xl lg:max-w-3xl flex justify-between items-center border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
-        <div className="flex items-center gap-2.5">
+      <header className="w-full max-w-2xl lg:max-w-3xl flex justify-between items-center max-sm:flex-col max-sm:items-stretch max-sm:gap-2 border-b border-zinc-800/80 pb-2.5 mb-2 shrink-0 px-1">
+        <div className="flex items-center gap-2.5 max-sm:min-w-0">
           {
             isLoadingKiosk ? (
               <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-zinc-800/80  shrink-0" />
@@ -2982,10 +2982,10 @@ const initKioskContext = async () => {
             ) : null /* 3. Хэрэв лого оруулаагүй бол ямар ч дүрс гарахгүй, хоосон байна */
           }
 
-          <div>
+          <div className="max-sm:min-w-0 max-sm:flex-1">
             {/* Салбарын нэр */}
             {tenantClientId ? (
-              <h1 className="text-sm sm:text-base font-black tracking-tight text-white uppercase leading-none truncate max-w-[140px] sm:max-w-none">
+              <h1 className="text-sm sm:text-base font-black tracking-tight text-white uppercase leading-none truncate max-w-[140px] sm:max-w-none max-sm:max-w-none max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere] max-sm:leading-tight">
                 {tenantClientId} · Таблет
               </h1>
             ) : (
@@ -2997,7 +2997,7 @@ const initKioskContext = async () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:flex-wrap max-sm:justify-end">
           {/* ХЭЛ СОЛИХ ТОВЧ */}
           <button
             type="button"
