@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { resolveTenantFromRequest } from "@/lib/tenant";
+import { applyCountPlan, loadCountPlan, needsCountMerge, recalcMergedStock } from "@/lib/mergeCounts";
+import { beginUndoSnapshot, finishUndoSnapshot, type UndoHandle } from "@/lib/ingredientMergeUndo";
 
 export const dynamic = "force-dynamic";
 
@@ -60,10 +62,14 @@ async function computePreview(clientId: string, sourceId: string, targetId: stri
   const gramPacks = (settingsRes.data?.features as any)?.counting?.gramPacks || {};
   const inGramPacks = Boolean(gramPacks && typeof gramPacks === "object" && sourceId in gramPacks);
 
+  const countPlan = await loadCountPlan(clientId, sourceId, targetId, sourceRes.data.unit, targetRes.data.unit);
+
   return {
     source: sourceRes.data,
     target: targetRes.data,
     unitMismatch: normName(sourceRes.data.unit) !== normName(targetRes.data.unit),
+    countOverlap: countPlan.overlaps,
+    countUnitConflict: countPlan.overlaps > 0 && countPlan.unitMismatch,
     counts: {
       recipes: sourceRecipes.length,
       recipeConflicts,
@@ -99,7 +105,24 @@ export async function GET(request: Request) {
   }
 }
 
+type MergeContext = { undo?: UndoHandle | null };
+
 export async function POST(request: Request) {
+  const context: MergeContext = {};
+  let response: NextResponse;
+  try {
+    response = await performMerge(request, context);
+  } catch (err) {
+    if (context.undo) await finishUndoSnapshot(context.undo, true);
+    throw err;
+  }
+  if (!context.undo) return response;
+  const saved = await finishUndoSnapshot(context.undo, !response.ok);
+  const json = await response.json();
+  return NextResponse.json({ ...json, undoAvailable: saved && response.ok }, { status: response.status });
+}
+
+async function performMerge(request: Request, context: MergeContext) {
   const session = await resolveTenantFromRequest(request);
   if (!session) return NextResponse.json({ ok: false, message: "Нэвтэрнэ үү." }, { status: 401 });
   if (session.role !== "owner") return NextResponse.json({ ok: false, message: "Зөвхөн эзэн түүхий эд нэгтгэх эрхтэй." }, { status: 403 });
@@ -117,15 +140,22 @@ export async function POST(request: Request) {
     ]);
     if (!srcCheck.data || !tgtCheck.data) return NextResponse.json({ ok: false, message: "Сонгосон түүхий эд олдсонгүй." }, { status: 404 });
 
-    const rpcRes = await supabaseAdmin.rpc("merge_ingredients", {
-      p_client_id: session.clientId,
-      p_source_id: sourceId,
-      p_target_id: targetId,
-    });
-    if (!rpcRes.error) {
+    const countPlan = await loadCountPlan(session.clientId, sourceId, targetId, srcCheck.data.unit, tgtCheck.data.unit);
+    const combineCounts = needsCountMerge(countPlan);
+    context.undo = await beginUndoSnapshot(session.clientId, sourceId, targetId);
+
+    // The existing RPC moves every count unchanged; combine overlapping counts in the TS path.
+    const rpcRes = combineCounts
+      ? null
+      : await supabaseAdmin.rpc("merge_ingredients", {
+          p_client_id: session.clientId,
+          p_source_id: sourceId,
+          p_target_id: targetId,
+        });
+    if (rpcRes && !rpcRes.error) {
       return NextResponse.json({ ok: true, atomic: true, summary: rpcRes.data });
     }
-    if (!isMissingRpcError(rpcRes.error)) {
+    if (rpcRes && !isMissingRpcError(rpcRes.error)) {
       return NextResponse.json({ ok: false, message: rpcRes.error.message || "Нэгтгэж чадсангүй." }, { status: 500 });
     }
 
@@ -163,6 +193,8 @@ export async function POST(request: Request) {
         movedRecipes += 1;
       }
     }
+
+    if (combineCounts) await applyCountPlan(clientId, sourceId, targetId, countPlan);
 
     const logUp = await supabaseAdmin.from("inventory_logs").update({ ingredient_id: targetId }).eq("client_id", clientId).eq("ingredient_id", sourceId).select("id");
     if (logUp.error) throw new Error(logUp.error.message);
@@ -242,6 +274,7 @@ export async function POST(request: Request) {
 
     const delIng = await supabaseAdmin.from("ingredients").delete().eq("id", sourceId).eq("client_id", clientId);
     if (delIng.error) throw new Error(delIng.error.message);
+    if (combineCounts) await recalcMergedStock(clientId, targetId);
 
     return NextResponse.json({
       ok: true,
